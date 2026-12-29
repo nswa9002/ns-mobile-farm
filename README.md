@@ -139,6 +139,14 @@ so an action can never fire twice.
    - **Host it yourself** anywhere static (GitHub Pages on your nswa9002
      account, etc.) and bookmark / Add to Home Screen. Return-to-queue
      links work best this way. Nothing is hosted for you by default.
+     ⚠️ The page deliberately does **not** declare itself a standalone
+     web app, so a home-screen icon opens in Safari proper — that matters,
+     because Safari extensions (the Userscripts app) do **not** run inside
+     standalone home-screen web apps. If you added an icon from an older
+     version and NationStates pages show no giant buttons, **delete that
+     icon**, open the sheet in Safari, and Add to Home Screen again (iOS
+     caches the standalone behavior per icon). The sheet detects
+     standalone mode and shows a warning banner if it happens.
    - **Open the file locally** (Files app → `index.html`). The queue and
      Next links work, but the userscript's "Back to queue" may not be able
      to navigate from https back to a `file://` page — use Safari's Back

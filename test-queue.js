@@ -160,3 +160,19 @@ for (const frag of ['attachSwipe', 'MF_SWIPE_MIN_PX = 48', 'suppressClickUntil',
 assert(user.includes('attachSwipe(submit'), 'login button swipe wired');
 assert(user.includes('attachSwipe(btn, fn)'), 'primary+pack swipe wired');
 console.log('test-queue.js: swipe assertions passed');
+
+/* ---- home-screen standalone: extensions don't run there ---- */
+assert(!/<meta[^>]*apple-mobile-web-app-capable/.test(html),
+  'no apple-mobile-web-app-capable meta (would make home-screen icon standalone)');
+assert(!/<meta[^>]*mobile-web-app-capable/.test(html),
+  'no mobile-web-app-capable meta');
+assert(!/rel="manifest"/.test(html), 'no web app manifest (standalone display risk)');
+assert(html.includes('standaloneWarn'), 'standalone warning banner present');
+assert(html.includes('do not run'), 'banner explains extensions do not run');
+assert.strictEqual(H.isStandalone({ standalone: true }, null), true, 'iOS navigator.standalone');
+assert.strictEqual(H.isStandalone({ standalone: false }, null), false, 'Safari proper');
+assert.strictEqual(H.isStandalone({}, q => ({ matches: q.includes('standalone') })), true,
+  'display-mode standalone media query');
+assert.strictEqual(H.isStandalone({}, () => ({ matches: false })), false, 'browser display mode');
+assert.strictEqual(H.isStandalone(null, null), false, 'no signals, no warning');
+console.log('test-queue.js: standalone assertions passed');

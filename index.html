@@ -3,7 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="apple-mobile-web-app-capable" content="yes">
+<!-- Deliberately NO apple-mobile-web-app-capable / standalone manifest:
+     a home-screen icon must open in Safari proper, because Safari
+     extensions (the Userscripts app) do not run inside standalone
+     home-screen web apps. -->
 <title>NS Mobile Farm</title>
 <style>
   :root{--bg:#10131a;--card:#1b2030;--ink:#f2f4fa;--mut:#9aa4bd;--acc:#37c978;--acc2:#2b8fe0;--warn:#e0a02b;--bad:#e05252;
@@ -49,6 +52,16 @@
 </head>
 <body>
 <h1>NS Mobile Farm</h1>
+<div id="standaloneWarn" class="card hidden" style="border:2px solid var(--warn)">
+  <div class="item">⚠️ Opened as a home-screen app — the userscript can't run here</div>
+  <p class="small" style="color:var(--ink)">This page is running in iOS standalone (home-screen app)
+  mode, and Safari extensions like the Userscripts app <b>do not run</b> in that mode — so
+  NationStates pages opened from here never get the giant buttons / login switching.</p>
+  <p class="small" style="color:var(--ink)"><b>Fix:</b> delete this home-screen icon, open this
+  page in <b>Safari</b>, then Add to Home Screen again — the new icon opens in Safari, where the
+  extension runs. Or just use a Safari bookmark/tab. The queue below still works either way;
+  only the NationStates-side userscript is missing.</p>
+</div>
 <div class="sub">Tap-through card farming. The huge button bottom-right is always “proceed” — same spot on
 every screen, here and on NationStates. <b>Tap it, or swipe up on it</b> — either fires it.
 A pack, when one drops, appears as the huge bottom-left button (tap or swipe up on that too).
@@ -76,6 +89,10 @@ Every issue, pack and login is your own gesture — nothing fires on its own.</d
   rest keep loading. Leaving for NationStates pauses loading; coming back resumes it automatically.
   If Safari blocks the API call (CORS), it falls back to links-only stops for the remaining
   puppets — each puppet's issues page + deck page, no counts.</p>
+  <p class="small">📱 Adding to Home Screen is fine — the icon opens in Safari, where the
+  Userscripts extension runs. If you added an icon from an older version and NationStates pages
+  show no giant buttons, delete that icon and re-add it from Safari (old icons open as a
+  standalone app, where extensions don't run).</p>
   <div class="row hidden" id="resumeRow"><button id="resumeQueue">Resume queue</button></div>
   <div class="row"><button id="buildLinks">Build links-only queue</button></div>
   <div id="log"></div>
@@ -117,6 +134,15 @@ Every issue, pack and login is your own gesture — nothing fires on its own.</d
 'use strict';
 /* ================= pure helpers (also unit-tested in test-queue.js) ================= */
 function canonNation(s){return String(s||'').trim().toLowerCase().replace(/\s+/g,'_');}
+/* iOS standalone (home-screen web app) mode: Safari extensions do NOT run
+   there, so the companion userscript never loads. Detect and warn. */
+function isStandalone(nav,matchMediaFn){
+  if(nav&&nav.standalone===true)return true;
+  if(matchMediaFn){
+    try{return !!matchMediaFn('(display-mode: standalone)').matches;}catch(e){}
+  }
+  return false;
+}
 /* One puppet per line; optional "nation,password" override (like puppet.csv).
    Passwords stay on this phone and go only to nationstates.net. */
 function parsePuppets(text){
@@ -222,7 +248,7 @@ function appendItems(items,newItems){
   return added;
 }
 if(typeof module!=='undefined'&&module.exports){
-  module.exports={canonNation:canonNation,parsePuppets:parsePuppets,passwordFor:passwordFor,
+  module.exports={canonNation:canonNation,isStandalone:isStandalone,parsePuppets:parsePuppets,passwordFor:passwordFor,
     parseIssuesPacks:parseIssuesPacks,itemUrl:itemUrl,
     buildQueueItems:buildQueueItems,buildApiQueueItems:buildApiQueueItems,
     itemsForResult:itemsForResult,itemsForLinksPuppet:itemsForLinksPuppet,
@@ -533,6 +559,9 @@ $('resetQueue').onclick=function(){
   buildGen++; /* cancel any pending build */
   queue=null;localStorage.removeItem(LS.queue);view='setup';fillSetup();render();
 };
+if(isStandalone(navigator,window.matchMedia&&window.matchMedia.bind(window))){
+  $('standaloneWarn').classList.remove('hidden');
+}
 fillSetup();
 if(queue)view='queue';
 render();
