@@ -46,8 +46,9 @@
     font-size:15px;font-weight:600;opacity:.75}
   #primary.mf-swiping{filter:brightness(1.3)}
   #primary.blue{background:var(--acc2);color:#04182b}
-  /* Left mirror spot stays empty on the sheet — on NS pages it's where a
-     pack button appears (left = pack, right = proceed). */
+  /* Left mirror spot stays empty on the sheet. Inline mode (default) is
+     ONE button everywhere: the right button itself becomes 🎁 Open pack.
+     Only with inline off does a pack button appear bottom-left on NS. */
 </style>
 </head>
 <body>
@@ -64,7 +65,8 @@
 </div>
 <div class="sub">Tap-through card farming. The huge button bottom-right is always “proceed” — same spot on
 every screen, here and on NationStates. <b>Tap it, or swipe up on it</b> — either fires it.
-A pack, when one drops, appears as the huge bottom-left button (tap or swipe up on that too).
+In inline mode that one button does everything in sequence — Next, log in, answer,
+<b>🎁 Open pack</b> when a pack is available, then back to queue. No second button to hunt for.
 Every issue, pack and login is your own gesture — nothing fires on its own.</div>
 
 <section id="setup" class="card">
@@ -82,11 +84,13 @@ Every issue, pack and login is your own gesture — nothing fires on its own.</d
   to nationstates.net. There is no server.</p>
   <label style="display:flex;gap:10px;align-items:center;font-size:16px;color:var(--ink)">
     <input type="checkbox" id="inlinePacks" checked style="width:26px;height:26px">
-    Open packs inline (in the flow, before back-to-queue)</label>
-  <p class="small">On: the gold pack button opens the pack right where you are and shows the
-  junk/sell rows immediately. Off: old route — pack button goes to the deck page and taps its
-  open-pack button. Sent with every queue link (<code>mfInline</code>); the userscript ⚙ has the
-  same toggle, but this sheet setting wins when present.</p>
+    Open packs inline — one button does everything</label>
+  <p class="small">On (default): when a pack is available the big bottom-right button itself
+  becomes <b>🎁 Open pack</b> — press it and the pack opens right where you are, junk/sell rows
+  immediately, then the same button is back-to-queue. No bottom-left button. Off: old route —
+  a bottom-left pack button goes to the deck page and taps its open-pack button. Sent with
+  every queue link (<code>mfInline</code>); the userscript ⚙ has the same toggle, but this
+  sheet setting wins when present.</p>
   <div class="row">
     <button id="save">Save setup</button>
     <button id="clear">Clear all data</button>
@@ -130,8 +134,9 @@ Every issue, pack and login is your own gesture — nothing fires on its own.</d
   <p class="small">Links stream in as puppets are queried — start tapping right away; loading
   resumes automatically whenever you return to this page. The big bottom-right button opens the
   item in this same tab. On NationStates the
-  companion userscript puts login / answer / back-to-queue in that exact same spot, and a dropped pack
-  appears bottom-left. Queue progress is saved on this phone, so leaving and coming back resumes.</p>
+  companion userscript puts login / answer / 🎁 Open pack / back-to-queue in that exact same
+  spot — one button, in sequence (inline mode). Queue progress is saved on this phone, so
+  leaving and coming back resumes.</p>
 </section>
 
 <!-- One primary button for every state; only its label/action change, never its spot. -->
@@ -182,11 +187,13 @@ function itemUrl(item, main, returnUrl, inlinePacks){
       +encodeURIComponent(item.dilemma)+'/template-overall=none/';
   else if(item.type==='issues-page')
     base='https://www.nationstates.net/nation='+n+'/page=dilemmas/template-overall=none/';
-  else /* pack + deck: pack opening starts from the deck page, where the
-          userscript's left button taps the page's open-pack control.
-          No open_loot_box param — that flow no longer works. */
-    base='https://www.nationstates.net/page=deck/nation='+n+'/template-overall=none/';
-  return base+(base.indexOf('?')>=0?'&':'?')+'mobilefarm=1&mfitem='+encodeURIComponent(item.id)
+  else /* pack + deck: plain deck page, NO template-overall=none (the bare
+          template may break the loot-box button/reveal). Inline mode: the
+          one right button becomes 🎁 Open pack there. mfkind tells the
+          userscript a pack stop is guaranteed a pack. */
+    base='https://www.nationstates.net/page=deck/nation='+n+'/';
+  return base+(base.indexOf('?')>=0?'&':'?')+'mobilefarm=1&mfkind='+encodeURIComponent(item.type)
+    +'&mfitem='+encodeURIComponent(item.id)
     +'&mfreturn='+encodeURIComponent(returnUrl||'')
     +'&mfInline='+(inlinePacks===false?'0':'1')
     +'&script='+encodeURIComponent(scriptId(main))+'&userclick='+Date.now();
