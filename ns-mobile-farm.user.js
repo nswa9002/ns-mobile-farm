@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NS Mobile Farm
 // @namespace    mobilefarm.9003
-// @version      2.2.0
+// @version      2.3.0
 // @description  Touch companion for the Mobile Farm tap-through sheet: huge fixed right-side proceed button (tap or swipe up), pack button bottom-left. Only acts on URLs carrying mobilefarm=1. Never auto-clicks — every restricted action is your gesture.
 // @match        https://www.nationstates.net/*
 // @grant        GM_getValue
@@ -11,8 +11,77 @@
 
 'use strict';
 
+/* ---- pure pack-control helpers (unit-tested in test-queue.js) ----
+   The deck page's first pack opens via the page's own open-pack control,
+   whose href/form-action carries the open_loot_box URL. Candidates are
+   plain descriptors gathered from the DOM; picking is pure so the
+   priority order can be tested without a browser. */
+function mfPickOpenPack(cands) {
+  const usable = (c) => c && !c.disabled && !c.hidden && !c.isOurs;
+  const list = (cands || []).filter(usable);
+  /* (a) link whose href is the open URL */
+  for (const c of list) {
+    if (c.tag === 'A' && /open_loot_box/.test(c.href || '')) return { kind: 'link', cand: c };
+  }
+  /* (b) form whose action is the open URL (trigger via its submit) */
+  for (const c of list) {
+    if (c.tag === 'FORM' && /open_loot_box/.test(c.formAction || '')) return { kind: 'form', cand: c };
+  }
+  /* (c) historical .lootboxbutton class */
+  for (const c of list) {
+    if (/(^|\s)lootboxbutton(\s|$)/.test(c.className || '')) {
+      return { kind: c.tag === 'A' && c.href ? 'link' : 'click', cand: c };
+    }
+  }
+  /* (d) class/id/name mentions loot/pack */
+  for (const c of list) {
+    if (c.tag === 'FORM') continue;
+    const attrs = ((c.className || '') + ' ' + (c.id || '') + ' ' + (c.name || '')).toLowerCase();
+    if (/(open|loot|pack)/.test(attrs) && /(loot|pack)/.test(attrs)) {
+      return { kind: c.tag === 'A' && c.href ? 'link' : 'click', cand: c };
+    }
+  }
+  /* (e) visible text says open + pack/loot */
+  for (const c of list) {
+    if (c.tag === 'FORM') continue;
+    const text = ((c.text || '') + ' ' + (c.value || '')).toLowerCase();
+    if (/\bopen\b/.test(text) && /(pack|loot)/.test(text)) {
+      return { kind: c.tag === 'A' && c.href ? 'link' : 'click', cand: c };
+    }
+  }
+  return null;
+}
+
+/* Does the deck page text indicate unopened packs exist? Defensive:
+   "You have no unopened packs" must NOT count. */
+function mfDeckIndicatesPacks(text) {
+  const t = String(text || '').toLowerCase();
+  if (/no unopened packs?/.test(t) || /0\s+unopened/.test(t)) return false;
+  if (/[1-9]\d*\s+unopened/.test(t)) return true;
+  if (/unopened packs?/.test(t)) return true;
+  if (/packs?\s+(available|waiting|to open)/.test(t)) return true;
+  return false;
+}
+
+/* Add our markers to a URL without breaking existing params, and never
+   duplicate a marker that's already there. extra: {k: v} raw values. */
+function mfWithMarkers(href, extra) {
+  let u;
+  try { u = new URL(href, 'https://www.nationstates.net/'); }
+  catch (e) { return href; }
+  for (const k of Object.keys(extra || {})) {
+    if (!u.searchParams.has(k)) u.searchParams.set(k, extra[k]);
+  }
+  return u.href;
+}
+
+if (typeof module !== 'undefined' && module.exports) {
+  module.exports = { mfPickOpenPack, mfDeckIndicatesPacks, mfWithMarkers };
+}
+
 /* Only ever act on sheet-generated links. Normal browsing is untouched. */
-const params = new URLSearchParams(location.search);
+const params = typeof location !== 'undefined'
+  ? new URLSearchParams(location.search) : new URLSearchParams();
 if (!params.has('mobilefarm')) {
   /* Still remember nothing, change nothing. */
 } else {
@@ -46,7 +115,7 @@ function main() {
   const isDeck = /page=deck/.test(url.pathname);
   const hasDilemmaPaper = !!document.querySelector('.dilemmapaper');
   const lootBtn = document.querySelector('.lootboxbutton');
-  const openPackBtn = isDeck ? findOpenPackControl() : null;
+  const openPack = isDeck ? findOpenPackControl() : null;
 
   /* ---- login switching (adapted from Kractero's Simple Card Switcher,
          Enter key replaced by one giant tap button) ---- */
@@ -62,6 +131,32 @@ function main() {
 
   if (isDilemma && hasDilemmaPaper) { compactDilemma(); return; }
 
+  /* Deck BEFORE the loot-button branch: the deck page itself carries a
+     .lootboxbutton, and routing it into the result-page branch sent the
+     left button to "go to deck" from the deck — the first pack never
+     triggered. */
+  if (isDeck) {
+    /* Packs open from the deck page: the first pack triggers via the
+       page's own open-pack button / its open_loot_box URL. The giant
+       fixed LEFT button mirrors that control — his tap/swipe navigates
+       to its href (link), submits its form, or clicks it. No control
+       found but packs indicated: left button goes to the deck URL with
+       open_loot_box=1 (his tap only). No packs: left empty. Right is
+       always back to queue. After opening, if another pack is openable
+       the left button reappears — each open is his separate tap. */
+    if (openPack) {
+      showPack('🎁 Open pack', () => triggerOpenPack(openPack));
+    } else if (mfDeckIndicatesPacks(document.body && document.body.textContent)) {
+      showPack('🎁 Open pack', () => {
+        location.href = mfWithMarkers(location.href, Object.assign(
+          { open_loot_box: '1' }, markerParams()));
+      });
+    }
+    showPrimary('⬅ Back to queue', 'mf-back', backButton(returnUrl, itemId).fn);
+    showGear();
+    return;
+  }
+
   if (isEnact || lootBtn) {
     /* Issue answered. Proceed (back to queue) is the fixed right button.
        Pack opening now starts from the deck page, so a dropped pack gets
@@ -69,24 +164,6 @@ function main() {
        URL + our markers) — not an in-place open. Left empty = no pack. */
     if (lootBtn && targetNation) {
       showPack('🎁 Pack — go to deck', () => { location.href = deckUrl(targetNation); });
-    }
-    showPrimary('⬅ Back to queue', 'mf-back', backButton(returnUrl, itemId).fn);
-    showGear();
-    return;
-  }
-
-  if (isDeck) {
-    /* Deck page is where packs open now: the page's own open-pack control,
-       if present, becomes the giant fixed LEFT button — his tap/swipe
-       clicks the real control. No control (no packs / already opened):
-       left side empty. Right is always back to queue. After opening, NS
-       re-renders this page; if another pack is openable the left button
-       reappears — each open is his separate tap, nothing auto-clicks.
-       One queue pack item = one pack; opening extras is his choice and
-       Back still marks just the one item done. */
-    if (openPackBtn) {
-      carryParams(openPackBtn);
-      showPack('🎁 Open pack', () => openPackBtn.click());
     }
     showPrimary('⬅ Back to queue', 'mf-back', backButton(returnUrl, itemId).fn);
     showGear();
@@ -112,31 +189,77 @@ function main() {
       + '&userclick=' + Date.now();
   }
 
-  /* Find the deck page's real open-pack control. Exact current markup is
-     unverified, so layer strategies, most specific first:
-       1. .lootboxbutton (the historical class)
-       2. any button/link/input whose class/id/name mentions loot/pack open
-       3. any button/link/submit whose visible text says open + pack/loot
-     Skips our own injected buttons and disabled/hidden controls. */
+  /* Find the deck page's real open-pack control. The first pack opens
+     via this control / its open_loot_box URL, so detection is layered,
+     most specific first (see mfPickOpenPack):
+       a. <a> href contains open_loot_box
+       b. <form> action contains open_loot_box (trigger via its submit)
+       c. .lootboxbutton
+       d. class/id/name mentions loot/pack
+       e. visible text "open" + "pack/loot"
+     Skips disabled/hidden and our own injected buttons. Hidden check
+     uses computed style, not offsetParent (fixed/sticky controls and
+     template-none pages can report offsetParent null while visible). */
   function findOpenPackControl() {
-    const usable = (el) => el && !el.disabled && el.id !== 'mf-pack' && el.id !== 'mf-primary'
-      && el.offsetParent !== null;
-    const byClass = document.querySelector('.lootboxbutton');
-    if (usable(byClass)) return byClass;
-    const candidates = document.querySelectorAll(
-      'button, a, input[type="submit"], input[type="button"]');
-    for (const el of candidates) {
-      if (!usable(el)) continue;
-      const attrs = ((el.className || '') + ' ' + (el.id || '') + ' '
-        + (el.getAttribute && (el.getAttribute('name') || ''))).toLowerCase();
-      if (/(open|loot|pack)/.test(attrs) && /(loot|pack)/.test(attrs)) return el;
+    const els = document.querySelectorAll(
+      'a, form, button, input[type="submit"], input[type="button"]');
+    const cands = [];
+    els.forEach((el) => {
+      let hidden = false;
+      try {
+        const cs = getComputedStyle(el);
+        hidden = cs.display === 'none' || cs.visibility === 'hidden';
+      } catch (e) { /* keep visible */ }
+      cands.push({
+        el,
+        tag: el.tagName,
+        href: el.tagName === 'A' ? (el.href || '') : '',
+        formAction: el.tagName === 'FORM' ? (el.action || '') : '',
+        className: typeof el.className === 'string' ? el.className : '',
+        id: el.id || '',
+        name: (el.getAttribute && el.getAttribute('name')) || '',
+        text: el.textContent || '',
+        value: el.value || '',
+        disabled: !!el.disabled,
+        hidden,
+        isOurs: el.id === 'mf-pack' || el.id === 'mf-primary',
+      });
+    });
+    const picked = mfPickOpenPack(cands);
+    return picked ? { kind: picked.kind, el: picked.cand.el } : null;
+  }
+
+  function markerParams() {
+    return {
+      mobilefarm: '1',
+      mfitem: itemId || '',
+      mfreturn: returnUrl || '',
+      script: 'MobileFarm__by_9003__usedBy_' + (loadCreds().main || 'unknown'),
+      userclick: String(Date.now()),
+    };
+  }
+
+  /* His tap/swipe on the giant left button triggers the real control:
+     link -> navigate to its open URL (markers added, existing params
+     kept); form -> carry markers on the action, click its submit (or
+     requestSubmit); anything else -> click it. */
+  function triggerOpenPack(openPack) {
+    const el = openPack.el;
+    if (openPack.kind === 'link' && el.href) {
+      location.href = mfWithMarkers(el.href, markerParams());
+      return;
     }
-    for (const el of candidates) {
-      if (!usable(el)) continue;
-      const text = ((el.textContent || '') + ' ' + (el.value || '')).toLowerCase();
-      if (/\bopen\b/.test(text) && /(pack|loot)/.test(text)) return el;
+    if (openPack.kind === 'form') {
+      if (el.action) el.action = mfWithMarkers(el.action, markerParams());
+      const submit = el.querySelector(
+        'input[type="submit"], button[type="submit"], button:not([type])');
+      if (submit && !submit.disabled) { submit.click(); return; }
+      if (el.requestSubmit) { el.requestSubmit(); return; }
+      el.submit();
+      return;
     }
-    return null;
+    carryParams(el);
+    el.click();
   }
 
   function backButton(ret, item) {

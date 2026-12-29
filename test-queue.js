@@ -176,3 +176,55 @@ assert.strictEqual(H.isStandalone({}, q => ({ matches: q.includes('standalone') 
 assert.strictEqual(H.isStandalone({}, () => ({ matches: false })), false, 'browser display mode');
 assert.strictEqual(H.isStandalone(null, null), false, 'no signals, no warning');
 console.log('test-queue.js: standalone assertions passed');
+
+/* ---- deck open-pack control: first pack via open button / open URL ---- */
+const U = require(path.join(__dirname, 'ns-mobile-farm.user.js'));
+const cand = (o) => Object.assign({ tag: 'BUTTON', href: '', formAction: '',
+  className: '', id: '', name: '', text: '', value: '',
+  disabled: false, hidden: false, isOurs: false }, o);
+/* (a) href open_loot_box link beats .lootboxbutton and text matches */
+let pick = U.mfPickOpenPack([
+  cand({ className: 'lootboxbutton', text: 'Open pack' }),
+  cand({ tag: 'A', href: 'https://www.nationstates.net/page=deck/?open_loot_box=1', text: 'Open' }),
+]);
+assert.strictEqual(pick.kind, 'link', 'open_loot_box link wins');
+/* (b) form action open_loot_box beats class/text */
+pick = U.mfPickOpenPack([
+  cand({ text: 'Open pack' }),
+  cand({ tag: 'FORM', formAction: 'https://www.nationstates.net/page=deck/open_loot_box=1' }),
+]);
+assert.strictEqual(pick.kind, 'form', 'open_loot_box form wins over text');
+/* (c) .lootboxbutton link navigates, button clicks */
+pick = U.mfPickOpenPack([cand({ tag: 'A', className: 'x lootboxbutton y', href: 'https://www.nationstates.net/page=deck/' })]);
+assert.strictEqual(pick.kind, 'link');
+pick = U.mfPickOpenPack([cand({ className: 'lootboxbutton' })]);
+assert.strictEqual(pick.kind, 'click');
+/* (d) attrs, (e) text; disabled/hidden/ours skipped */
+pick = U.mfPickOpenPack([
+  cand({ className: 'lootboxbutton', disabled: true }),
+  cand({ id: 'mf-pack', className: 'lootboxbutton', isOurs: true }),
+  cand({ name: 'open_pack', hidden: true }),
+  cand({ text: 'Open a pack' }),
+]);
+assert.strictEqual(pick.cand.text, 'Open a pack', 'falls through to text match');
+assert.strictEqual(U.mfPickOpenPack([cand({ text: 'Sell card' })]), null, 'no control, no pick');
+assert.strictEqual(U.mfPickOpenPack([]), null);
+/* packs-indicated fallback text */
+assert.strictEqual(U.mfDeckIndicatesPacks('You have 3 unopened packs'), true);
+assert.strictEqual(U.mfDeckIndicatesPacks('You have no unopened packs'), false);
+assert.strictEqual(U.mfDeckIndicatesPacks('0 unopened packs'), false);
+assert.strictEqual(U.mfDeckIndicatesPacks('Packs available: 2'), true);
+assert.strictEqual(U.mfDeckIndicatesPacks('Your deck'), false);
+/* marker preservation on the open URL */
+const marked = U.mfWithMarkers(
+  'https://www.nationstates.net/page=deck/nation=x/?open_loot_box=1&foo=bar',
+  { mobilefarm: '1', mfitem: 'i9', open_loot_box: '1' });
+assert(marked.includes('open_loot_box=1') && marked.includes('foo=bar'), 'existing params kept');
+assert(marked.includes('mobilefarm=1') && marked.includes('mfitem=i9'), 'markers added');
+assert.strictEqual((marked.match(/open_loot_box/g) || []).length, 1, 'no duplicate param');
+/* deck branch must precede loot-button branch (first-pack routing) */
+assert(user.indexOf('if (isDeck)') < user.indexOf('if (isEnact || lootBtn)'),
+  'deck handler runs before result/loot branch');
+assert(user.includes('triggerOpenPack'), 'left button triggers real control');
+assert(user.includes('mfDeckIndicatesPacks'), 'packs-indicated fallback wired');
+console.log('test-queue.js: deck open-pack assertions passed');

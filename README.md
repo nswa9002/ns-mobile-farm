@@ -61,10 +61,13 @@ Two pieces:
    bottom-right **"▶ Answer (highlighted)"** answers with it — or tap a
    different option in the list. Dismiss stays reachable; "Skip" is top-left.
 5. **Packs open from the deck page.** Queue pack stops link straight to the
-   nation's deck page (no `open_loot_box` — that flow is gone). On the deck
-   page, if the page offers an open-pack control, it becomes the gold
-   **🎁 Open pack** button **bottom-left** — your tap/swipe clicks the real
-   control. After opening, **⬅ Back to queue** (bottom-right, as always)
+   nation's deck page. The first pack triggers from the deck page itself:
+   the page has an open-pack button whose open URL (`open_loot_box`) starts
+   the open, and the gold **🎁 Open pack** button **bottom-left** mirrors
+   that control — your tap/swipe navigates to its open URL, submits its
+   form, or clicks it, whichever the page uses. If no control is found but
+   the deck says unopened packs exist, the left button falls back to the
+   deck URL with `open_loot_box=1` added (still only on your tap). After opening, **⬅ Back to queue** (bottom-right, as always)
    returns and auto-advances; if another pack is still openable, the left
    button reappears for the next one (each open is a separate tap; one queue
    pack stop = one pack, extras are your call). No open-pack control = left
@@ -170,11 +173,14 @@ NationStates HTML. Things only a real run on your phone can confirm:
   `data-nname`, `.dilemmapaper`, `.lootboxbutton`) — selectors mirror SCS and
   CompactorRand, and the login detection has fallbacks, but markup drift
   could break a step. The escape hatches (Skip, Back, Mark done) always work.
-- The deck page's exact open-pack control markup. The userscript looks for
-  `.lootboxbutton` first, then any button/link whose class/id/name mentions
-  loot/pack, then any whose text says "open … pack/loot". If the left
-  button doesn't appear on a deck page that has packs, that's the selector
-  to fix — note what the real button says.
+- The deck page's exact open-pack control markup. The userscript looks, in
+  order, for: a link whose href contains `open_loot_box`, a form whose
+  action contains it, `.lootboxbutton`, any button/link whose class/id/name
+  mentions loot/pack, then any whose text says "open … pack/loot" — with a
+  deck-URL + `open_loot_box=1` fallback if the page says unopened packs
+  exist but no control matches. If the left button doesn't appear on a deck
+  page that has packs, that's the selector to fix — note what the real
+  button says.
 - iOS Userscripts `GM_getValue`/`GM_setValue` support varies by version; the
   script codes defensively and falls back to localStorage either way.
 - Pack card-flip animations on the deck page are left as NS renders them;
