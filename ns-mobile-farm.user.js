@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NS Mobile Farm
 // @namespace    mobilefarm.9003
-// @version      2.1.0
+// @version      2.2.0
 // @description  Touch companion for the Mobile Farm tap-through sheet: huge fixed right-side proceed button (tap or swipe up), pack button bottom-left. Only acts on URLs carrying mobilefarm=1. Never auto-clicks — every restricted action is your gesture.
 // @match        https://www.nationstates.net/*
 // @grant        GM_getValue
@@ -46,6 +46,7 @@ function main() {
   const isDeck = /page=deck/.test(url.pathname);
   const hasDilemmaPaper = !!document.querySelector('.dilemmapaper');
   const lootBtn = document.querySelector('.lootboxbutton');
+  const openPackBtn = isDeck ? findOpenPackControl() : null;
 
   /* ---- login switching (adapted from Kractero's Simple Card Switcher,
          Enter key replaced by one giant tap button) ---- */
@@ -57,21 +58,17 @@ function main() {
        URL with no dilemma paper means we're not logged in as that nation. */
     else if (isDilemma && !hasDilemmaPaper && !isEnact) needLogin = true;
   }
-  /* Pack-open URLs: like SCS, don't force a switch unless clearly logged
-     out — NS handles the nation= deck link, and the pack opens on the tap
-     that navigated here from the sheet. */
-  if (isDeck && params.has('open_loot_box') && !loggedOut) needLogin = false;
-
   if (needLogin && targetNation) { showLogin(targetNation); return; }
 
   if (isDilemma && hasDilemmaPaper) { compactDilemma(); return; }
 
   if (isEnact || lootBtn) {
-    /* Issue answered. Proceed (back to queue) is the fixed right button;
-       a dropped pack appears as the fixed LEFT button. Left empty = no pack. */
-    if (lootBtn) {
-      carryParams(lootBtn);
-      showPack('🎁 Open pack', () => lootBtn.click());
+    /* Issue answered. Proceed (back to queue) is the fixed right button.
+       Pack opening now starts from the deck page, so a dropped pack gets
+       the fixed LEFT button as a trip to that nation's deck (plain deck
+       URL + our markers) — not an in-place open. Left empty = no pack. */
+    if (lootBtn && targetNation) {
+      showPack('🎁 Pack — go to deck', () => { location.href = deckUrl(targetNation); });
     }
     showPrimary('⬅ Back to queue', 'mf-back', backButton(returnUrl, itemId).fn);
     showGear();
@@ -79,11 +76,17 @@ function main() {
   }
 
   if (isDeck) {
-    /* Deck page: flip cards on the page itself; an unopened pack, if the
-       page offers one, gets the left button. Proceed stays bottom-right. */
-    if (lootBtn) {
-      carryParams(lootBtn);
-      showPack('🎁 Open pack', () => lootBtn.click());
+    /* Deck page is where packs open now: the page's own open-pack control,
+       if present, becomes the giant fixed LEFT button — his tap/swipe
+       clicks the real control. No control (no packs / already opened):
+       left side empty. Right is always back to queue. After opening, NS
+       re-renders this page; if another pack is openable the left button
+       reappears — each open is his separate tap, nothing auto-clicks.
+       One queue pack item = one pack; opening extras is his choice and
+       Back still marks just the one item done. */
+    if (openPackBtn) {
+      carryParams(openPackBtn);
+      showPack('🎁 Open pack', () => openPackBtn.click());
     }
     showPrimary('⬅ Back to queue', 'mf-back', backButton(returnUrl, itemId).fn);
     showGear();
@@ -98,6 +101,43 @@ function main() {
 
   /* ================= helpers ================= */
   function safeLs(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
+
+  /* Plain deck URL for a nation, carrying our markers so the userscript
+     stays active there and Back-to-queue still knows the queue item. */
+  function deckUrl(nation) {
+    return 'https://www.nationstates.net/page=deck/nation=' + encodeURIComponent(nation)
+      + '/template-overall=none/?mobilefarm=1&mfitem=' + encodeURIComponent(itemId || '')
+      + '&mfreturn=' + encodeURIComponent(returnUrl || '')
+      + '&script=MobileFarm__by_9003__usedBy_' + encodeURIComponent(loadCreds().main || 'unknown')
+      + '&userclick=' + Date.now();
+  }
+
+  /* Find the deck page's real open-pack control. Exact current markup is
+     unverified, so layer strategies, most specific first:
+       1. .lootboxbutton (the historical class)
+       2. any button/link/input whose class/id/name mentions loot/pack open
+       3. any button/link/submit whose visible text says open + pack/loot
+     Skips our own injected buttons and disabled/hidden controls. */
+  function findOpenPackControl() {
+    const usable = (el) => el && !el.disabled && el.id !== 'mf-pack' && el.id !== 'mf-primary'
+      && el.offsetParent !== null;
+    const byClass = document.querySelector('.lootboxbutton');
+    if (usable(byClass)) return byClass;
+    const candidates = document.querySelectorAll(
+      'button, a, input[type="submit"], input[type="button"]');
+    for (const el of candidates) {
+      if (!usable(el)) continue;
+      const attrs = ((el.className || '') + ' ' + (el.id || '') + ' '
+        + (el.getAttribute && (el.getAttribute('name') || ''))).toLowerCase();
+      if (/(open|loot|pack)/.test(attrs) && /(loot|pack)/.test(attrs)) return el;
+    }
+    for (const el of candidates) {
+      if (!usable(el)) continue;
+      const text = ((el.textContent || '') + ' ' + (el.value || '')).toLowerCase();
+      if (/\bopen\b/.test(text) && /(pack|loot)/.test(text)) return el;
+    }
+    return null;
+  }
 
   function backButton(ret, item) {
     return {

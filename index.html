@@ -147,11 +147,11 @@ function itemUrl(item, main, returnUrl){
   if(item.type==='issue')
     base='https://www.nationstates.net/nation='+n+'/page=show_dilemma/dilemma='
       +encodeURIComponent(item.dilemma)+'/template-overall=none/';
-  else if(item.type==='pack')
-    base='https://www.nationstates.net/page=deck/nation='+n+'/?open_loot_box=1/template-overall=none/';
   else if(item.type==='issues-page')
     base='https://www.nationstates.net/nation='+n+'/page=dilemmas/template-overall=none/';
-  else /* deck */
+  else /* pack + deck: pack opening starts from the deck page, where the
+          userscript's left button taps the page's open-pack control.
+          No open_loot_box param — that flow no longer works. */
     base='https://www.nationstates.net/page=deck/nation='+n+'/template-overall=none/';
   return base+(base.indexOf('?')>=0?'&':'?')+'mobilefarm=1&mfitem='+encodeURIComponent(item.id)
     +'&mfreturn='+encodeURIComponent(returnUrl||'')

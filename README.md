@@ -60,11 +60,21 @@ Two pieces:
    above, middle highlighted (like CompactorRand), and the fixed
    bottom-right **"▶ Answer (highlighted)"** answers with it — or tap a
    different option in the list. Dismiss stays reachable; "Skip" is top-left.
-5. **Result page:** if a pack dropped, a gold **🎁 Open pack** button appears
-   **bottom-left**; **⬅ Back to queue** is bottom-right as always, returning
-   to the sheet and auto-advancing. Hit Safari's Back instead and the sheet's
-   bottom-right button becomes "✓ Done — next", so either path resumes.
-6. Progress, stats, the queue and any unfinished loading persist in
+5. **Packs open from the deck page.** Queue pack stops link straight to the
+   nation's deck page (no `open_loot_box` — that flow is gone). On the deck
+   page, if the page offers an open-pack control, it becomes the gold
+   **🎁 Open pack** button **bottom-left** — your tap/swipe clicks the real
+   control. After opening, **⬅ Back to queue** (bottom-right, as always)
+   returns and auto-advances; if another pack is still openable, the left
+   button reappears for the next one (each open is a separate tap; one queue
+   pack stop = one pack, extras are your call). No open-pack control = left
+   side empty.
+6. **Result page:** if a pack dropped from an issue, the bottom-left button
+   reads **🎁 Pack — go to deck** and takes you to that nation's deck page to
+   open it there; **⬅ Back to queue** stays bottom-right. Hit Safari's Back
+   instead and the sheet's bottom-right button becomes "✓ Done — next", so
+   either path resumes.
+7. Progress, stats, the queue and any unfinished loading persist in
    localStorage — leave mid-queue or mid-build, come back later, pick up
    where you were; loading resumes on its own.
 
@@ -152,8 +162,11 @@ NationStates HTML. Things only a real run on your phone can confirm:
   `data-nname`, `.dilemmapaper`, `.lootboxbutton`) — selectors mirror SCS and
   CompactorRand, and the login detection has fallbacks, but markup drift
   could break a step. The escape hatches (Skip, Back, Mark done) always work.
-- Whether the deck page's pack button is `.lootboxbutton` there too (the
-  left pack button keys off it, same as the result page).
+- The deck page's exact open-pack control markup. The userscript looks for
+  `.lootboxbutton` first, then any button/link whose class/id/name mentions
+  loot/pack, then any whose text says "open … pack/loot". If the left
+  button doesn't appear on a deck page that has packs, that's the selector
+  to fix — note what the real button says.
 - iOS Userscripts `GM_getValue`/`GM_setValue` support varies by version; the
   script codes defensively and falls back to localStorage either way.
 - Pack card-flip animations on the deck page are left as NS renders them;

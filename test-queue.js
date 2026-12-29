@@ -41,7 +41,11 @@ assert.deepStrictEqual(apiItems.map(i => i.nation + ':' + i.type + (i.dilemma ? 
 const iu = H.itemUrl(apiItems[0], '9005', 'https://example.com/farm/');
 assert(iu.startsWith('https://www.nationstates.net/nation=cardmania_1/page=show_dilemma/dilemma=101/template-overall=none/?'));
 const pu = H.itemUrl(apiItems[2], '9005', 'https://example.com/farm/');
-assert(pu.startsWith('https://www.nationstates.net/page=deck/nation=cardmania_1/?open_loot_box=1/template-overall=none/&mobilefarm=1'));
+/* pack opening starts from the plain deck page — no open_loot_box */
+assert(pu.startsWith('https://www.nationstates.net/page=deck/nation=cardmania_1/template-overall=none/?'));
+assert(!pu.includes('open_loot_box'), 'pack URL has no open_loot_box');
+assert(pu.includes('mobilefarm=1') && pu.includes('mfitem=' + apiItems[2].id));
+assert(pu.includes('script=MobileFarm__by_9003__usedBy_9005'));
 
 /* links-only queue: issues page then deck page per puppet, grouped by nation */
 const items = H.buildQueueItems(puppets);
@@ -73,6 +77,13 @@ for (const frag of ['calc(50vw - 18px)', '200px', 'touch-action:none',
   assert(user.includes(frag), 'userscript geometry: ' + frag);
 }
 assert(user.includes('#mf-pack'), 'userscript has left pack button');
+/* deck-page pack flow markers */
+assert(!html.includes('open_loot_box=1'), 'sheet never links open_loot_box');
+assert(user.includes('findOpenPackControl'), 'userscript finds deck open-pack control');
+assert(user.includes('.lootboxbutton'), 'lootboxbutton selector strategy');
+assert(user.includes('Pack — go to deck'), 'result-page pack button goes to deck');
+assert(user.includes('deckUrl'), 'plain deck URL builder');
+assert(!user.includes("params.has('open_loot_box')"), 'no open_loot_box login exemption');
 
 console.log('test-queue.js: all assertions passed');
 
