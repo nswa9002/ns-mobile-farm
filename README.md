@@ -1,8 +1,13 @@
 # NS Mobile Farm
 
 A mobile (iPhone Safari) version of the desktop gotIssues card-farming flow:
-build a queue of every puppet's issues + packs, then tap through it — one giant
-button per step, no Enter-spam, no Firefox containers.
+query the API for every puppet's exact unanswered issues + unopened packs
+(like desktop gotIssues), then tap through the queue.
+**The proceed button is always in the exact same spot** — fixed bottom-right,
+same size, on the sheet and on every NationStates page — so your thumb never
+moves. When a pack drops, its button appears in the mirror spot bottom-left
+(left = pack, right = proceed; no pack, left stays empty). No Enter-spam, no
+Firefox containers.
 
 Two pieces:
 
@@ -13,27 +18,43 @@ Two pieces:
 
 ## How a session flows
 
-1. **Setup (once):** main nation, shared puppet password, puppet list
-   (one per line, optional `,password` override — same shape as `puppet.csv`).
-   Saved in the sheet's localStorage on your phone.
-2. **Build queue:** the sheet asks the NS API (`q=issues+packs`, `X-Password`)
-   for each puppet **one at a time, ≥0.7s apart**, honouring rate-limit
-   headers — same as `issues.py`. Items are grouped by nation (all its issues,
-   then its packs) to minimise login switches.
-3. **Tap Next:** opens the item in the same tab. If you're logged in as the
-   wrong puppet (or logged out), the userscript shows one giant
-   **"Tap to log in as \<nation\>"** button — containerless switching, adapted
-   from Kractero's Simple Card Switcher, with your tap replacing the Enter key.
-4. **Dilemma page:** compacted to giant option buttons, middle option
-   highlighted (like CompactorRand), dismiss reachable at the bottom,
-   "Skip — back to queue" top-right. Tap an option to answer.
-5. **Result page:** if a pack dropped, giant **🎁 Open pack**; otherwise (and
-   after packs) giant **⬅ Back to queue**, which returns to the sheet and
-   auto-advances. Hit Safari's Back instead and the sheet asks
-   "Done — next / Not yet — reopen", so either path resumes cleanly.
-6. Progress, stats (issues answered, packs opened, elapsed, est. remaining)
-   and the queue itself persist in localStorage — leave mid-queue, come back
-   later, pick up where you were.
+1. **Setup (once):** main nation, shared puppet password, and puppet list
+   (one per line, optional `nation,password` override like `puppet.csv`).
+   The password is entered in **both** places: the sheet uses it for the
+   API queue, the userscript uses its own copy for login switching. Each
+   copy is stored only on this phone and sent only to nationstates.net.
+2. **Build queue** (big bottom-right button): queries `api.cgi`
+   `q=issues+packs` per puppet with `X-Password`, sequentially, ≥0.7s
+   apart, honouring rate-limit headers (one 429 retry). The queue is every
+   exact issue then every exact pack, grouped by nation to minimise login
+   switches. If Safari blocks reading the API from this origin (CORS), the
+   sheet says so and falls back to the **links-only queue** (each puppet's
+   issues page + deck page, no counts) — also available as its own button.
+3. **Tap Next** (same bottom-right spot): opens the stop in the same tab.
+   If you're logged in as the wrong puppet (or logged out), the userscript
+   puts **"👆 Log in as \<nation\>"** in that exact same bottom-right spot —
+   containerless switching, adapted from Kractero's Simple Card Switcher,
+   with your tap replacing the Enter key.
+4. **Issues list:** tap an issue; on the dilemma page the options are listed
+   above, middle highlighted (like CompactorRand), and the fixed
+   bottom-right **"▶ Answer (highlighted)"** answers with it — or tap a
+   different option in the list. Dismiss stays reachable; "Skip" is top-left.
+5. **Result page:** if a pack dropped, a gold **🎁 Open pack** button appears
+   **bottom-left**; **⬅ Back to queue** is bottom-right as always, returning
+   to the sheet and auto-advancing. Hit Safari's Back instead and the sheet's
+   bottom-right button becomes "✓ Done — next", so either path resumes.
+6. Progress, stats and the queue persist in localStorage — leave mid-queue,
+   come back later, pick up where you were.
+
+### Button geometry (identical in both files)
+
+| Button | Position | Size |
+|---|---|---|
+| Proceed (Build/Next/Login/Answer/Back) | fixed, `right: 12px + safe-area`, `bottom: 16px + safe-area` | `min(190px, 50vw − 18px)` × `108px` |
+| Pack (only when one is available) | fixed mirror, `left: 12px + safe-area`, same bottom | same size, gold |
+
+Secondary actions (Skip, Mark done, Reset, Setup, ⚙, dismiss) live elsewhere
+on screen and never move or mimic the two thumb buttons.
 
 ## Rules compliance (by design)
 
@@ -44,8 +65,8 @@ Two pieces:
   screen so a stray tap can't fire a second action.
 - **Identification:** sheet links and the login form carry
   `script=MobileFarm__by_9003__usedBy_<main>&userclick=<timestamp>`, the same
-  convention SCS/Hare use. API calls from the sheet are sequential with
-  ≥0.7s spacing and back off on `429`/rate-limit headers.
+  convention SCS/Hare use. API queue queries are sequential with rate-limit
+  spacing/backoff, same as desktop `issues.py`.
 - **Marker-scoped:** the userscript does *nothing* unless the URL carries
   `mobilefarm=1`, so normal browsing is untouched.
 - Read the NS scripting rules yourself before use; scripts are used at your
@@ -53,34 +74,18 @@ Two pieces:
 
 ## Passwords
 
-- Entered by you, on your phone. Stored only in localStorage (sheet) and
-  userscript storage / nationstates.net localStorage (companion script).
-- Sent only to nationstates.net: as the API `X-Password` header from the
-  sheet, and in the login form you tap to submit.
-- Never sent anywhere else — there is no server component at all.
-- Caveat: anyone holding your unlocked phone with the sheet open can read
-  them. The sheet's **Clear all data** button wipes setup, passwords, queue
-  and stats. First time the userscript needs a password it shows a settings
-  modal (also reachable via the ⚙ button); enter the same shared password +
-  any per-nation overrides there.
-
-## The CORS caveat (read this)
-
-"Build queue" reads the NS API from the sheet page. NationStates does not
-send `Access-Control-Allow-Origin`, so **if the sheet is hosted on any other
-origin, Safari will almost certainly block reading the API response** (the
-custom `X-Password` header also triggers a preflight). The sheet detects
-this, stops, and tells you plainly.
-
-Fallback that always works: **Build links-only queue** — no API, no counts;
-each puppet contributes its issues page + deck page as queue stops, and you
-tap through those (answer what's there, open what's there, Back to queue).
-Less precise than the counted queue, zero setup friction.
-
-If you ever host the sheet somewhere that can proxy the API for you (your own
-server adding CORS headers), the counted queue works as-is — but then your
-passwords would transit that server, which defeats the point unless it's
-yours and you trust it. Not recommended; links-only is fine.
+- **In both places, on purpose.** The sheet needs the password to query
+  the API for exact issues/packs; the userscript needs its own copy to
+  switch logins (the sheet can't pass it across origins). Enter the shared
+  password (+ any per-nation overrides) in the sheet's Setup and once in
+  the userscript's ⚙ settings.
+- Each copy is stored only on this phone (sheet localStorage; userscript
+  storage / nationstates.net localStorage) and sent only to
+  nationstates.net — as the API `X-Password` header and in the login form
+  you tap to submit. There is no server component at all.
+- Caveat: anyone holding your unlocked phone can read them. The sheet's
+  **Clear all data** wipes its setup (including its password copy), queue
+  and stats; clear the userscript copy in its ⚙ settings.
 
 ## Setup on your iPhone
 
@@ -101,23 +106,25 @@ yours and you trust it. Not recommended; links-only is fine.
      to navigate from https back to a `file://` page — use Safari's Back
      button and the sheet's "Done — next" prompt instead. localStorage may
      also be less durable for `file://` pages.
-4. **First run:** fill in Setup on the sheet, Save, Build queue (or
-   links-only). Tap Next; when the userscript asks, enter the shared
-   password in its ⚙ settings once. Then it's tap, tap, tap.
+4. **First run:** fill in Setup on the sheet (main nation, shared password,
+   puppets), Save, Build queue. Tap Next; when the userscript asks, enter
+   the same shared password in its ⚙ settings once. Then it's thumb
+   bottom-right, tap, tap, tap — and bottom-left whenever a pack drops.
 
 ## Known unknowns (not live-tested)
 
 This was written from your desktop gotIssues code + SCS, without hitting
 NationStates HTML. Things only a real run on your phone can confirm:
 
-- Whether the counted-queue API fetch is CORS-blocked from wherever you host
-  the sheet (expected: yes → links-only).
+- Whether Safari lets the sheet read `api.cgi` from wherever it's hosted
+  (CORS). If blocked, the sheet detects it and falls back to the
+  links-only queue automatically.
 - Exact NS page markup on mobile/template-none pages (`#loggedin`,
   `data-nname`, `.dilemmapaper`, `.lootboxbutton`) — selectors mirror SCS and
   CompactorRand, and the login detection has fallbacks, but markup drift
   could break a step. The escape hatches (Skip, Back, Mark done) always work.
-- Whether `open_loot_box` on the deck link opens the pack for the right
-  nation when a login switch was needed first (SCS treats it the same way).
+- Whether the deck page's pack button is `.lootboxbutton` there too (the
+  left pack button keys off it, same as the result page).
 - iOS Userscripts `GM_getValue`/`GM_setValue` support varies by version; the
   script codes defensively and falls back to localStorage either way.
 - Pack card-flip animations on the deck page are left as NS renders them;
@@ -125,5 +132,7 @@ NationStates HTML. Things only a real run on your phone can confirm:
 
 ## Tests
 
-`node test-queue.js` — fixture-XML tests for puppet parsing, issues/packs
-parsing, queue grouping and URL building. No network.
+`node test-queue.js` — puppet parsing with password overrides, fixture
+issues+packs XML parsing, API queue grouping, links-only fallback queue,
+URL building, and that the fixed-button geometry strings match between
+sheet and userscript. No network.

@@ -13,45 +13,65 @@ fs.writeFileSync(tmp, m[1]);
 let H;
 try { H = require(tmp); } finally { fs.unlinkSync(tmp); }
 
-/* puppet parsing: shared password, override, dupes, blanks */
-const puppets = H.parsePuppets('Cardmania 1\ncardmania 2,special\n\ncardmania 1\n9007', 'sharedpw');
+/* puppet parsing: optional ",password" override kept for the API queue */
+const puppets = H.parsePuppets('Cardmania 1\ncardmania 2,specialsecret\n\ncardmania 1\n9007');
 assert.deepStrictEqual(puppets, [
-  { nation: 'cardmania_1', password: 'sharedpw' },
-  { nation: 'cardmania_2', password: 'special' },
-  { nation: '9007', password: 'sharedpw' },
+  { nation: 'cardmania_1' },
+  { nation: 'cardmania_2', password: 'specialsecret' },
+  { nation: '9007' },
 ]);
+assert(html.includes('type="password"'), 'sheet has shared password field');
+assert(html.includes('X-Password'), 'sheet queries API with X-Password');
+assert.strictEqual(H.passwordFor(puppets[1], 'sharedpw'), 'specialsecret', 'override wins');
+assert.strictEqual(H.passwordFor(puppets[0], 'sharedpw'), 'sharedpw', 'shared fallback');
 
-/* fixture API XML shaped like q=issues+packs */
-const xml = `<?xml version="1.0"?><NATION id="cardmania_1"><ISSUES>
-<ISSUE id="123"><TITLE>Crime</TITLE></ISSUE>
-<ISSUE id="456"><TITLE>Taxes</TITLE></ISSUE>
-</ISSUES><PACKS>3</PACKS></NATION>`;
-assert.deepStrictEqual(H.parseIssuesPacks(xml), { issues: ['123', '456'], packs: 3 });
-assert.deepStrictEqual(H.parseIssuesPacks('<NATION><ISSUES></ISSUES><PACKS>0</PACKS></NATION>'),
-  { issues: [], packs: 0 });
-assert.deepStrictEqual(H.parseIssuesPacks('not xml at all'), { issues: [], packs: 0 });
-
-/* queue grouping: one nation's issues then packs, then next nation */
-const items = H.buildQueueItems([
-  { nation: 'a_1', issues: ['1', '2'], packs: 1 },
-  { nation: 'b_1', issues: [], packs: 2 },
-  { nation: 'c_1', linksOnly: true },
+/* API fixture: parse issues+packs XML, build grouped exact queue */
+const fixture = '<NATION><ISSUES><ISSUE id="101"><TITLE>x</TITLE></ISSUE>' +
+  '<ISSUE id="102"><TITLE>y</TITLE></ISSUE></ISSUES><PACKS>3</PACKS></NATION>';
+assert.deepStrictEqual(H.parseIssuesPacks(fixture), { issues: ['101', '102'], packs: 3 });
+assert.deepStrictEqual(H.parseIssuesPacks('<NATION></NATION>'), { issues: [], packs: 0 });
+const apiItems = H.buildApiQueueItems([
+  { nation: 'cardmania_1', issues: ['101', '102'], packs: 1 },
+  { nation: '9007', issues: [], packs: 2 },
 ]);
+assert.deepStrictEqual(apiItems.map(i => i.nation + ':' + i.type + (i.dilemma ? ':' + i.dilemma : '')), [
+  'cardmania_1:issue:101', 'cardmania_1:issue:102', 'cardmania_1:pack',
+  '9007:pack', '9007:pack',
+]);
+const iu = H.itemUrl(apiItems[0], '9005', 'https://example.com/farm/');
+assert(iu.startsWith('https://www.nationstates.net/nation=cardmania_1/page=show_dilemma/dilemma=101/template-overall=none/?'));
+const pu = H.itemUrl(apiItems[2], '9005', 'https://example.com/farm/');
+assert(pu.startsWith('https://www.nationstates.net/page=deck/nation=cardmania_1/?open_loot_box=1/template-overall=none/&mobilefarm=1'));
+
+/* links-only queue: issues page then deck page per puppet, grouped by nation */
+const items = H.buildQueueItems(puppets);
 assert.deepStrictEqual(items.map(i => i.nation + ':' + i.type), [
-  'a_1:issue', 'a_1:issue', 'a_1:pack',
-  'b_1:pack', 'b_1:pack',
-  'c_1:issues-page', 'c_1:deck',
+  'cardmania_1:issues-page', 'cardmania_1:deck',
+  'cardmania_2:issues-page', 'cardmania_2:deck',
+  '9007:issues-page', '9007:deck',
 ]);
 assert.strictEqual(new Set(items.map(i => i.id)).size, items.length, 'unique ids');
+assert.deepStrictEqual(H.buildQueueItems([]), []);
 
 /* URLs carry marker, return, script identification, userclick */
 const u = H.itemUrl(items[0], '9005', 'https://example.com/farm/');
-assert(u.startsWith('https://www.nationstates.net/nation=a_1/page=show_dilemma/dilemma=1/template-overall=none/?'));
+assert(u.startsWith('https://www.nationstates.net/nation=cardmania_1/page=dilemmas/template-overall=none/?'));
 assert(u.includes('mobilefarm=1') && u.includes('mfitem=' + items[0].id));
 assert(u.includes('script=MobileFarm__by_9003__usedBy_9005'));
 assert(/userclick=\d+/.test(u));
-const pu = H.itemUrl(items[2], '9005', 'https://example.com/farm/');
-assert(pu.startsWith('https://www.nationstates.net/page=deck/nation=a_1/?open_loot_box=1/'));
-assert(pu.includes('&mobilefarm=1'));
+const du = H.itemUrl(items[1], '9005', 'https://example.com/farm/');
+assert(du.startsWith('https://www.nationstates.net/page=deck/nation=cardmania_1/template-overall=none/?'));
+assert(du.includes('mobilefarm=1'));
+
+/* fixed-button geometry is identical in sheet and userscript */
+const user = fs.readFileSync(path.join(__dirname, 'ns-mobile-farm.user.js'), 'utf8');
+for (const frag of ['min(190px,calc(50vw - 18px))', '108px',
+  'calc(16px + env(safe-area-inset-bottom))',
+  'calc(12px + env(safe-area-inset-right))',
+  'calc(12px + env(safe-area-inset-left))']) {
+  assert(html.includes(frag), 'sheet geometry: ' + frag);
+  assert(user.includes(frag), 'userscript geometry: ' + frag);
+}
+assert(user.includes('#mf-pack'), 'userscript has left pack button');
 
 console.log('test-queue.js: all assertions passed');

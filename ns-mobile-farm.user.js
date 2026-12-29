@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         NS Mobile Farm
 // @namespace    mobilefarm.9003
-// @version      1.0.0
-// @description  Touch companion for the Mobile Farm tap-through sheet: giant login/answer/back buttons. Only acts on URLs carrying mobilefarm=1. Never auto-clicks — every restricted action is your tap.
+// @version      2.0.0
+// @description  Touch companion for the Mobile Farm tap-through sheet: fixed right-side proceed button, pack button bottom-left. Only acts on URLs carrying mobilefarm=1. Never auto-clicks — every restricted action is your tap.
 // @match        https://www.nationstates.net/*
 // @grant        GM_getValue
 // @grant        GM_setValue
@@ -67,28 +67,34 @@ function main() {
   if (isDilemma && hasDilemmaPaper) { compactDilemma(); return; }
 
   if (isEnact || lootBtn) {
-    /* Issue answered. If a pack dropped, offer to open it first. */
+    /* Issue answered. Proceed (back to queue) is the fixed right button;
+       a dropped pack appears as the fixed LEFT button. Left empty = no pack. */
     if (lootBtn) {
       carryParams(lootBtn);
-      showBar([
-        { label: '🎁 Open pack', cls: 'mf-go', fn: () => lootBtn.click() },
-        backButton(returnUrl, itemId),
-      ]);
-    } else {
-      showBar([backButton(returnUrl, itemId)]);
+      showPack('🎁 Open pack', () => lootBtn.click());
     }
+    showPrimary('⬅ Back to queue', 'mf-back', backButton(returnUrl, itemId).fn);
+    showGear();
     return;
   }
 
   if (isDeck) {
-    /* Pack/deck page: the pack opened on arrival (your Next tap). Cards may
-       need tapping to flip — that's yours to do on the page itself. */
-    showBar([backButton(returnUrl, itemId)]);
+    /* Deck page: flip cards on the page itself; an unopened pack, if the
+       page offers one, gets the left button. Proceed stays bottom-right. */
+    if (lootBtn) {
+      carryParams(lootBtn);
+      showPack('🎁 Open pack', () => lootBtn.click());
+    }
+    showPrimary('⬅ Back to queue', 'mf-back', backButton(returnUrl, itemId).fn);
+    showGear();
     return;
   }
 
-  /* Any other sheet-linked page (e.g. dilemmas list): just offer the way back. */
-  showBar([backButton(returnUrl, itemId)]);
+  /* Any other sheet-linked page (e.g. dilemmas list): keep issue links
+     carrying our params, proceed button bottom-right as always. */
+  document.querySelectorAll('a[href*="page=show_dilemma"]').forEach(carryParams);
+  showPrimary('⬅ Back to queue', 'mf-back', backButton(returnUrl, itemId).fn);
+  showGear();
 
   /* ================= helpers ================= */
   function safeLs(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
@@ -103,24 +109,37 @@ function main() {
     };
   }
 
-  function showBar(buttons) {
-    const bar = document.createElement('div');
-    bar.id = 'mf-bar';
-    buttons.forEach(b => {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'mf-btn ' + (b.cls || '');
-      btn.textContent = b.label;
-      btn.addEventListener('click', b.fn);
-      bar.appendChild(btn);
-    });
+  /* ==== SHARED BUTTON GEOMETRY — mirrored exactly in index.html ====
+     Primary (proceed): fixed right, width min(190px,50vw-18px), height 108px,
+     right 12px+safe-area, bottom 16px+safe-area. Pack: fixed mirror, left.
+     Same spot/size on every screen so the thumb never moves. */
+  function showPrimary(label, cls, fn) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.id = 'mf-primary';
+    btn.className = cls || '';
+    btn.textContent = label;
+    btn.addEventListener('click', fn);
+    document.body.appendChild(btn);
+    document.body.style.paddingBottom = '170px';
+    return btn;
+  }
+  function showPack(label, fn) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.id = 'mf-pack';
+    btn.textContent = label;
+    btn.addEventListener('click', fn);
+    document.body.appendChild(btn);
+    document.body.style.paddingBottom = '170px';
+    return btn;
+  }
+  function showGear() {
     const gear = document.createElement('button');
     gear.type = 'button'; gear.className = 'mf-gear'; gear.textContent = '⚙';
     gear.title = 'Mobile Farm password settings';
     gear.addEventListener('click', showSettings);
-    bar.appendChild(gear);
-    document.body.appendChild(bar);
-    document.body.style.paddingBottom = '190px';
+    document.body.appendChild(gear);
   }
 
   /* Keep our marker/return params alive across NS's own links/forms. */
@@ -143,17 +162,25 @@ function main() {
     });
     const btns = document.querySelectorAll('button.button.big.icon.approve');
     btns.forEach(b => b.classList.add('mf-option'));
-    /* Highlight the middle option, like the desktop CompactorRand setup —
-       but any option is tappable, nothing is pre-clicked. */
-    if (btns.length) btns[Math.floor(btns.length / 2)].classList.add('mf-chosen');
+    /* Highlight the middle option, like the desktop CompactorRand setup.
+       The fixed bottom-right proceed button answers with that highlighted
+       option (your tap on it is the answer); every option also stays
+       tappable in the list above if you want a different one. */
+    const chosen = btns.length ? btns[Math.floor(btns.length / 2)] : null;
+    if (chosen) {
+      chosen.classList.add('mf-chosen');
+      showPrimary('▶ Answer (highlighted)', 'mf-go', () => chosen.click());
+    } else {
+      showPrimary('⬅ Back to queue', 'mf-back', backButton(returnUrl, itemId).fn);
+    }
     const dismiss = document.querySelector('p.dilemmadismissbox > button');
     if (dismiss) dismiss.classList.add('mf-dismiss');
-    /* No back bar here: answering is the action; the result page gets the bar.
-       Small escape hatch in case this issue is a dud: */
+    /* Small escape hatch top-left, never near the thumb buttons: */
     const esc = document.createElement('button');
     esc.type = 'button'; esc.className = 'mf-escape'; esc.textContent = 'Skip — back to queue';
     esc.addEventListener('click', backButton(returnUrl, itemId).fn);
     document.body.appendChild(esc);
+    showGear();
   }
 
   function showLogin(nation) {
@@ -173,13 +200,10 @@ function main() {
 
     if (!password) {
       const note = document.createElement('p');
-      note.textContent = 'No password saved yet. Tap ⚙ Settings, enter your shared puppet password (stored only on this phone), then come back.';
+      note.textContent = 'No password saved yet. Tap ⚙ Settings (bottom-right), enter your shared puppet password — it lives only on this phone — enter the same password in the sheet too, for its API queue — then come back.';
       wrap.appendChild(note);
-      const gear = document.createElement('button');
-      gear.type = 'button'; gear.className = 'mf-btn mf-go'; gear.textContent = '⚙ Settings';
-      gear.addEventListener('click', showSettings);
-      wrap.appendChild(gear);
       document.body.appendChild(wrap);
+      showPrimary('⚙ Settings', 'mf-go', showSettings);
       return;
     }
 
@@ -199,18 +223,17 @@ function main() {
     form.querySelector('[name=nation]').value = nation;
     form.querySelector('[name=password]').value = password;
 
+    /* The submit IS the fixed bottom-right proceed button — same spot as
+       Next/Answer/Back everywhere else. Your tap submits the login. */
     const submit = document.createElement('button');
     submit.type = 'submit';
-    submit.className = 'mf-btn mf-go mf-huge';
-    submit.textContent = '👆 Tap to log in as ' + nation.replace(/_/g, ' ');
+    submit.id = 'mf-primary';
+    submit.className = 'mf-go';
+    submit.textContent = '👆 Log in as ' + nation.replace(/_/g, ' ');
     form.appendChild(submit);
     wrap.appendChild(form);
-
-    const gear = document.createElement('button');
-    gear.type = 'button'; gear.className = 'mf-gear2'; gear.textContent = '⚙ password settings';
-    gear.addEventListener('click', showSettings);
-    wrap.appendChild(gear);
     document.body.appendChild(wrap);
+    showGear();
   }
 
   /* ---- credential storage: GM_* when the manager supports it
@@ -256,7 +279,8 @@ function main() {
     overlay.innerHTML =
       '<div class="mf-modal">' +
       '<h2>Mobile Farm settings</h2>' +
-      '<p>Stored only on this phone (userscript storage / this site\'s localStorage). ' +
+      '<p>This is the only place your password lives — the sheet page never asks for or sees it. ' +
+      'Stored only on this phone (userscript storage / this site\'s localStorage). ' +
       'Sent only to nationstates.net when you tap a login button.</p>' +
       '<label>Main nation<input id="mf-set-main" autocapitalize="none"></label>' +
       '<label>Shared puppet password<input id="mf-set-shared" type="password"></label>' +
@@ -291,29 +315,32 @@ function main() {
   function injectStyles() {
     const style = document.createElement('style');
     style.textContent = `
-      #mf-bar{position:fixed;left:0;right:0;bottom:0;z-index:99999;display:flex;gap:10px;
-        padding:12px calc(12px + env(safe-area-inset-right)) calc(12px + env(safe-area-inset-bottom));
-        background:rgba(16,19,26,.96)}
-      .mf-btn{flex:1;min-height:84px;font-size:24px;font-weight:700;border:0;border-radius:16px;
-        background:#2a3350;color:#f2f4fa;padding:14px}
-      .mf-btn:active{filter:brightness(1.3)}
-      .mf-go{background:#37c978;color:#06240f}
-      .mf-back{background:#2b8fe0;color:#04182b}
-      .mf-huge{min-height:150px;font-size:30px;width:100%}
-      .mf-gear{flex:0 0 56px;font-size:24px;border:0;border-radius:16px;background:#2a3350;color:#f2f4fa}
-      .mf-gear2{display:block;margin:14px auto;background:none;border:0;color:#9aa4bd;font-size:16px;padding:14px}
+      #mf-primary{position:fixed;z-index:99999;width:min(190px,calc(50vw - 18px));height:108px;
+        right:calc(12px + env(safe-area-inset-right));bottom:calc(16px + env(safe-area-inset-bottom));
+        font-size:24px;font-weight:700;border:0;border-radius:18px;padding:12px;
+        background:#37c978;color:#06240f;box-shadow:0 6px 24px rgba(0,0,0,.5)}
+      #mf-pack{position:fixed;z-index:99999;width:min(190px,calc(50vw - 18px));height:108px;
+        left:calc(12px + env(safe-area-inset-left));bottom:calc(16px + env(safe-area-inset-bottom));
+        font-size:24px;font-weight:700;border:0;border-radius:18px;padding:12px;
+        background:#e0a02b;color:#2b1a02;box-shadow:0 6px 24px rgba(0,0,0,.5)}
+      #mf-primary:active,#mf-pack:active{filter:brightness(1.25)}
+      #mf-primary.mf-back{background:#2b8fe0;color:#04182b}
+      #mf-primary.mf-go{background:#37c978;color:#06240f}
+      .mf-gear{position:fixed;z-index:99999;top:calc(10px + env(safe-area-inset-top));
+        right:calc(10px + env(safe-area-inset-right));width:52px;height:52px;font-size:24px;
+        border:0;border-radius:14px;background:#2a3350;color:#f2f4fa}
       #mf-login{position:fixed;inset:0;z-index:99998;background:rgba(16,19,26,.97);color:#f2f4fa;
-        display:flex;flex-direction:column;justify-content:center;padding:24px;
+        display:flex;flex-direction:column;justify-content:center;padding:24px 24px 170px;
         font-family:-apple-system,system-ui,sans-serif}
       .mf-login-title{font-size:28px;font-weight:700;margin-bottom:20px;text-align:center}
       .mf-auto{display:block;text-align:center;margin:12px;color:#9aa4bd}
-      .mf-escape{position:fixed;top:calc(10px + env(safe-area-inset-top));right:10px;z-index:99999;
+      .mf-escape{position:fixed;top:calc(10px + env(safe-area-inset-top));left:calc(10px + env(safe-area-inset-left));z-index:99999;
         background:#2a3350;color:#f2f4fa;border:0;border-radius:12px;padding:14px 16px;font-size:16px}
       /* compact dilemma: giant touch options, fluff hidden (CompactorRand, touch-sized) */
-      body.mf-compact > *:not(#dilemma):not(#main):not(.mf-escape){display:none!important}
+      body.mf-compact > *:not(#dilemma):not(#main):not(.mf-escape):not(#mf-primary):not(#mf-pack):not(.mf-gear){display:none!important}
       body.mf-compact .dilemmapaper,body.mf-compact .smalltext{display:none!important}
       body.mf-compact ol{list-style:none;padding:0;margin:0}
-      body.mf-compact button.mf-option{display:block;width:100%;min-height:96px;font-size:20px;
+      body.mf-compact{padding-bottom:170px} body.mf-compact button.mf-option{display:block;width:100%;min-height:76px;font-size:20px;
         margin:12px 0;border-radius:16px;white-space:normal;text-align:left;padding:18px}
       body.mf-compact button.mf-chosen{outline:4px solid #37c978;font-weight:700}
       body.mf-compact button.mf-dismiss{opacity:.55;min-height:56px;width:100%;margin-top:24px;border-radius:12px}
@@ -324,7 +351,8 @@ function main() {
       .mf-modal label{display:block;margin:12px 0 4px;font-size:14px;color:#9aa4bd}
       .mf-modal input,.mf-modal textarea{width:100%;font-size:17px;padding:12px;border-radius:10px;
         border:1px solid #333c55;background:#121625;color:#f2f4fa;box-sizing:border-box}
-      .mf-modal .mf-btn{width:100%;min-height:64px;margin-top:12px;font-size:20px}
+      .mf-modal .mf-btn{width:100%;min-height:64px;margin-top:12px;font-size:20px;font-weight:700;border:0;border-radius:14px;background:#2a3350;color:#f2f4fa}
+      .mf-modal .mf-go{background:#37c978;color:#06240f}
     `;
     document.head.appendChild(style);
   }
