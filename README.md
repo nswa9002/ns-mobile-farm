@@ -2,7 +2,8 @@
 
 A mobile (iPhone Safari) version of the desktop gotIssues card-farming flow:
 query the API for every puppet's exact unanswered issues + unopened packs
-(like desktop gotIssues), then tap through the queue.
+(like desktop gotIssues), streaming links into the queue as each puppet is
+queried — like Hare — so you tap through while the rest load.
 **The proceed button is always in the exact same spot** — fixed bottom-right,
 same size, on the sheet and on every NationStates page — so your thumb never
 moves. When a pack drops, its button appears in the mirror spot bottom-left
@@ -25,11 +26,27 @@ Two pieces:
    copy is stored only on this phone and sent only to nationstates.net.
 2. **Build queue** (big bottom-right button): queries `api.cgi`
    `q=issues+packs` per puppet with `X-Password`, sequentially, ≥0.7s
-   apart, honouring rate-limit headers (one 429 retry). The queue is every
-   exact issue then every exact pack, grouped by nation to minimise login
-   switches. If Safari blocks reading the API from this origin (CORS), the
-   sheet says so and falls back to the **links-only queue** (each puppet's
-   issues page + deck page, no counts) — also available as its own button.
+   apart, honouring rate-limit headers (one 429 retry). **Links stream in
+   as they become available** (Hare-style): each puppet's exact issues then
+   packs are appended to the live queue the moment its response lands,
+   grouped by nation to minimise login switches, and **Next is usable as
+   soon as the first puppet loads** — start tapping while the rest query.
+   Build progress ("Loaded 12/80 puppets · 34 items ready") shows separately
+   from queue progress. If Safari blocks reading the API from this origin
+   (CORS), the sheet says so and streams **links-only stops** (issues page
+   + deck page, no counts) for the puppets not yet loaded — also available
+   as its own button from the start.
+   - **Pause/resume:** tapping Next leaves for NationStates, which kills
+     any in-flight query. Build state (which puppets are loaded, failures,
+     item counter) persists in localStorage inside the queue, so returning
+     to the sheet — Back-to-queue, Safari Back, or reopening it —
+     **automatically resumes querying the remaining puppets** in the
+     background while the queue stays usable. A puppet whose query was
+     killed is simply re-queried; its items append once, never duplicated,
+     and done/skipped stops stay done. Catch up to everything loaded so
+     far and the big button shows "Building…" in its usual spot until the
+     next links land. Reset/Clear cancels pending loading; building again
+     replaces the old queue and build state.
 3. **Tap Next** (same bottom-right spot): opens the stop in the same tab.
    If you're logged in as the wrong puppet (or logged out), the userscript
    puts **"👆 Log in as \<nation\>"** in that exact same bottom-right spot —
@@ -43,8 +60,9 @@ Two pieces:
    **bottom-left**; **⬅ Back to queue** is bottom-right as always, returning
    to the sheet and auto-advancing. Hit Safari's Back instead and the sheet's
    bottom-right button becomes "✓ Done — next", so either path resumes.
-6. Progress, stats and the queue persist in localStorage — leave mid-queue,
-   come back later, pick up where you were.
+6. Progress, stats, the queue and any unfinished loading persist in
+   localStorage — leave mid-queue or mid-build, come back later, pick up
+   where you were; loading resumes on its own.
 
 ### Button geometry (identical in both files)
 
@@ -66,7 +84,9 @@ on screen and never move or mimic the two thumb buttons.
 - **Identification:** sheet links and the login form carry
   `script=MobileFarm__by_9003__usedBy_<main>&userclick=<timestamp>`, the same
   convention SCS/Hare use. API queue queries are sequential with rate-limit
-  spacing/backoff, same as desktop `issues.py`.
+  spacing/backoff, same as desktop `issues.py`. Resumed background loading
+  is API *reads* only — it never answers, opens, or logs in; those still
+  take your tap.
 - **Marker-scoped:** the userscript does *nothing* unless the URL carries
   `mobilefarm=1`, so normal browsing is untouched.
 - Read the NS scripting rules yourself before use; scripts are used at your
@@ -134,5 +154,6 @@ NationStates HTML. Things only a real run on your phone can confirm:
 
 `node test-queue.js` — puppet parsing with password overrides, fixture
 issues+packs XML parsing, API queue grouping, links-only fallback queue,
+streaming append + build-state persistence/resume without duplicates,
 URL building, and that the fixed-button geometry strings match between
 sheet and userscript. No network.

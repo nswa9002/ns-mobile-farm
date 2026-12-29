@@ -75,3 +75,60 @@ for (const frag of ['min(190px,calc(50vw - 18px))', '108px',
 assert(user.includes('#mf-pack'), 'userscript has left pack button');
 
 console.log('test-queue.js: all assertions passed');
+
+/* ---- streaming build: incremental append + resume without duplicates ---- */
+const streamPuppets = H.parsePuppets('alpha\nbeta\ngamma');
+let build = H.newBuildState(streamPuppets, 'api');
+assert.strictEqual(build.mode, 'api');
+assert.strictEqual(build.total, 3);
+assert.deepStrictEqual(build.puppets, ['alpha', 'beta', 'gamma']);
+assert.deepStrictEqual(build.queried, []);
+assert.strictEqual(build.complete, false);
+assert.deepStrictEqual(H.remainingFromBuild(build), ['alpha', 'beta', 'gamma']);
+
+/* first puppet lands: items usable immediately, seq carried in build state */
+let queueItems = [];
+let out = H.itemsForResult({ nation: 'alpha', issues: ['11'], packs: 1 }, build.seq);
+build.seq = out.seq;
+assert.strictEqual(H.appendItems(queueItems, out.items), 2);
+build.queried.push('alpha');
+assert.deepStrictEqual(queueItems.map(i => i.id), ['i1', 'i2']);
+assert.deepStrictEqual(H.remainingFromBuild(build), ['beta', 'gamma']);
+
+/* persist + restore mid-build (leaving for NS kills fetches; return resumes) */
+queueItems[0].status = 'done';           /* handled before leaving */
+const restored = JSON.parse(JSON.stringify({ items: queueItems, build }));
+assert.deepStrictEqual(H.remainingFromBuild(restored.build), ['beta', 'gamma'],
+  'resume only queries unloaded puppets');
+/* re-appending alpha (e.g. its fetch had actually landed) adds nothing */
+assert.strictEqual(H.appendItems(restored.items, out.items), 0, 'no duplicates on resume');
+assert.strictEqual(restored.items[0].status, 'done', 'done items stay done');
+
+/* resume appends beta/gamma with continuing unique ids, grouping preserved */
+for (const [nation, issues, packs] of [['beta', ['21', '22'], 0], ['gamma', [], 2]]) {
+  out = H.itemsForResult({ nation, issues, packs }, restored.build.seq);
+  restored.build.seq = out.seq;
+  H.appendItems(restored.items, out.items);
+  restored.build.queried.push(nation);
+}
+assert.deepStrictEqual(restored.items.map(i => i.id + ':' + i.nation + ':' + i.type), [
+  'i1:alpha:issue', 'i2:alpha:pack',
+  'i3:beta:issue', 'i4:beta:issue',
+  'i5:gamma:pack', 'i6:gamma:pack',
+]);
+assert.deepStrictEqual(H.remainingFromBuild(restored.build), []);
+restored.build.complete = true;
+assert.deepStrictEqual(H.remainingFromBuild(restored.build), [], 'complete build resumes nothing');
+assert.deepStrictEqual(H.remainingFromBuild(null), []);
+
+/* links-only streaming uses the same state shape */
+const linkBuild = H.newBuildState(streamPuppets, 'links');
+out = H.itemsForLinksPuppet(streamPuppets[0], linkBuild.seq);
+assert.deepStrictEqual(out.items.map(i => i.type), ['issues-page', 'deck']);
+assert.strictEqual(out.seq, 2);
+
+/* streaming UI markers */
+assert(html.includes('Loading puppets'), 'build progress shown distinctly');
+assert(html.includes('maybeResumeBuild'), 'resume on return wired');
+assert(html.includes('items ready'), 'ready-count shown while loading');
+console.log('test-queue.js: streaming assertions passed');

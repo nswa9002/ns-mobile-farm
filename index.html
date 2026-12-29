@@ -65,9 +65,12 @@ and login is your own tap — nothing fires on its own.</div>
     <button id="save">Save setup</button>
     <button id="clear">Clear all data</button>
   </div>
-  <p class="small">The big bottom-right button builds the full API queue: every unanswered issue and
-  unopened pack, grouped by nation to minimise login switches. If Safari blocks the API call
-  (CORS), use the links-only queue instead — each puppet's issues page + deck page, no counts.</p>
+  <p class="small">The big bottom-right button builds the full API queue like Hare: links appear
+  as each puppet is queried, so you can start tapping as soon as the first puppet lands while the
+  rest keep loading. Leaving for NationStates pauses loading; coming back resumes it automatically.
+  If Safari blocks the API call (CORS), it falls back to links-only stops for the remaining
+  puppets — each puppet's issues page + deck page, no counts.</p>
+  <div class="row hidden" id="resumeRow"><button id="resumeQueue">Resume queue</button></div>
   <div class="row"><button id="buildLinks">Build links-only queue</button></div>
   <div id="log"></div>
 </section>
@@ -79,6 +82,9 @@ and login is your own tap — nothing fires on its own.</div>
   </div>
   <div class="bar"><i id="progFill"></i></div>
   <div id="progText" class="small"></div>
+  <div class="bar" id="buildBarWrap" style="height:8px"><i id="buildFill" style="background:var(--acc2)"></i></div>
+  <div id="buildText" class="small"></div>
+  <div id="buildNote" class="small warn"></div>
   <div class="stats" id="stats" style="margin:10px 0"></div>
   <div id="pendingBox" class="hidden">
     <p class="warn">You left for the item below. If you finished it, the big bottom-right button marks it
@@ -91,7 +97,9 @@ and login is your own tap — nothing fires on its own.</div>
     <button id="markDone">Mark done</button>
     <button id="resetQueue">Reset queue</button>
   </div>
-  <p class="small">The big bottom-right button opens the item in this same tab. On NationStates the
+  <p class="small">Links stream in as puppets are queried — start tapping right away; loading
+  resumes automatically whenever you return to this page. The big bottom-right button opens the
+  item in this same tab. On NationStates the
   companion userscript puts login / answer / back-to-queue in that exact same spot, and a dropped pack
   appears bottom-left. Queue progress is saved on this phone, so leaving and coming back resumes.</p>
 </section>
@@ -143,16 +151,29 @@ function itemUrl(item, main, returnUrl){
     +'&mfreturn='+encodeURIComponent(returnUrl||'')
     +'&script='+encodeURIComponent(scriptId(main))+'&userclick='+Date.now();
 }
-/* Full API queue: per nation, its exact issues then its exact packs,
-   grouped by nation to minimise login switches. */
+/* Streaming queue building (like Hare): items for ONE puppet at a time,
+   appended to the live queue as each API response lands. seq is carried in
+   the persisted build state so ids stay unique across pause/resume. */
+function itemsForResult(r,seq){
+  var items=[];
+  (r.issues||[]).forEach(function(id){
+    items.push({id:'i'+(++seq),nation:r.nation,type:'issue',dilemma:String(id),status:'todo'});
+  });
+  for(var k=0;k<(r.packs||0);k++)
+    items.push({id:'i'+(++seq),nation:r.nation,type:'pack',status:'todo'});
+  return {items:items,seq:seq};
+}
+function itemsForLinksPuppet(p,seq){
+  return {items:[
+    {id:'i'+(++seq),nation:p.nation,type:'issues-page',status:'todo'},
+    {id:'i'+(++seq),nation:p.nation,type:'deck',status:'todo'}],seq:seq};
+}
+/* Full API queue from pre-fetched results (kept for tests): per nation, its
+   exact issues then its exact packs, grouped to minimise login switches. */
 function buildApiQueueItems(results){
   var items=[], seq=0;
   results.forEach(function(r){
-    (r.issues||[]).forEach(function(id){
-      items.push({id:'i'+(++seq),nation:r.nation,type:'issue',dilemma:String(id),status:'todo'});
-    });
-    for(var k=0;k<(r.packs||0);k++)
-      items.push({id:'i'+(++seq),nation:r.nation,type:'pack',status:'todo'});
+    var out=itemsForResult(r,seq);seq=out.seq;items=items.concat(out.items);
   });
   return items;
 }
@@ -160,15 +181,40 @@ function buildApiQueueItems(results){
 function buildQueueItems(puppets){
   var items=[], seq=0;
   puppets.forEach(function(p){
-    items.push({id:'i'+(++seq),nation:p.nation,type:'issues-page',status:'todo'});
-    items.push({id:'i'+(++seq),nation:p.nation,type:'deck',status:'todo'});
+    var out=itemsForLinksPuppet(p,seq);seq=out.seq;items=items.concat(out.items);
   });
   return items;
+}
+/* Build state, persisted inside the queue object so leaving mid-build and
+   returning resumes exactly where loading stopped. queried = puppet nations
+   already loaded (their items are in the queue); a puppet whose fetch was
+   killed by navigation is NOT in queried, so it is simply re-queried and
+   its items appended once — no duplicates, done/skipped items untouched. */
+function newBuildState(puppets,mode){
+  return {mode:mode,total:puppets.length,
+    puppets:puppets.map(function(p){return p.nation;}),
+    queried:[],failed:[],complete:false,corsFallback:false,note:'',
+    seq:0,lastQueryAt:0,startedAt:Date.now()};
+}
+function remainingFromBuild(build){
+  if(!build||build.complete)return [];
+  var done={};(build.queried||[]).forEach(function(n){done[n]=1;});
+  return (build.puppets||[]).filter(function(n){return !done[n];});
+}
+/* Append streamed items, skipping any id already present (resume safety). */
+function appendItems(items,newItems){
+  var have={};items.forEach(function(x){have[x.id]=1;});
+  var added=0;
+  newItems.forEach(function(x){if(!have[x.id]){items.push(x);have[x.id]=1;added++;}});
+  return added;
 }
 if(typeof module!=='undefined'&&module.exports){
   module.exports={canonNation:canonNation,parsePuppets:parsePuppets,passwordFor:passwordFor,
     parseIssuesPacks:parseIssuesPacks,itemUrl:itemUrl,
-    buildQueueItems:buildQueueItems,buildApiQueueItems:buildApiQueueItems};
+    buildQueueItems:buildQueueItems,buildApiQueueItems:buildApiQueueItems,
+    itemsForResult:itemsForResult,itemsForLinksPuppet:itemsForLinksPuppet,
+    newBuildState:newBuildState,remainingFromBuild:remainingFromBuild,
+    appendItems:appendItems};
 }
 
 /* ================= app ================= */
@@ -191,75 +237,120 @@ function readSetup(){
 }
 function returnUrl(){return location.href.split('?')[0].split('#')[0];}
 
-function finishQueue(items,note){
-  queue={items:items,idx:0,pendingId:null,builtAt:Date.now()};
-  stats={issues:0,packs:0,startedAt:Date.now()};lsSet(LS.stats,stats);
-  lsSet(LS.queue,queue);
-  log(note);
-  view='queue';render();
-}
-function buildLinksQueue(){
+/* ---- streaming build ----
+   The queue goes live immediately; each puppet's items are appended as its
+   API response lands, so Next is usable from the first puppet onward.
+   Tapping Next navigates away and kills any in-flight fetch — build state
+   (queried puppets, seq, failures) persists inside the queue object, and
+   returning to this page resumes querying the remaining puppets in the
+   background. API reads only, sequential, rate-limit spacing as before. */
+var building=false, buildGen=0;
+function persistQueue(){lsSet(LS.queue,queue);}
+function buildActive(){return !!(queue&&queue.build&&!queue.build.complete);}
+function startBuild(mode){
   readSetup();
   var puppets=parsePuppets(setup.puppets);
   if(!puppets.length){log('Add at least one puppet first.');return;}
-  finishQueue(buildQueueItems(puppets),
-    'Links-only queue built: '+puppets.length+' puppets, '+(puppets.length*2)+' stops.');
-}
-function sleep(ms){return new Promise(function(r){setTimeout(r,ms);});}
-/* Full API queue, like desktop issues.py: sequential q=issues+packs per
-   puppet, >=0.7s apart, honouring RateLimit headers, one 429 retry.
-   A fetch TypeError almost certainly means CORS blocked reading the API
-   from this origin — fall back to the links-only queue. */
-async function buildQueue(){
-  readSetup();
-  var puppets=parsePuppets(setup.puppets);
-  if(!puppets.length){log('Add at least one puppet first.');return;}
-  if(!setup.shared&&puppets.some(function(p){return !p.password;})){
+  if(mode==='api'&&!setup.shared&&puppets.some(function(p){return !p.password;})){
     log('Enter the shared password first (or give every puppet its own), '
       +'or use the links-only queue.');return;
   }
-  setPrimary('Building…','blue',null,true);
-  var results=[], failed=[];
-  for(var i=0;i<puppets.length;i++){
-    var p=puppets[i];
-    log('Querying '+p.nation.replace(/_/g,' ')+' ('+(i+1)+'/'+puppets.length+')…');
-    try{
-      var res=await fetch('https://www.nationstates.net/cgi-bin/api.cgi?nation='
-        +encodeURIComponent(p.nation)+'&q=issues+packs',
-        {headers:{'X-Password':passwordFor(p,setup.shared)}});
-      if(res.status===429){
-        var wait=parseInt(res.headers.get('Retry-After')||'5',10)*1000;
-        log('Rate-limited; waiting '+Math.round(wait/1000)+'s, retrying once…');
-        await sleep(wait);
-        res=await fetch('https://www.nationstates.net/cgi-bin/api.cgi?nation='
-          +encodeURIComponent(p.nation)+'&q=issues+packs',
-          {headers:{'X-Password':passwordFor(p,setup.shared)}});
-      }
-      if(!res.ok)throw new Error('HTTP '+res.status);
-      var parsed=parseIssuesPacks(await res.text());
-      results.push({nation:p.nation,issues:parsed.issues,packs:parsed.packs});
-      var remaining=parseInt(res.headers.get('RateLimit-Remaining')||'99',10);
-      var reset=parseInt(res.headers.get('RateLimit-Reset')||'0',10);
-      if(remaining<=2&&reset>0)await sleep(reset*1000);
-      else await sleep(700);
-    }catch(e){
-      if(e instanceof TypeError){
-        log('⚠️ Safari blocked the API call (CORS) — this origin cannot read '
-          +'api.cgi. Building the links-only queue instead; exact counts '
-          +'need the desktop gotIssues or a same-origin host.');
-        buildLinksQueue();return;
-      }
-      failed.push(p.nation+' ('+e.message+')');
-      results.push({nation:p.nation,issues:[],packs:0});
-      await sleep(700);
-    }
+  buildGen++; /* cancel any previous build loop */
+  queue={items:[],idx:0,pendingId:null,builtAt:Date.now(),
+    build:newBuildState(puppets,mode)};
+  stats={issues:0,packs:0,startedAt:Date.now()};lsSet(LS.stats,stats);
+  persistQueue();
+  view='queue';render();
+  runBuild(buildGen);
+}
+function buildLinksQueue(){startBuild('links');}
+function buildQueue(){startBuild('api');}
+function sleep(ms){return new Promise(function(r){setTimeout(r,ms);});}
+function puppetByNation(n){
+  var found=null;
+  parsePuppets(setup.puppets).forEach(function(p){if(p.nation===n)found=p;});
+  return found||{nation:n};
+}
+async function queryPuppet(p){
+  var url='https://www.nationstates.net/cgi-bin/api.cgi?nation='
+    +encodeURIComponent(p.nation)+'&q=issues+packs';
+  var opts={headers:{'X-Password':passwordFor(p,setup.shared)}};
+  var res=await fetch(url,opts);
+  if(res.status===429){
+    var wait=parseInt(res.headers.get('Retry-After')||'5',10)*1000;
+    if(queue&&queue.build)queue.build.note='Rate-limited; waiting '
+      +Math.round(wait/1000)+'s, retrying once…';
+    render();
+    await sleep(wait);
+    res=await fetch(url,opts);
   }
-  var items=buildApiQueueItems(results);
-  var nIssues=items.filter(function(x){return x.type==='issue';}).length;
-  var nPacks=items.length-nIssues;
-  finishQueue(items,'API queue built: '+puppets.length+' puppets, '
-    +nIssues+' issues, '+nPacks+' packs.'
-    +(failed.length?' Failed: '+failed.join(', '):''));
+  if(!res.ok)throw new Error('HTTP '+res.status);
+  var parsed=parseIssuesPacks(await res.text());
+  return {parsed:parsed,
+    remaining:parseInt(res.headers.get('RateLimit-Remaining')||'99',10),
+    reset:parseInt(res.headers.get('RateLimit-Reset')||'0',10)};
+}
+async function runBuild(gen){
+  if(building||!buildActive())return;
+  building=true;
+  try{
+    while(gen===buildGen&&view==='queue'&&buildActive()){
+      var build=queue.build;
+      var remaining=remainingFromBuild(build);
+      if(!remaining.length){build.complete=true;persistQueue();render();break;}
+      var nation=remaining[0], p=puppetByNation(nation);
+      if(build.mode==='links'){
+        var out=itemsForLinksPuppet(p,build.seq);build.seq=out.seq;
+        appendItems(queue.items,out.items);
+        build.queried.push(nation);
+        if(!remainingFromBuild(build).length)build.complete=true;
+        persistQueue();render();
+        await sleep(30); /* let the UI paint between puppets */
+        continue;
+      }
+      /* api mode: keep >=0.7s between queries, even across resumes */
+      var since=Date.now()-(build.lastQueryAt||0);
+      if(build.lastQueryAt&&since<700)await sleep(700-since);
+      if(gen!==buildGen||view!=='queue'||!buildActive())break;
+      build.lastQueryAt=Date.now();persistQueue();
+      try{
+        var r=await queryPuppet(p);
+        if(gen!==buildGen||!queue||queue.build!==build)break;
+        var res2=itemsForResult({nation:nation,issues:r.parsed.issues,
+          packs:r.parsed.packs},build.seq);
+        build.seq=res2.seq;
+        appendItems(queue.items,res2.items);
+        build.queried.push(nation);
+        if(!remainingFromBuild(build).length)build.complete=true;
+        persistQueue();render(); /* items usable immediately */
+        if(r.remaining<=2&&r.reset>0)await sleep(r.reset*1000);
+      }catch(e){
+        if(gen!==buildGen||!queue||queue.build!==build)break;
+        if(e instanceof TypeError){
+          /* CORS: this origin cannot read api.cgi. Stream links-only stops
+             for every puppet not yet loaded, and say so. */
+          build.corsFallback=true;build.mode='links';
+          build.note='⚠️ Safari blocked the API call (CORS) — switched to '
+            +'links-only stops for the remaining puppets. Exact counts need '
+            +'the desktop gotIssues or a same-origin host.';
+          persistQueue();render();
+          continue;
+        }
+        build.failed.push(nation.replace(/_/g,' ')+' ('+e.message+')');
+        build.queried.push(nation);
+        if(!remainingFromBuild(build).length)build.complete=true;
+        persistQueue();render();
+      }
+    }
+  }finally{
+    building=false;
+    if(gen===buildGen)render();
+    else maybeResumeBuild(); /* superseded by a newer build: hand over */
+  }
+}
+/* Resume loading whenever the sheet is (back) in front with work left. */
+function maybeResumeBuild(){
+  if(view==='queue'&&buildActive()&&!building)runBuild(buildGen);
 }
 
 function current(){return queue&&queue.idx<queue.items.length?queue.items[queue.idx]:null;}
@@ -278,6 +369,7 @@ function render(){
   if(view==='setup'||!queue){
     view='setup';
     $('queue').classList.add('hidden');$('setup').classList.remove('hidden');
+    $('resumeRow').classList.toggle('hidden',!queue);
     setPrimary('Build queue ▶','blue',buildQueue);
     return;
   }
@@ -288,9 +380,28 @@ function render(){
   var packsLeft=queue.items.slice(queue.idx).filter(function(x){return x.type==='pack'||x.type==='deck';}).length;
   $('progFill').style.width=(total?Math.round(100*(done+skipped)/total):0)+'%';
   $('progText').textContent=(done+skipped)+' / '+total+' handled · '+issuesLeft+' issues left · '+packsLeft+' packs left';
+  /* build progress, distinct from queue progress */
+  var build=queue.build;
+  if(build){
+    var loaded=build.queried.length;
+    $('buildBarWrap').classList.remove('hidden');
+    $('buildFill').style.width=(build.total?Math.round(100*loaded/build.total):100)+'%';
+    $('buildText').textContent=build.complete
+      ?'Loaded '+loaded+'/'+build.total+' puppets · '+total+' items'
+        +(build.corsFallback?' · links-only (CORS fallback)':'')
+      :'Loading puppets… '+loaded+'/'+build.total+' loaded · '+total+' items ready'
+        +(total?' — start tapping, the rest keep loading':'');
+    var notes=[];
+    if(build.note)notes.push(build.note);
+    if(build.failed&&build.failed.length)notes.push('Failed: '+build.failed.join(', '));
+    $('buildNote').textContent=notes.join(' ');
+  }else{
+    $('buildBarWrap').classList.add('hidden');
+    $('buildText').textContent='';$('buildNote').textContent='';
+  }
   var elapsed=stats.startedAt?Date.now()-stats.startedAt:0;
   var handled=done+skipped;
-  var eta=handled>0?fmtDur(elapsed/handled*(total-handled)):'—';
+  var eta=handled>0?fmtDur(elapsed/handled*(total-handled))+(buildActive()?' + loading':''):'—';
   $('stats').innerHTML='<div>Issues done: <b>'+stats.issues+'</b></div>'
     +'<div>Packs done: <b>'+stats.packs+'</b></div>'
     +'<div>Elapsed: <b>'+fmtDur(elapsed)+'</b></div>'
@@ -298,14 +409,23 @@ function render(){
   var cur=current();
   var pending=!!(queue.pendingId&&cur&&queue.pendingId===cur.id);
   $('pendingBox').classList.toggle('hidden',!pending);
-  if(!cur){
+  if(!cur&&buildActive()){
+    /* caught up with what's loaded; more is streaming in (or paused) */
+    $('current').innerHTML='<div class="item">⏳ Loading…</div>'
+      +'<p class="small">'+queue.build.queried.length+'/'+queue.build.total
+      +' puppets loaded, '+total+' items so far. '
+      +(building?'Next links appear here as they land.'
+        :'Loading paused — tap the big button to resume.')+'</p>';
+    if(building)setPrimary('Building…','blue',null,true);
+    else setPrimary('Resume loading ▶','blue',maybeResumeBuild);
+  }else if(!cur){
     $('current').innerHTML='<div class="item">🎉 Queue finished</div><p class="small">Build a fresh queue when issues refill (~6h).</p>';
     setPrimary('Build fresh ▶','blue',function(){view='setup';fillSetup();render();});
   }else{
     var label={'issue':'Issue','pack':'Pack','issues-page':'Issues','deck':'Deck / packs'}[cur.type];
     $('current').innerHTML='<div class="item"><span class="type">'+label+'</span><br>'
       +cur.nation.replace(/_/g,' ')+'</div>'
-      +'<div class="small">Stop '+(queue.idx+1)+' of '+total
+      +'<div class="small">Stop '+(queue.idx+1)+' of '+total+(buildActive()?' so far':'')
       +(queue.items[queue.idx-1]&&queue.items[queue.idx-1].nation!==cur.nation?' · login switch coming up':'')
       +'</div>';
     if(pending) setPrimary('✓ Done — next','',function(){advance('done');});
@@ -341,28 +461,34 @@ function openCurrent(){
   }
 })();
 /* Back-button return: bfcache restore re-renders and shows the pending prompt. */
-window.addEventListener('pageshow',render);
-document.addEventListener('visibilitychange',function(){if(!document.hidden)render();});
+window.addEventListener('pageshow',function(){render();maybeResumeBuild();});
+document.addEventListener('visibilitychange',function(){
+  if(!document.hidden){render();maybeResumeBuild();}
+});
 
 $('save').onclick=function(){readSetup();log('Saved on this phone.');};
 $('buildLinks').onclick=buildLinksQueue;
 $('clear').onclick=function(){
   if(!confirm('Delete setup, queue and stats from this phone?'))return;
+  buildGen++; /* cancel any pending build */
   Object.values(LS).forEach(function(k){localStorage.removeItem(k);});
   setup={main:'',shared:'',puppets:''};queue=null;stats={issues:0,packs:0,startedAt:null};
   view='setup';fillSetup();$('log').textContent='Cleared.';render();
 };
 $('editSetup').onclick=function(){view='setup';fillSetup();render();};
+$('resumeQueue').onclick=function(){view='queue';render();maybeResumeBuild();};
 $('pendingAgain').onclick=openCurrent;
 $('markDone').onclick=function(){advance('done');};
 $('skip').onclick=function(){advance('skipped');};
 $('resetQueue').onclick=function(){
   if(!queue||!confirm('Throw away this queue?'))return;
+  buildGen++; /* cancel any pending build */
   queue=null;localStorage.removeItem(LS.queue);view='setup';fillSetup();render();
 };
 fillSetup();
 if(queue)view='queue';
 render();
+maybeResumeBuild();
 }
 </script>
 </body>
