@@ -65,7 +65,7 @@ assert(du.includes('mobilefarm=1'));
 
 /* fixed-button geometry is identical in sheet and userscript */
 const user = fs.readFileSync(path.join(__dirname, 'ns-mobile-farm.user.js'), 'utf8');
-for (const frag of ['min(190px,calc(50vw - 18px))', '108px',
+for (const frag of ['calc(50vw - 18px)', '200px', 'touch-action:none',
   'calc(16px + env(safe-area-inset-bottom))',
   'calc(12px + env(safe-area-inset-right))',
   'calc(12px + env(safe-area-inset-left))']) {
@@ -132,3 +132,20 @@ assert(html.includes('Loading puppets'), 'build progress shown distinctly');
 assert(html.includes('maybeResumeBuild'), 'resume on return wired');
 assert(html.includes('items ready'), 'ready-count shown while loading');
 console.log('test-queue.js: streaming assertions passed');
+
+/* ---- swipe-or-tap on the big buttons ---- */
+assert.strictEqual(H.MF_SWIPE_MIN_PX, 48);
+assert.strictEqual(H.isSwipeUp(0, -60, 300), true, 'deliberate swipe up fires');
+assert.strictEqual(H.isSwipeUp(10, -48, 200), true, 'threshold swipe fires');
+assert.strictEqual(H.isSwipeUp(0, -30, 200), false, 'short drag is not a swipe');
+assert.strictEqual(H.isSwipeUp(80, -50, 300), false, 'sideways drag is not a swipe');
+assert.strictEqual(H.isSwipeUp(0, 60, 300), false, 'swipe down does not fire');
+assert.strictEqual(H.isSwipeUp(0, -80, 2000), false, 'slow drag does not fire');
+for (const frag of ['attachSwipe', 'MF_SWIPE_MIN_PX = 48', 'suppressClickUntil',
+  'tap or swipe']) {
+  assert(html.includes(frag) || html.includes(frag.replace(' = ', '=')), 'sheet swipe: ' + frag);
+  assert(user.includes(frag), 'userscript swipe: ' + frag);
+}
+assert(user.includes('attachSwipe(submit'), 'login button swipe wired');
+assert(user.includes('attachSwipe(btn, fn)'), 'primary+pack swipe wired');
+console.log('test-queue.js: swipe assertions passed');

@@ -4,9 +4,13 @@ A mobile (iPhone Safari) version of the desktop gotIssues card-farming flow:
 query the API for every puppet's exact unanswered issues + unopened packs
 (like desktop gotIssues), streaming links into the queue as each puppet is
 queried — like Hare — so you tap through while the rest load.
-**The proceed button is always in the exact same spot** — fixed bottom-right,
-same size, on the sheet and on every NationStates page — so your thumb never
-moves. When a pack drops, its button appears in the mirror spot bottom-left
+**The proceed button is always in the exact same spot** — huge (half the
+screen wide, 200px tall), fixed bottom-right, same size, on the sheet and on
+every NationStates page — so your thumb never moves. **Tap it, or swipe up
+on it** — either gesture fires it (a deliberate ≥48px upward swipe; the
+button follows your finger and lights up, and the click after a swipe is
+swallowed so it never fires twice). When a pack drops, its button appears in
+the mirror spot bottom-left, same huge size, tap-or-swipe-up too
 (left = pack, right = proceed; no pack, left stays empty). No Enter-spam, no
 Firefox containers.
 
@@ -47,7 +51,7 @@ Two pieces:
      far and the big button shows "Building…" in its usual spot until the
      next links land. Reset/Clear cancels pending loading; building again
      replaces the old queue and build state.
-3. **Tap Next** (same bottom-right spot): opens the stop in the same tab.
+3. **Tap or swipe up on Next** (same bottom-right spot): opens the stop in the same tab.
    If you're logged in as the wrong puppet (or logged out), the userscript
    puts **"👆 Log in as \<nation\>"** in that exact same bottom-right spot —
    containerless switching, adapted from Kractero's Simple Card Switcher,
@@ -68,17 +72,21 @@ Two pieces:
 
 | Button | Position | Size |
 |---|---|---|
-| Proceed (Build/Next/Login/Answer/Back) | fixed, `right: 12px + safe-area`, `bottom: 16px + safe-area` | `min(190px, 50vw − 18px)` × `108px` |
+| Proceed (Build/Next/Login/Answer/Back) | fixed, `right: 12px + safe-area`, `bottom: 16px + safe-area` | `calc(50vw − 18px)` × `200px` |
 | Pack (only when one is available) | fixed mirror, `left: 12px + safe-area`, same bottom | same size, gold |
 
 Secondary actions (Skip, Mark done, Reset, Setup, ⚙, dismiss) live elsewhere
-on screen and never move or mimic the two thumb buttons.
+on screen and never move or mimic the two thumb buttons. Page content gets
+bottom padding so nothing hides behind the huge buttons. Both big buttons
+accept **tap or swipe up** (≥48px, mostly vertical, within 1.2s); disabled
+states ("Building…") ignore both, and a swipe suppresses its trailing click
+so an action can never fire twice.
 
 ## Rules compliance (by design)
 
-- **Every restricted action is your tap:** answering an issue, opening a pack,
-  and logging in/switching nations each require you to physically tap a
-  button. No timers, no auto-clicks, no background requests, nothing
+- **Every restricted action is your gesture:** answering an issue, opening a
+  pack, and logging in/switching nations each require you to physically tap
+  or swipe up on a button. No timers, no auto-clicks, no background requests, nothing
   simultaneous. The userscript disables other submit buttons on the login
   screen so a stray tap can't fire a second action.
 - **Identification:** sheet links and the login form carry
@@ -129,7 +137,8 @@ on screen and never move or mimic the two thumb buttons.
 4. **First run:** fill in Setup on the sheet (main nation, shared password,
    puppets), Save, Build queue. Tap Next; when the userscript asks, enter
    the same shared password in its ⚙ settings once. Then it's thumb
-   bottom-right, tap, tap, tap — and bottom-left whenever a pack drops.
+   bottom-right, tap (or swipe up), tap, tap — and bottom-left whenever a
+   pack drops.
 
 ## Known unknowns (not live-tested)
 
@@ -155,5 +164,5 @@ NationStates HTML. Things only a real run on your phone can confirm:
 `node test-queue.js` — puppet parsing with password overrides, fixture
 issues+packs XML parsing, API queue grouping, links-only fallback queue,
 streaming append + build-state persistence/resume without duplicates,
-URL building, and that the fixed-button geometry strings match between
-sheet and userscript. No network.
+URL building, swipe-up threshold logic, and that the fixed-button
+geometry strings match between sheet and userscript. No network.

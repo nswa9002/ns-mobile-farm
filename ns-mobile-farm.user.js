@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         NS Mobile Farm
 // @namespace    mobilefarm.9003
-// @version      2.0.0
-// @description  Touch companion for the Mobile Farm tap-through sheet: fixed right-side proceed button, pack button bottom-left. Only acts on URLs carrying mobilefarm=1. Never auto-clicks — every restricted action is your tap.
+// @version      2.1.0
+// @description  Touch companion for the Mobile Farm tap-through sheet: huge fixed right-side proceed button (tap or swipe up), pack button bottom-left. Only acts on URLs carrying mobilefarm=1. Never auto-clicks — every restricted action is your gesture.
 // @match        https://www.nationstates.net/*
 // @grant        GM_getValue
 // @grant        GM_setValue
@@ -110,18 +110,60 @@ function main() {
   }
 
   /* ==== SHARED BUTTON GEOMETRY — mirrored exactly in index.html ====
-     Primary (proceed): fixed right, width min(190px,50vw-18px), height 108px,
-     right 12px+safe-area, bottom 16px+safe-area. Pack: fixed mirror, left.
-     Same spot/size on every screen so the thumb never moves. */
+     Primary (proceed): fixed right, width calc(50vw - 18px) (half the
+     screen), height 200px, right 12px+safe-area, bottom 16px+safe-area.
+     Pack: fixed mirror, left, same size (12px gap between them).
+     Same spot/size on every screen so the thumb never moves.
+     Tap OR swipe up on either button fires it (see attachSwipe). */
+  /* Swipe-up gesture, same rule as the sheet: deliberate upward swipe
+     (>=48px, mostly vertical, within 1.2s) fires the same action as a tap;
+     the following click is suppressed so it never fires twice. */
+  const MF_SWIPE_MIN_PX = 48;
+  function isSwipeUp(dx, dy, ms) {
+    return dy <= -MF_SWIPE_MIN_PX && Math.abs(dy) >= Math.abs(dx) * 0.8 && ms <= 1200;
+  }
+  /* handleClick=false for the login submit button: a plain tap keeps its
+     native form-submit behavior; a swipe fires `fire` and suppresses the
+     click so the form submits exactly once. */
+  function attachSwipe(btn, fire, handleClick = true) {
+    let start = null, suppressClickUntil = 0;
+    const reset = () => { start = null; btn.style.transform = ''; btn.classList.remove('mf-swiping'); };
+    btn.addEventListener('pointerdown', (e) => {
+      if (btn.disabled) return;
+      start = { id: e.pointerId, x: e.clientX, y: e.clientY, t: Date.now() };
+      try { btn.setPointerCapture(e.pointerId); } catch (err) { /* optional */ }
+    });
+    btn.addEventListener('pointermove', (e) => {
+      if (!start || e.pointerId !== start.id) return;
+      const dy = Math.max(-72, Math.min(0, e.clientY - start.y));
+      btn.style.transform = 'translateY(' + (dy * 0.5) + 'px)';
+      btn.classList.toggle('mf-swiping', dy <= -MF_SWIPE_MIN_PX);
+    });
+    btn.addEventListener('pointerup', (e) => {
+      if (!start || e.pointerId !== start.id) return;
+      const dx = e.clientX - start.x, dy = e.clientY - start.y, ms = Date.now() - start.t;
+      reset();
+      if (!btn.disabled && isSwipeUp(dx, dy, ms)) {
+        suppressClickUntil = Date.now() + 600;
+        e.preventDefault();
+        fire();
+      }
+    });
+    btn.addEventListener('pointercancel', reset);
+    btn.addEventListener('click', (e) => {
+      if (Date.now() < suppressClickUntil) { e.preventDefault(); return; }
+      if (handleClick && !btn.disabled) fire();
+    });
+  }
   function showPrimary(label, cls, fn) {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.id = 'mf-primary';
     btn.className = cls || '';
     btn.textContent = label;
-    btn.addEventListener('click', fn);
+    attachSwipe(btn, fn);
     document.body.appendChild(btn);
-    document.body.style.paddingBottom = '170px';
+    document.body.style.paddingBottom = '240px';
     return btn;
   }
   function showPack(label, fn) {
@@ -129,9 +171,9 @@ function main() {
     btn.type = 'button';
     btn.id = 'mf-pack';
     btn.textContent = label;
-    btn.addEventListener('click', fn);
+    attachSwipe(btn, fn);
     document.body.appendChild(btn);
-    document.body.style.paddingBottom = '170px';
+    document.body.style.paddingBottom = '240px';
     return btn;
   }
   function showGear() {
@@ -230,6 +272,10 @@ function main() {
     submit.id = 'mf-primary';
     submit.className = 'mf-go';
     submit.textContent = '👆 Log in as ' + nation.replace(/_/g, ' ');
+    attachSwipe(submit, () => {
+      if (form.requestSubmit) form.requestSubmit(submit);
+      else submit.click();
+    }, false);
     form.appendChild(submit);
     wrap.appendChild(form);
     document.body.appendChild(wrap);
@@ -279,7 +325,7 @@ function main() {
     overlay.innerHTML =
       '<div class="mf-modal">' +
       '<h2>Mobile Farm settings</h2>' +
-      '<p>This is the only place your password lives — the sheet page never asks for or sees it. ' +
+      '<p>Enter the same password here and in the sheet: the sheet uses its copy for the API queue, this copy switches logins. ' +
       'Stored only on this phone (userscript storage / this site\'s localStorage). ' +
       'Sent only to nationstates.net when you tap a login button.</p>' +
       '<label>Main nation<input id="mf-set-main" autocapitalize="none"></label>' +
@@ -315,22 +361,29 @@ function main() {
   function injectStyles() {
     const style = document.createElement('style');
     style.textContent = `
-      #mf-primary{position:fixed;z-index:99999;width:min(190px,calc(50vw - 18px));height:108px;
+      #mf-primary{position:fixed;z-index:99999;width:calc(50vw - 18px);height:200px;
         right:calc(12px + env(safe-area-inset-right));bottom:calc(16px + env(safe-area-inset-bottom));
-        font-size:24px;font-weight:700;border:0;border-radius:18px;padding:12px;
-        background:#37c978;color:#06240f;box-shadow:0 6px 24px rgba(0,0,0,.5)}
-      #mf-pack{position:fixed;z-index:99999;width:min(190px,calc(50vw - 18px));height:108px;
+        font-size:28px;font-weight:700;border:0;border-radius:22px;padding:16px;
+        background:#37c978;color:#06240f;box-shadow:0 6px 24px rgba(0,0,0,.5);
+        touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;
+        will-change:transform}
+      #mf-pack{position:fixed;z-index:99999;width:calc(50vw - 18px);height:200px;
         left:calc(12px + env(safe-area-inset-left));bottom:calc(16px + env(safe-area-inset-bottom));
-        font-size:24px;font-weight:700;border:0;border-radius:18px;padding:12px;
-        background:#e0a02b;color:#2b1a02;box-shadow:0 6px 24px rgba(0,0,0,.5)}
+        font-size:28px;font-weight:700;border:0;border-radius:22px;padding:16px;
+        background:#e0a02b;color:#2b1a02;box-shadow:0 6px 24px rgba(0,0,0,.5);
+        touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;
+        will-change:transform}
+      #mf-primary::after,#mf-pack::after{content:"tap or swipe ↑";display:block;margin-top:10px;
+        font-size:15px;font-weight:600;opacity:.75}
       #mf-primary:active,#mf-pack:active{filter:brightness(1.25)}
+      #mf-primary.mf-swiping,#mf-pack.mf-swiping{filter:brightness(1.3)}
       #mf-primary.mf-back{background:#2b8fe0;color:#04182b}
       #mf-primary.mf-go{background:#37c978;color:#06240f}
       .mf-gear{position:fixed;z-index:99999;top:calc(10px + env(safe-area-inset-top));
         right:calc(10px + env(safe-area-inset-right));width:52px;height:52px;font-size:24px;
         border:0;border-radius:14px;background:#2a3350;color:#f2f4fa}
       #mf-login{position:fixed;inset:0;z-index:99998;background:rgba(16,19,26,.97);color:#f2f4fa;
-        display:flex;flex-direction:column;justify-content:center;padding:24px 24px 170px;
+        display:flex;flex-direction:column;justify-content:center;padding:24px 24px 240px;
         font-family:-apple-system,system-ui,sans-serif}
       .mf-login-title{font-size:28px;font-weight:700;margin-bottom:20px;text-align:center}
       .mf-auto{display:block;text-align:center;margin:12px;color:#9aa4bd}
@@ -340,7 +393,7 @@ function main() {
       body.mf-compact > *:not(#dilemma):not(#main):not(.mf-escape):not(#mf-primary):not(#mf-pack):not(.mf-gear){display:none!important}
       body.mf-compact .dilemmapaper,body.mf-compact .smalltext{display:none!important}
       body.mf-compact ol{list-style:none;padding:0;margin:0}
-      body.mf-compact{padding-bottom:170px} body.mf-compact button.mf-option{display:block;width:100%;min-height:76px;font-size:20px;
+      body.mf-compact{padding-bottom:240px} body.mf-compact button.mf-option{display:block;width:100%;min-height:76px;font-size:20px;
         margin:12px 0;border-radius:16px;white-space:normal;text-align:left;padding:18px}
       body.mf-compact button.mf-chosen{outline:4px solid #37c978;font-weight:700}
       body.mf-compact button.mf-dismiss{opacity:.55;min-height:56px;width:100%;margin-top:24px;border-radius:12px}
