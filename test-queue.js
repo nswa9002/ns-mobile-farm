@@ -183,32 +183,46 @@ assert.strictEqual(H.isStandalone({}, () => ({ matches: false })), false, 'brows
 assert.strictEqual(H.isStandalone(null, null), false, 'no signals, no warning');
 console.log('test-queue.js: standalone assertions passed');
 
-/* ---- deck open-pack control: first pack via open button / open URL ---- */
+/* ---- on-page open-pack button: giant button literally clicks it ---- */
 const U = require(path.join(__dirname, 'ns-mobile-farm.user.js'));
 const cand = (o) => Object.assign({ tag: 'BUTTON', href: '', formAction: '',
   className: '', id: '', name: '', text: '', value: '',
   disabled: false, hidden: false, isOurs: false }, o);
-/* (a) href open_loot_box link beats .lootboxbutton and text matches */
+/* (a) .button.lootboxbutton — the page's real open-pack button — wins
+   over everything, and the kind is a literal click */
 let pick = U.mfPickOpenPack([
+  cand({ tag: 'A', href: 'https://www.nationstates.net/page=deck/?open_loot_box=1', text: 'Open' }),
   cand({ className: 'lootboxbutton', text: 'Open pack' }),
+  cand({ className: 'button lootboxbutton', text: 'Open pack', id: 'real-one' }),
+]);
+assert.strictEqual(pick.kind, 'click', 'real button is clicked, not fetched');
+assert.strictEqual(pick.cand.id, 'real-one', '.button.lootboxbutton first');
+/* (a2) any .lootboxbutton beats href/form/text matches */
+pick = U.mfPickOpenPack([
+  cand({ tag: 'A', href: 'https://www.nationstates.net/page=deck/?open_loot_box=1', text: 'Open' }),
+  cand({ className: 'x lootboxbutton y', text: 'Open pack' }),
+]);
+assert.strictEqual(pick.kind, 'click');
+assert(pick.cand.className.includes('lootboxbutton'), 'lootboxbutton beats open URL link');
+/* (b) href open_loot_box link is clicked (not fetched) */
+pick = U.mfPickOpenPack([
+  cand({ text: 'Open pack' }),
   cand({ tag: 'A', href: 'https://www.nationstates.net/page=deck/?open_loot_box=1', text: 'Open' }),
 ]);
-assert.strictEqual(pick.kind, 'link', 'open_loot_box link wins');
-/* (b) form action open_loot_box beats class/text */
+assert.strictEqual(pick.kind, 'click', 'open_loot_box link clicked literally');
+assert.strictEqual(pick.cand.tag, 'A');
+/* (c) form action open_loot_box: its submit button gets clicked */
 pick = U.mfPickOpenPack([
   cand({ text: 'Open pack' }),
   cand({ tag: 'FORM', formAction: 'https://www.nationstates.net/page=deck/open_loot_box=1' }),
 ]);
-assert.strictEqual(pick.kind, 'form', 'open_loot_box form wins over text');
-/* (c) .lootboxbutton link navigates, button clicks */
-pick = U.mfPickOpenPack([cand({ tag: 'A', className: 'x lootboxbutton y', href: 'https://www.nationstates.net/page=deck/' })]);
-assert.strictEqual(pick.kind, 'link');
-pick = U.mfPickOpenPack([cand({ className: 'lootboxbutton' })]);
-assert.strictEqual(pick.kind, 'click');
-/* (d) attrs, (e) text; disabled/hidden/ours skipped */
+assert.strictEqual(pick.kind, 'form', 'open_loot_box form over text');
+/* (d) attrs, (e) text; disabled/hidden/ours skipped — our own giant
+   button can never be picked even if it says Open pack */
 pick = U.mfPickOpenPack([
   cand({ className: 'lootboxbutton', disabled: true }),
-  cand({ id: 'mf-pack', className: 'lootboxbutton', isOurs: true }),
+  cand({ id: 'mf-primary', className: 'button lootboxbutton mf-packgold',
+    text: '🎁 Open pack', isOurs: true }),
   cand({ name: 'open_pack', hidden: true }),
   cand({ text: 'Open a pack' }),
 ]);
@@ -347,19 +361,18 @@ for (const frag of ['initPackProcessing', 'mfFaceDownControl', 'mf-pack-panel',
   'mfAssembleSellFields', 'No bid', 'Sell @ ']) {
   assert(user.includes(frag), 'pack processing wiring: ' + frag);
 }
-assert(user.includes('@version      2.6.0'), 'userscript version bumped');
+assert(user.includes('@version      2.7.0'), 'userscript version bumped');
 console.log('test-queue.js: pack-processing assertions passed');
 
-/* ---- inline pack opening: toggle, open URL, parse, junk form, fallback ---- */
-assert(user.includes('@version      2.6.0'), 'userscript version bumped for inline packs');
-const inlineUrl = U.mfInlineOpenUrl('Cardmania 1', { mobilefarm: '1', mfitem: 'i7', mfInline: '1' });
-assert(inlineUrl.startsWith(
-  'https://www.nationstates.net/page=deck/nation=cardmania_1/?open_loot_box=1'),
-  'constructed open URL: query-param open_loot_box, canonical nation');
-assert(!inlineUrl.includes('template-overall'), 'constructed open URL drops template-overall=none');
-assert.strictEqual(U.mfPlainDeckUrl('Cardmania 1', {}),
-  'https://www.nationstates.net/page=deck/nation=cardmania_1/');
-assert(inlineUrl.includes('mobilefarm=1') && inlineUrl.includes('mfInline=1'));
+/* ---- inline pack opening: toggle + literal real-button click ---- */
+assert(user.includes('@version      2.7.0'), 'userscript version bumped for inline packs');
+/* no fetch-based opening left: no constructed open URL, no form copying,
+   no retry ladder */
+for (const gone of ['mfInlineOpenUrl', 'mfPlainDeckUrl', 'mfExtractOpenPackAction',
+  'mfOpenDiagnostics', 'openPackInline', 'renderFetchedPack', 'fetchOpenAction',
+  'mf-inline-holder', 'DOMParser', 'retry-open-fetch', 'Try open again']) {
+  assert(!user.includes(gone), 'fetch-opening removed: ' + gone);
+}
 /* preference: sheet param wins, then userscript setting, default ON */
 assert.strictEqual(U.mfResolveInlinePref('0', true), false, 'sheet off wins');
 assert.strictEqual(U.mfResolveInlinePref('1', false), true, 'sheet on wins');
@@ -396,17 +409,19 @@ assert.strictEqual(U.mfExtractJunkAction('<p>nothing</p>'), null);
 assert.strictEqual(U.mfJunkResponseState('<p>Card junked!</p>', 200), 'junked');
 assert.strictEqual(U.mfJunkResponseState('<p>Security error</p>', 200), 'error');
 assert.strictEqual(U.mfJunkResponseState('<p>deck</p>', 200), 'unknown');
-/* wiring: inline path, toggle, fallback, next-pack, old route preserved */
-for (const frag of ['openPackInline', 'mfInlineOpenUrl', 'DOMParser',
-  'mf-inline-holder', 'Open on deck page', 'Open next pack',
+/* wiring: literal click, reveal, go-to-deck, toggle, next-pack */
+for (const frag of ['clickRealOpenButton', 'revealRealOpenButton',
+  'findOpenPackControl', 'gatherOpenCandidates', 'mf-real-open',
+  'scrollIntoView', 'Go to deck', 'Open next pack', 'mf_open_pending',
   'mf-set-inline', 'loadPrefs', 'mfInline']) {
   assert(user.includes(frag), 'inline wiring: ' + frag);
 }
+assert(user.includes('ctrl.el.click()'), 'giant button literally clicks the real button');
 assert(user.includes('triggerOpenPack'), 'toggle-off deck route preserved');
 assert(user.includes('Pack — go to deck'), 'toggle-off result route preserved');
 console.log('test-queue.js: inline pack assertions passed');
 
-/* ---- one-button inline mode + opening fixes + diagnostics (v2.6.0) ---- */
+/* ---- one-button inline mode + real-button click (v2.7.0) ---- */
 /* state machine sequence: login -> answer -> open -> opening -> back ->
    open-next / back; confirm-sell wins; retry only after failure */
 assert.strictEqual(U.mfOneButtonState({ needLogin: true }), 'login');
@@ -419,54 +434,37 @@ assert.strictEqual(U.mfOneButtonState(
 assert.strictEqual(U.mfOneButtonState(
   { processing: true, packProcessed: true, nextPack: false }), 'back');
 assert.strictEqual(U.mfOneButtonState({ confirmSell: true, processing: true }), 'confirm-sell');
-assert.strictEqual(U.mfOneButtonState({ openFailed: true, canRetryFetch: true }), 'retry-open-fetch');
-assert.strictEqual(U.mfOneButtonState({ openFailed: true, canRetryFetch: false }), 'back');
+assert.strictEqual(U.mfOneButtonState({ packElsewhere: true }), 'go-to-deck');
+assert.strictEqual(U.mfOneButtonLabel('go-to-deck'), '🎁 Go to deck');
 assert.strictEqual(U.mfOneButtonState({}), 'back');
 assert.strictEqual(U.mfOneButtonLabel('open-pack'), '🎁 Open pack');
 assert.strictEqual(U.mfOneButtonLabel('open-next-pack'), '🎁 Open next pack');
 assert.strictEqual(U.mfOneButtonLabel('login', 'cardmania_1'), '👆 Log in as cardmania 1');
-/* verbatim deck open action: form with chk/localid copied exactly */
-const deckFixture = '<html><head><title>Deck</title></head><body>' +
-  '<form method="POST" action="page=deck/nation=cardmania_1">' +
-  '<input type="hidden" name="chk" value="chk123">' +
-  '<input type="hidden" name="localid" value="lid7">' +
-  '<button class="button lootboxbutton" name="open_loot_box" value="1">Open pack</button>' +
-  '</form></body></html>';
-const openAction = U.mfExtractOpenPackAction(deckFixture);
-assert.strictEqual(openAction.kind, 'form');
-assert.strictEqual(openAction.fields.chk, 'chk123', 'chk copied verbatim');
-assert.strictEqual(openAction.fields.localid, 'lid7', 'localid copied verbatim');
-assert.strictEqual(openAction.fields.open_loot_box, '1', 'named open submit copied');
-assert.strictEqual(U.mfExtractOpenPackAction(
-  '<a href="page=deck/nation=x/?open_loot_box=1">Open</a>').kind, 'link');
-assert.strictEqual(U.mfExtractOpenPackAction('<p>no packs</p>'), null);
-/* broader card counting + diagnostics extraction */
+/* no-button diagnostics: lists controls found, leaks nothing */
+const diag = U.mfControlsDiagnostics([
+  cand({ className: 'button big', text: 'Sell card' }),
+  cand({ tag: 'A', href: 'https://www.nationstates.net/page=deck/nation=x/?mobilefarm=1&mfreturn=https://example.com/',
+    text: 'Deck', id: 'decklink' }),
+  cand({ id: 'mf-primary', className: 'mf-packgold', text: '🎁 Open pack', isOurs: true }),
+  cand({ name: 'localid', value: 'secretlid', hidden: true }),
+], 'deck / cardmania_1');
+assert.strictEqual(diag.count, 3, 'our own button excluded from diagnostics');
+assert(diag.text.includes('no on-page open-pack button found'));
+assert(diag.text.includes('class="button big"'));
+assert(diag.text.includes('href-path=/page=deck/nation=x/'), 'path only');
+assert(!diag.text.includes('secretlid'), 'diagnostics never leak field values');
+assert(!diag.text.includes('mfreturn'), 'diagnostics never leak marker query');
+assert(!diag.text.includes('mf-primary'), 'our button not listed');
+/* broader card counting still available for reveal sanity */
 assert.strictEqual(U.mfCountPackCards(
   '<button class="deckcard-junk-button"></button>'.repeat(5)), 5,
   'junk buttons count as cards if container class changed');
-const diag = U.mfOpenDiagnostics({
-  method: 'deck open form/link verbatim', status: 200,
-  url: 'https://www.nationstates.net/page=deck/nation=x/?mobilefarm=1&mfreturn=https://example.com/',
-  html: '<title>Card Deck</title><h1>Your Deck</h1><div id="loggedout"></div>' +
-    '<p>You have no unopened packs.</p><input type="hidden" name="localid" value="secretlid">',
-});
-assert.strictEqual(diag.path, '/page=deck/nation=x/', 'diagnostics path only, no query');
-assert.strictEqual(diag.title, 'Card Deck');
-assert.strictEqual(diag.heading, 'Your Deck');
-assert.strictEqual(diag.loginForm, true);
-assert.strictEqual(diag.lootButton, false);
-assert.strictEqual(diag.cards, 0);
-assert(diag.text.includes('HTTP status: 200'));
-assert(diag.text.includes('login form found: yes'));
-assert(!diag.text.includes('secretlid'), 'diagnostics never leak hidden-field values');
-assert(!diag.text.includes('mfreturn'), 'diagnostics never leak marker query');
-/* wiring: one-button inline, click-real-control, verbatim fetch, diagnostics */
+/* wiring: one-button inline, literal click, no-button diagnostics */
 for (const frag of ['mfOneButtonState', 'mfOneButtonLabel', 'mf-packgold',
-  'Copy diagnostics', 'mfOpenDiagnostics', 'mfExtractOpenPackAction',
-  'mfPlainDeckUrl', 'mf_open_pending', 'mfkind', 'showEscape',
-  'mf-confirm-cancel', "redirect: 'follow'"]) {
+  'Copy diagnostics', 'mfControlsDiagnostics', 'showNoOpenButton',
+  'mf_open_pending', 'mfkind', 'showEscape', 'mf-confirm-cancel']) {
   assert(user.includes(frag), 'one-button wiring: ' + frag);
 }
 assert(html.includes('one button does everything'), 'sheet one-button copy');
 assert(user.includes('hidePack()'), 'inline hides left pack button');
-console.log('test-queue.js: one-button/diagnostics assertions passed');
+console.log('test-queue.js: one-button/real-button assertions passed');

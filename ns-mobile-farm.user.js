@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         NS Mobile Farm
 // @namespace    mobilefarm.9003
-// @version      2.6.0
-// @description  Touch companion for the Mobile Farm tap-through sheet: ONE huge fixed right-side button (tap or swipe up) drives everything in inline mode — Next, log in, answer, open pack, back to queue. Inline pack opening (toggleable; off = old bottom-left pack button) + pack processing (pre-flip, one-tap junk, sell-at-bid with price confirm). Only acts on URLs carrying mobilefarm=1. Never auto-clicks a restricted action — every login/answer/open/junk/sell is your gesture (card flips are display-only).
+// @version      2.7.0
+// @description  Touch companion for the Mobile Farm tap-through sheet: ONE huge fixed right-side button (tap or swipe up) drives everything in inline mode — Next, log in, answer, open pack, back to queue. Inline pack opening = the giant button literally clicks the page's own open-pack button (toggleable; off = old bottom-left pack button) + pack processing (pre-flip, one-tap junk, sell-at-bid with price confirm). Only acts on URLs carrying mobilefarm=1. Never auto-clicks a restricted action — every login/answer/open/junk/sell is your gesture (card flips are display-only).
 // @match        https://www.nationstates.net/*
 // @grant        GM_getValue
 // @grant        GM_setValue
@@ -12,33 +12,43 @@
 'use strict';
 
 /* ---- pure pack-control helpers (unit-tested in test-queue.js) ----
-   The deck page's first pack opens via the page's own open-pack control,
-   whose href/form-action carries the open_loot_box URL. Candidates are
-   plain descriptors gathered from the DOM; picking is pure so the
-   priority order can be tested without a browser. */
+   Jeremy: use the ON-PAGE open pack button itself. The giant button
+   literally clicks the page's real open-pack button — no fetch, no
+   constructed URL, no form copying. Candidates are plain descriptors
+   gathered from the DOM; picking is pure so the priority order can be
+   tested without a browser. */
 function mfPickOpenPack(cands) {
   const usable = (c) => c && !c.disabled && !c.hidden && !c.isOurs;
   const list = (cands || []).filter(usable);
-  /* (a) link whose href is the open URL */
+  const hasClass = (c, name) =>
+    new RegExp('(^|\\s)' + name + '(\\s|$)').test(c.className || '');
+  /* (a) the page's real open-pack button: .button.lootboxbutton first,
+     then any .lootboxbutton. Kind is always 'click' — we literally
+     click the element and let the page do whatever it does. */
   for (const c of list) {
-    if (c.tag === 'A' && /open_loot_box/.test(c.href || '')) return { kind: 'link', cand: c };
+    if (c.tag !== 'FORM' && hasClass(c, 'button') && hasClass(c, 'lootboxbutton')) {
+      return { kind: 'click', cand: c };
+    }
   }
-  /* (b) form whose action is the open URL (trigger via its submit) */
+  for (const c of list) {
+    if (c.tag !== 'FORM' && hasClass(c, 'lootboxbutton')) {
+      return { kind: 'click', cand: c };
+    }
+  }
+  /* (b) link whose href is the open URL — still just clicked */
+  for (const c of list) {
+    if (c.tag === 'A' && /open_loot_box/.test(c.href || '')) return { kind: 'click', cand: c };
+  }
+  /* (c) form whose action is the open URL (its submit button is clicked) */
   for (const c of list) {
     if (c.tag === 'FORM' && /open_loot_box/.test(c.formAction || '')) return { kind: 'form', cand: c };
-  }
-  /* (c) historical .lootboxbutton class */
-  for (const c of list) {
-    if (/(^|\s)lootboxbutton(\s|$)/.test(c.className || '')) {
-      return { kind: c.tag === 'A' && c.href ? 'link' : 'click', cand: c };
-    }
   }
   /* (d) class/id/name mentions loot/pack */
   for (const c of list) {
     if (c.tag === 'FORM') continue;
     const attrs = ((c.className || '') + ' ' + (c.id || '') + ' ' + (c.name || '')).toLowerCase();
     if (/(open|loot|pack)/.test(attrs) && /(loot|pack)/.test(attrs)) {
-      return { kind: c.tag === 'A' && c.href ? 'link' : 'click', cand: c };
+      return { kind: 'click', cand: c };
     }
   }
   /* (e) visible text says open + pack/loot */
@@ -46,7 +56,7 @@ function mfPickOpenPack(cands) {
     if (c.tag === 'FORM') continue;
     const text = ((c.text || '') + ' ' + (c.value || '')).toLowerCase();
     if (/\bopen\b/.test(text) && /(pack|loot)/.test(text)) {
-      return { kind: c.tag === 'A' && c.href ? 'link' : 'click', cand: c };
+      return { kind: 'click', cand: c };
     }
   }
   return null;
@@ -227,74 +237,12 @@ function mfNextCardState(current, action) {
 
 
 /* ---- inline pack opening (pure, unit-tested) ----
-   Inline open does NOT depend on finding the deck page's open-pack
-   control (the selector/text detection that could silently fail, and
-   whose own JS may not run under template-overall=none): the tap
-   fetches the constructed open URL and the revealed cards are parsed
-   out of the response and rendered into the processing panel in place. */
+   Inline = one button, and pressing it clicks the page's OWN open-pack
+   button. Nothing is fetched to open a pack and no open URL is ever
+   constructed; if no real button is on this page, the one button goes
+   to the deck page where the real button lives. */
 function mfCanonNationName(nation) {
   return String(nation || '').trim().toLowerCase().replace(/\s+/g, '_');
-}
-/* Constructed open URL, LAST resort only. Two shape fixes vs v2.5.0:
-   open_loot_box=1 as a QUERY param (the shape gotIssues/SCS use —
-   searchParams.has('open_loot_box')), and NO template-overall=none
-   (the bare template may break the loot-box reveal markup/JS). */
-function mfInlineOpenUrl(nation, markers) {
-  const base = 'https://www.nationstates.net/page=deck/nation='
-    + encodeURIComponent(mfCanonNationName(nation)) + '/?open_loot_box=1';
-  return mfWithMarkers(base, markers || {});
-}
-/* Plain deck URL (no template-overall=none) for fetching the deck page
-   to copy its real open-pack form/link verbatim. */
-function mfPlainDeckUrl(nation, markers) {
-  const base = 'https://www.nationstates.net/page=deck/nation='
-    + encodeURIComponent(mfCanonNationName(nation)) + '/';
-  return mfWithMarkers(base, markers || {});
-}
-/* The deck page's REAL open action, copied verbatim from its HTML:
-   a form whose action/fields mention open_loot_box or which contains
-   the .lootboxbutton (copy EVERY field incl. chk/localid + the named
-   submit), else a link whose href carries open_loot_box. This is what
-   the page itself would send — no guessed URL shape. */
-function mfExtractOpenPackAction(html) {
-  const s = String(html || '');
-  const formRe = /<form\b([^>]*)>([\s\S]*?)<\/form>/gi;
-  let m;
-  while ((m = formRe.exec(s)) !== null) {
-    const attrs = m[1], body = m[2];
-    const action = mfDecodeEntities(mfAttr(attrs, 'action') || '');
-    if (!/open_loot_box/.test(action) && !/lootboxbutton/.test(body)
-      && !/name\s*=\s*["']open_loot_box["']/.test(body)) continue;
-    const fields = {};
-    let submitField = null;
-    for (const tag of body.match(/<input\b[^>]*>/gi) || []) {
-      const name = mfAttr(tag, 'name');
-      if (!name) continue;
-      const type = (mfAttr(tag, 'type') || 'text').toLowerCase();
-      const value = mfDecodeEntities(mfAttr(tag, 'value') || '');
-      if (type === 'submit' || type === 'button' || type === 'image') {
-        if (type === 'submit' && (!submitField || /lootboxbutton/.test(tag))) {
-          submitField = { name, value };
-        }
-        continue;
-      }
-      if ((type === 'checkbox' || type === 'radio') && !/\bchecked\b/i.test(tag)) continue;
-      fields[name] = value;
-    }
-    for (const tag of body.match(/<button\b[^>]*>/gi) || []) {
-      const name = mfAttr(tag, 'name');
-      const type = (mfAttr(tag, 'type') || 'submit').toLowerCase();
-      if (name && type === 'submit' && (!submitField || /lootboxbutton/.test(tag))) {
-        submitField = { name, value: mfDecodeEntities(mfAttr(tag, 'value') || '') };
-      }
-    }
-    if (submitField) fields[submitField.name] = submitField.value;
-    return { kind: 'form', action,
-      method: (mfAttr(attrs, 'method') || 'POST').toUpperCase(), fields };
-  }
-  const link = s.match(/<a\b[^>]*href\s*=\s*["']([^"']*open_loot_box[^"']*)["']/i);
-  if (link) return { kind: 'link', href: mfDecodeEntities(link[1]) };
-  return null;
 }
 /* Broader pack-card count for fetched HTML: containers, else junk
    buttons (one per card) if the container class changed. */
@@ -311,50 +259,39 @@ function mfStripHtmlText(html) {
     .replace(/<[^>]+>/g, ' '))
     .replace(/\s+/g, ' ').trim();
 }
-/* Failure diagnostics Jeremy can screenshot / copy: what actually came
-   back when an open attempt produced no pack. Path only (no query, so
-   no marker/return URLs), no hidden-field values (tags stripped). */
-function mfOpenDiagnostics(input) {
-  const o = input || {};
-  const html = String(o.html || '');
-  let path = '';
-  try { path = new URL(o.url || '', 'https://www.nationstates.net/').pathname; }
-  catch (e) { path = String(o.url || '').split('?')[0]; }
-  const titleM = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
-  const headM = html.match(/<h[12]\b[^>]*>([\s\S]*?)<\/h[12]>/i);
-  const d = {
-    method: o.method || 'unknown',
-    status: o.status == null ? '—' : o.status,
-    path,
-    title: titleM ? mfStripHtmlText(titleM[1]).slice(0, 120) : '',
-    heading: headM ? mfStripHtmlText(headM[1]).slice(0, 120) : '',
-    loginForm: mfLooksLikeLogin(html),
-    lootButton: /lootboxbutton/.test(html),
-    openAction: !!mfExtractOpenPackAction(html),
-    cards: mfCountPackCards(html),
-    error: o.error || '',
-    snippet: mfStripHtmlText(html).slice(0, 280),
+/* Diagnostics ONLY for "no real open-pack button found on this page":
+   what controls WERE on the page, so Jeremy can screenshot/copy it.
+   Descriptors only — no href query strings, no field values. */
+function mfControlsDiagnostics(cands, pageLabel) {
+  const list = (cands || []).filter(c => c && !c.isOurs).slice(0, 40);
+  const lines = list.map(c => {
+    let path = '';
+    if (c.href) {
+      try { path = new URL(c.href, 'https://www.nationstates.net/').pathname; }
+      catch (e) { path = String(c.href).split('?')[0]; }
+    }
+    return [String(c.tag || '?').toLowerCase(),
+      c.className ? 'class="' + c.className + '"' : '',
+      c.id ? 'id="' + c.id + '"' : '',
+      c.name ? 'name="' + c.name + '"' : '',
+      c.hidden ? '(hidden)' : '', c.disabled ? '(disabled)' : '',
+      path ? 'href-path=' + path : '',
+      /* text only, never value: a hidden input's value is a secret */
+      'text="' + mfStripHtmlText(c.text || '').slice(0, 60) + '"',
+    ].filter(Boolean).join(' ');
+  });
+  return {
+    count: list.length,
+    text: ['Mobile Farm: no on-page open-pack button found',
+      'page: ' + (pageLabel || '(unknown)'),
+      'controls on page (' + list.length + '):',
+      ...(lines.length ? lines : ['(none)'])].join('\n'),
   };
-  d.text = [
-    'Mobile Farm pack-open diagnostics',
-    'method: ' + d.method,
-    'HTTP status: ' + d.status,
-    'final path: ' + (d.path || '(none)'),
-    'page title: ' + (d.title || '(none)'),
-    'first heading: ' + (d.heading || '(none)'),
-    'login form found: ' + (d.loginForm ? 'yes' : 'no'),
-    'lootboxbutton found: ' + (d.lootButton ? 'yes' : 'no'),
-    'open-pack form/link found: ' + (d.openAction ? 'yes' : 'no'),
-    'pack cards found: ' + d.cards,
-    d.error ? 'error: ' + d.error : null,
-    'page text starts: ' + (d.snippet || '(empty)'),
-  ].filter(Boolean).join('\n');
-  return d;
 }
 /* ONE-BUTTON state machine (inline mode): the fixed right button is the
    only thumb button; its label/action follow the flow state. Pure so
    the sequence can be unit-tested: login -> answer -> open-pack ->
-   opening -> back (process cards) -> open-next-pack / back. */
+   opening -> back (process cards) -> open-next-pack / go-to-deck / back. */
 function mfOneButtonState(ctx) {
   const c = ctx || {};
   if (c.confirmSell) return 'confirm-sell';
@@ -364,7 +301,7 @@ function mfOneButtonState(ctx) {
   if (c.processing && c.packProcessed && c.nextPack) return 'open-next-pack';
   if (c.processing) return 'back';
   if (c.packAvailable) return 'open-pack';
-  if (c.openFailed && c.canRetryFetch) return 'retry-open-fetch';
+  if (c.packElsewhere) return 'go-to-deck';
   return 'back';
 }
 function mfOneButtonLabel(state, nation) {
@@ -375,7 +312,7 @@ function mfOneButtonLabel(state, nation) {
     case 'open-pack': return '🎁 Open pack';
     case 'open-next-pack': return '🎁 Open next pack';
     case 'opening': return '🎁 Opening…';
-    case 'retry-open-fetch': return '🎁 Try open again';
+    case 'go-to-deck': return '🎁 Go to deck';
     case 'confirm-sell': return '✓ Confirm sell';
     default: return '⬅ Back to queue';
   }
@@ -454,9 +391,8 @@ if (typeof module !== 'undefined' && module.exports) {
     mfParsePrice, mfFormatPrice, mfHighestBidFromHtml, mfExtractLocalId,
     mfExtractSellForm, mfAssembleSellFields, mfSellResponseState,
     mfParseCardLink, mfNextCardState,
-    mfInlineOpenUrl, mfPlainDeckUrl, mfCanonNationName,
-    mfExtractOpenPackAction, mfCountPackCards, mfStripHtmlText,
-    mfOpenDiagnostics, mfOneButtonState, mfOneButtonLabel,
+    mfCanonNationName, mfCountPackCards, mfStripHtmlText,
+    mfControlsDiagnostics, mfOneButtonState, mfOneButtonLabel,
     mfResolveInlinePref, mfCountDeckCards,
     mfLooksLikeLogin, mfExtractJunkAction, mfJunkResponseState,
   };
@@ -491,9 +427,10 @@ function main() {
   const inlinePacks = mfResolveInlinePref(params.get('mfInline'),
     loadPrefs().inlinePacks);
   if (params.has('mfInline')) savePrefs({ inlinePacks });
-  let inlineBusy = false;
-  let inlineNextPack = false; /* another pack waiting after this one */
-  let openAttempt = 0; /* 0 = click real control, 1 = deck form/link fetch */
+  let openingBusy = false; /* a real-button click is in flight */
+  let mfBusy = false; /* a junk/sell is in flight (sequential rule) */
+  const mfSleep = (ms) => new Promise(r => setTimeout(r, ms));
+  let mfLastFetchAt = 0;
   let packProcessingActive = false;
   /* Queue-item kind from the sheet (pack/deck/issue/…): a pack stop is
      guaranteed a pack, so the one button offers Open immediately. */
@@ -516,7 +453,7 @@ function main() {
   const isDeck = /page=deck/.test(url.pathname);
   const hasDilemmaPaper = !!document.querySelector('.dilemmapaper');
   const lootBtn = document.querySelector('.lootboxbutton');
-  const openPack = isDeck ? findOpenPackControl() : null;
+  const openPack = findOpenPackControl();
 
   /* ---- login switching (adapted from Kractero's Simple Card Switcher,
          Enter key replaced by one giant tap button) ---- */
@@ -537,66 +474,86 @@ function main() {
      left button to "go to deck" from the deck — the first pack never
      triggered. */
   if (isDeck) {
-    /* INLINE (one button): the fixed RIGHT button is 🎁 Open pack when a
-       pack is available (queue pack stop, open control present, or the
-       page says unopened packs exist); press it and the pack opens in
-       place, then the same button is ⬅ Back to queue. No left button.
-       A small top-left escape still lets him leave without opening.
-       NON-inline: previous behavior — left button mirrors the deck's
-       open-pack control, right is always back to queue. */
-    const packLikely = mfkind === 'pack' || !!openPack || !!lootBtn
+    /* INLINE (one button): the fixed RIGHT button is 🎁 Open pack and
+       pressing it literally clicks the deck page's OWN open-pack
+       button (scrolled into view + outlined so he can see it). The
+       page then does whatever it does — navigate or reveal in place —
+       and pack processing picks up from there. No fetch, no
+       constructed URL. If no real button is on the deck, show what
+       controls were found instead of guessing. Small top-left escape
+       leaves without opening.
+       NON-inline: previous behavior — left button clicks the deck's
+       open-pack button, right is always back to queue. */
+    const packLikely = mfkind === 'pack' || !!openPack
       || mfDeckIndicatesPacks(document.body && document.body.textContent);
     if (inlinePacks && targetNation) {
       hidePack();
-      if (packLikely) {
+      if (openPack) {
+        revealRealOpenButton(openPack.el);
         showPrimary(mfOneButtonLabel('open-pack'), 'mf-packgold',
-          () => openPackInline(targetNation));
+          () => clickRealOpenButton(targetNation));
         showEscape('⬅ Back to queue', backButton(returnUrl, itemId).fn);
+      } else if (packLikely) {
+        showNoOpenButton(targetNation);
+        showPrimary('⬅ Back to queue', 'mf-back', backButton(returnUrl, itemId).fn);
+        showEscape('↻ Reload deck', () => { location.href = deckUrl(targetNation); });
       } else {
         showPrimary('⬅ Back to queue', 'mf-back', backButton(returnUrl, itemId).fn);
-        showEscape('🎁 Try open pack', () => openPackInline(targetNation));
       }
     } else if (openPack) {
+      revealRealOpenButton(openPack.el);
       showPack('🎁 Open pack', () => triggerOpenPack(openPack));
       showPrimary('⬅ Back to queue', 'mf-back', backButton(returnUrl, itemId).fn);
     } else if (mfDeckIndicatesPacks(document.body && document.body.textContent)) {
-      showPack('🎁 Open pack', () => {
-        location.href = mfWithMarkers(location.href, Object.assign(
-          { open_loot_box: '1' }, markerParams()));
-      });
+      showNoOpenButton(targetNation);
       showPrimary('⬅ Back to queue', 'mf-back', backButton(returnUrl, itemId).fn);
     } else {
       showPrimary('⬅ Back to queue', 'mf-back', backButton(returnUrl, itemId).fn);
     }
     showGear();
     /* Pack processing: pre-flip + compact junk/sell rows, when this deck
-       page is showing a freshly opened pack (non-inline route, a reload
-       after opening, or landing here from an open click that navigated).
-       Inline opens call it with fetched cards. */
+       page is showing a freshly opened pack (landing here after the
+       real button navigated, or a reload after opening). */
     initPackProcessing();
     return;
   }
 
   if (isEnact || lootBtn) {
-    /* Issue answered. INLINE (one button): if a pack dropped, the fixed
-       RIGHT button becomes 🎁 Open pack immediately — one press opens it
-       in place; after processing the same button is ⬅ Back to queue.
-       No left button; small top-left escape leaves without opening.
-       NON-inline: left button goes to the deck, right is back. */
+    /* Issue answered. INLINE (one button): if a pack dropped and the
+       page has its real open-pack button, the fixed RIGHT button is
+       🎁 Open pack and pressing it clicks that real button. If a pack
+       dropped but there's no real button on THIS page, the button is
+       🎁 Go to deck — the deck is where the real button lives, and
+       there the same spot becomes 🎁 Open pack. No left button; small
+       top-left escape leaves without opening.
+       NON-inline: left button goes to the deck / clicks the real
+       button, right is back. */
     if (lootBtn && targetNation && inlinePacks) {
       hidePack();
-      showPrimary(mfOneButtonLabel('open-pack'), 'mf-packgold',
-        () => openPackInline(targetNation));
+      if (openPack) {
+        revealRealOpenButton(openPack.el);
+        showPrimary(mfOneButtonLabel('open-pack'), 'mf-packgold',
+          () => clickRealOpenButton(targetNation));
+      } else {
+        showPrimary(mfOneButtonLabel('go-to-deck'), 'mf-packgold',
+          () => { location.href = deckUrl(targetNation); });
+      }
       showEscape('⬅ Back to queue', backButton(returnUrl, itemId).fn);
     } else if (lootBtn && targetNation) {
-      showPack('🎁 Pack — go to deck', () => { location.href = deckUrl(targetNation); });
+      if (openPack) {
+        revealRealOpenButton(openPack.el);
+        showPack('🎁 Open pack', () => triggerOpenPack(openPack));
+      } else {
+        showPack('🎁 Pack — go to deck', () => { location.href = deckUrl(targetNation); });
+      }
       showPrimary('⬅ Back to queue', 'mf-back', backButton(returnUrl, itemId).fn);
     } else {
       if (inlinePacks) hidePack();
       showPrimary('⬅ Back to queue', 'mf-back', backButton(returnUrl, itemId).fn);
     }
     showGear();
-    /* Landed here from an open click that navigated and revealed cards? */
+    /* Landed here from a real-button click that navigated and revealed
+       cards? Then pack processing takes over. */
     initPackProcessing();
     return;
   }
@@ -622,18 +579,13 @@ function main() {
       + '&userclick=' + Date.now();
   }
 
-  /* Find the deck page's real open-pack control. The first pack opens
-     via this control / its open_loot_box URL, so detection is layered,
-     most specific first (see mfPickOpenPack):
-       a. <a> href contains open_loot_box
-       b. <form> action contains open_loot_box (trigger via its submit)
-       c. .lootboxbutton
-       d. class/id/name mentions loot/pack
-       e. visible text "open" + "pack/loot"
-     Skips disabled/hidden and our own injected buttons. Hidden check
-     uses computed style, not offsetParent (fixed/sticky controls and
-     template-none pages can report offsetParent null while visible). */
-  function findOpenPackControl() {
+  /* Gather every control on the page as a descriptor for
+     mfPickOpenPack / mfControlsDiagnostics. Our own injected UI is
+     flagged isOurs so detection can never pick our giant button, the
+     pack panel, settings, confirm or login. Hidden uses computed
+     style, not offsetParent (fixed/sticky controls and template-none
+     pages can report offsetParent null while visible). */
+  function gatherOpenCandidates() {
     const els = document.querySelectorAll(
       'a, form, button, input[type="submit"], input[type="button"]');
     const cands = [];
@@ -643,24 +595,180 @@ function main() {
         const cs = getComputedStyle(el);
         hidden = cs.display === 'none' || cs.visibility === 'hidden';
       } catch (e) { /* keep visible */ }
+      const cls = typeof el.className === 'string' ? el.className : '';
       cands.push({
         el,
         tag: el.tagName,
         href: el.tagName === 'A' ? (el.href || '') : '',
         formAction: el.tagName === 'FORM' ? (el.action || '') : '',
-        className: typeof el.className === 'string' ? el.className : '',
+        className: cls,
         id: el.id || '',
         name: (el.getAttribute && el.getAttribute('name')) || '',
         text: el.textContent || '',
         value: el.value || '',
         disabled: !!el.disabled,
         hidden,
-        isOurs: /^mf-/.test(el.id || '')
-          || !!(el.closest && el.closest('#mf-pack-panel, #mf-confirm, #mf-settings, #mf-login')),
+        isOurs: /^mf-/.test(el.id || '') || /(^|\s)mf-/.test(cls)
+          || !!(el.closest && el.closest(
+            '#mf-pack-panel, #mf-confirm, #mf-settings, #mf-login, #mf-escape')),
       });
     });
-    const picked = mfPickOpenPack(cands);
+    return cands;
+  }
+
+  /* The page's real open-pack button (.button.lootboxbutton first —
+     see mfPickOpenPack), or null. Re-gathered fresh at press time so a
+     re-rendered page can't leave us clicking a stale node. */
+  function findOpenPackControl() {
+    const picked = mfPickOpenPack(gatherOpenCandidates());
     return picked ? { kind: picked.kind, el: picked.cand.el } : null;
+  }
+
+  /* Make sure the real button is actually visible and not covered:
+     un-hide it and any ancestor our chrome-hiding CSS (mf-packmode
+     banner/header/nav) or original-hiding may have hidden, outline
+     it, and scroll it to screen center — clear of the fixed giant
+     button at the bottom and the panel at the top. */
+  function revealRealOpenButton(el) {
+    if (!el) return;
+    let node = el;
+    while (node && node !== document.body) {
+      if (node.classList) node.classList.remove('mf-original-hidden');
+      try {
+        const cs = getComputedStyle(node);
+        if (cs.display === 'none') node.style.setProperty('display', 'block', 'important');
+        if (cs.visibility === 'hidden') node.style.setProperty('visibility', 'visible', 'important');
+      } catch (e) { /* keep going up */ }
+      node = node.parentElement;
+    }
+    el.classList.add('mf-real-open');
+    try { el.scrollIntoView({ block: 'center', inline: 'center' }); }
+    catch (e) { try { el.scrollIntoView(); } catch (e2) { /* optional */ } }
+  }
+
+  /* THE open: literally click the page's own open-pack button and let
+     the page do whatever it does. No fetch, no constructed URL, no
+     form copying. Markers are carried onto its link/form first so the
+     landing page stays in the flow; a pending flag does the same if
+     params get dropped. If the reveal happens in place (no
+     navigation), watch for the pack cards and start processing; if
+     it navigates, this page is gone and the landing page's
+     initPackProcessing takes over. One click per press, never
+     auto-retried. */
+  async function clickRealOpenButton(nation) {
+    if (openingBusy || mfBusy) return;
+    const ctrl = findOpenPackControl();
+    if (!ctrl) {
+      /* Real button vanished / was never here: deck is where it lives. */
+      if (!isDeck && nation) { location.href = deckUrl(nation); return; }
+      showNoOpenButton(nation);
+      return;
+    }
+    openingBusy = true;
+    try { sessionStorage.setItem('mf_open_pending',
+      JSON.stringify({ nation, item: itemId, ts: Date.now() })); } catch (e) {}
+    if (inlinePacks) {
+      hidePack();
+      const b = showPrimary(mfOneButtonLabel('opening'), 'mf-packgold', () => {});
+      b.disabled = true;
+    } else if (packBtn) {
+      packBtn.disabled = true; packBtn.textContent = '🎁 Opening…';
+    }
+    const before = document.querySelectorAll('.deckcard-container').length;
+    try { carryParams(ctrl.el); } catch (e) { /* click anyway */ }
+    revealRealOpenButton(ctrl.el);
+    try {
+      if (ctrl.kind === 'form') {
+        const submit = ctrl.el.querySelector(
+          'input[type="submit"], button[type="submit"], button:not([type])');
+        if (submit && !submit.disabled) submit.click();
+        else if (ctrl.el.requestSubmit) ctrl.el.requestSubmit();
+        else ctrl.el.submit();
+      } else {
+        ctrl.el.click();
+      }
+    } catch (e) {
+      openingBusy = false;
+      showNoOpenButton(nation, 'clicking the page open-pack button threw: ' + e.message);
+      restoreOpenButton(nation);
+      return;
+    }
+    /* In-place reveal watch. Navigation kills this loop, which is fine:
+       the landing page picks up via markers + mf_open_pending. */
+    const deadline = Date.now() + 6000;
+    while (Date.now() < deadline) {
+      await mfSleep(250);
+      const found = findPackCards();
+      const nowCount = document.querySelectorAll('.deckcard-container').length;
+      if (found.length && (nowCount > before || /open_loot_box/.test(location.href)
+        || found.some(el => el.closest('[class*="loot"], [class*="pack"], [class*="newcard"]')))) {
+        openingBusy = false;
+        await initPackProcessing(found);
+        return;
+      }
+    }
+    /* Clicked, but no reveal and no navigation: say so, show what
+       controls are on the page, and re-arm the button — the next
+       press is his, nothing auto-retries. */
+    openingBusy = false;
+    showNoOpenButton(nation,
+      'clicked the page open-pack button; no pack cards appeared and the page did not navigate');
+    restoreOpenButton(nation);
+  }
+
+  /* Put the giant button back to 🎁 Open pack after a click that
+     didn't take (inline) or re-enable the left button (non-inline). */
+  function restoreOpenButton(nation) {
+    if (inlinePacks) {
+      hidePack();
+      showPrimary(mfOneButtonLabel('open-pack'), 'mf-packgold',
+        () => clickRealOpenButton(nation));
+      showEscape('⬅ Back to queue', backButton(returnUrl, itemId).fn);
+    } else if (packBtn) {
+      packBtn.disabled = false;
+      packBtn.textContent = '🎁 Open pack';
+    }
+  }
+
+  /* No real open-pack button on this page: plain message + the list of
+     controls that WERE found (copyable), nothing guessed or fetched. */
+  function showNoOpenButton(nation, note) {
+    const panel = ensurePackPanel();
+    panel.querySelector('.mf-pack-title').textContent =
+      '🎁 No open-pack button on this page';
+    panel.querySelector('.mf-pack-status').textContent =
+      (note ? note + '. ' : '') +
+      'The big button only ever clicks the page\'s own open-pack button, ' +
+      'and none was found here. Screenshot or copy the list below — ' +
+      'it shows every control on the page.';
+    const diag = mfControlsDiagnostics(gatherOpenCandidates(),
+      (isDeck ? 'deck' : isEnact ? 'issue result' : location.pathname)
+      + (nation ? ' / ' + nation : ''));
+    const diagEl = panel.querySelector('.mf-pack-diag');
+    diagEl.innerHTML = '<pre class="mf-diag"></pre>' +
+      '<div class="mf-diag-actions">' +
+      '<button type="button" class="mf-secondary" id="mf-copy-diag">Copy diagnostics</button>' +
+      (isDeck ? '' : '<button type="button" class="mf-secondary" id="mf-deck-route">🎁 Go to deck</button>') +
+      '</div>';
+    diagEl.querySelector('.mf-diag').textContent = diag.text;
+    const deckBtn = diagEl.querySelector('#mf-deck-route');
+    if (deckBtn) deckBtn.addEventListener('click', () => {
+      location.href = deckUrl(nation);
+    });
+    diagEl.querySelector('#mf-copy-diag').addEventListener('click', async (ev) => {
+      try {
+        await navigator.clipboard.writeText(diag.text);
+        ev.target.textContent = 'Copied ✓';
+      } catch (e) {
+        const ta = document.createElement('textarea');
+        ta.value = diag.text;
+        document.body.appendChild(ta);
+        ta.select();
+        try { document.execCommand('copy'); ev.target.textContent = 'Copied ✓'; }
+        catch (e2) { ev.target.textContent = 'Copy failed — screenshot it'; }
+        ta.remove();
+      }
+    });
   }
 
   function markerParams() {
@@ -675,27 +783,11 @@ function main() {
     };
   }
 
-  /* His tap/swipe on the giant left button triggers the real control:
-     link -> navigate to its open URL (markers added, existing params
-     kept); form -> carry markers on the action, click its submit (or
-     requestSubmit); anything else -> click it. */
+  /* Non-inline: his tap/swipe on the giant left button literally
+     clicks the page's real open-pack button — same as inline, just on
+     the left. */
   function triggerOpenPack(openPack) {
-    const el = openPack.el;
-    if (openPack.kind === 'link' && el.href) {
-      location.href = mfWithMarkers(el.href, markerParams());
-      return;
-    }
-    if (openPack.kind === 'form') {
-      if (el.action) el.action = mfWithMarkers(el.action, markerParams());
-      const submit = el.querySelector(
-        'input[type="submit"], button[type="submit"], button:not([type])');
-      if (submit && !submit.disabled) { submit.click(); return; }
-      if (el.requestSubmit) { el.requestSubmit(); return; }
-      el.submit();
-      return;
-    }
-    carryParams(el);
-    el.click();
+    clickRealOpenButton(targetNation);
   }
 
   function backButton(ret, item) {
@@ -867,8 +959,6 @@ function main() {
      Sequential throughout: while one junk/sell is in flight every other
      action button is disabled (simultaneity rule). */
 
-  const mfSleep = (ms) => new Promise(r => setTimeout(r, ms));
-  let mfLastFetchAt = 0;
   async function mfSpacedFetch(url, opts) {
     const wait = Math.max(0, 700 - (Date.now() - mfLastFetchAt));
     if (wait) await mfSleep(wait);
@@ -997,7 +1087,6 @@ function main() {
     };
   }
 
-  let mfBusy = false;
   function mfSetBusy(cards, busy) {
     mfBusy = busy;
     for (const c of cards) {
@@ -1016,10 +1105,22 @@ function main() {
        the RIGHT button becomes 🎁 Open next pack (its own press), with
        a small top-left escape back to queue. Non-inline keeps the left
        pack button for the next open. */
-    if (!left && inlinePacks && inlineNextPack && targetNation && !inlineBusy) {
+    const nextCtrl = !left && targetNation && !openingBusy
+      ? findOpenPackControl() : null;
+    if (!left && inlinePacks && nextCtrl) {
       hidePack();
+      revealRealOpenButton(nextCtrl.el);
       showPrimary(mfOneButtonLabel('open-next-pack'), 'mf-packgold',
-        () => openPackInline(targetNation));
+        () => clickRealOpenButton(targetNation));
+      showEscape('⬅ Back to queue', backButton(returnUrl, itemId).fn);
+    } else if (!left && inlinePacks && targetNation
+      && mfDeckIndicatesPacks(document.body && document.body.textContent)) {
+      /* Another pack is waiting but its button isn't on this page
+         (e.g. reveal happened on the result page): go to the deck,
+         where the real button lives. */
+      hidePack();
+      showPrimary(mfOneButtonLabel('go-to-deck'), 'mf-packgold',
+        () => { location.href = deckUrl(targetNation); });
       showEscape('⬅ Back to queue', backButton(returnUrl, itemId).fn);
     } else if (!left && inlinePacks) {
       hidePack(); hideEscape();
@@ -1100,10 +1201,10 @@ function main() {
   async function mfJunkCard(card, cards, titleEl, statusEl) {
     if (mfBusy || card.state !== 'open') return;
     if (!card.info.junkBtn && !card.junkAction) return;
-    /* Inline-opened cards are imported nodes: the page's JS junk handler
-       is not bound to them, so submit the copied junk form (fresh
-       localid from the fetched pack page) / fetch the junk link. */
-    if (card.junkAction) {
+    /* Fallback only when the card has no real junk button to click:
+       submit the copied junk form (localid included) / fetch the junk
+       link. Normally the real junk button below is clicked. */
+    if (card.junkAction && !card.info.junkBtn) {
       mfSetBusy(cards, true);
       statusEl.textContent = 'Junking ' + card.info.name + '…';
       try {
@@ -1286,15 +1387,9 @@ function main() {
   }
 
 
-  /* ================= inline pack opening =================
-     His tap on the gold left button fetches the open URL (same-origin,
-     identified, sequential) and renders the revealed pack into the
-     processing panel on THIS page — no deck-page navigation, no return
-     to queue first. Fetched card containers are imported into a hidden
-     holder; junk submits the copied junk form (see mfJunkCard), sell
-     already fetches auction page + localid. Any failure says so plainly
-     and turns the left button into the old deck-page route — one
-     attempt per tap, never a loop. */
+  /* Panel shell, shared by pack processing and the no-open-button
+     diagnostics. Opening itself never fetches anything — see
+     clickRealOpenButton. */
   function ensurePackPanel() {
     let panel = document.getElementById('mf-pack-panel');
     if (!panel) {
@@ -1311,263 +1406,6 @@ function main() {
       panel.appendChild(d);
     }
     return panel;
-  }
-
-  /* Broader card picking from a parsed document: containers in a pack
-     section first, then all containers, then junk-button ancestors
-     (if the container class changed). */
-  function collectPackContainers(doc) {
-    const all = Array.from(doc.querySelectorAll('.deckcard-container'));
-    const inSection = all.filter(el =>
-      el.closest('[class*="loot"], [id*="loot"], [class*="pack"], [id*="pack"], [class*="newcard"], [class*="new-card"]'));
-    if (inSection.length) return inSection.slice(0, 12);
-    if (all.length) return all.slice(0, 12);
-    const seen = new Set(); const out = [];
-    doc.querySelectorAll('.deckcard-junk-button').forEach(btn => {
-      let el = btn;
-      for (let i = 0; i < 6 && el.parentElement; i++) {
-        el = el.parentElement;
-        if (el.querySelector && el.querySelector('a[href*="card="]')) break;
-      }
-      if (el && !seen.has(el)) { seen.add(el); out.push(el); }
-    });
-    return out.slice(0, 12);
-  }
-
-  /* Render a fetched pack reveal into the panel. Returns true on cards. */
-  async function renderFetchedPack(html, nation, diagInput) {
-    let doc;
-    try { doc = new DOMParser().parseFromString(html, 'text/html'); }
-    catch (e) { return false; }
-    const picked = collectPackContainers(doc);
-    if (!picked.length) return false;
-    inlineNextPack = !!doc.querySelector('.lootboxbutton, a[href*="open_loot_box"]')
-      || mfDeckIndicatesPacks(doc.body && doc.body.textContent);
-    let holder = document.getElementById('mf-inline-holder');
-    if (holder) holder.remove();
-    holder = document.createElement('div');
-    holder.id = 'mf-inline-holder';
-    holder.style.display = 'none';
-    document.body.appendChild(holder);
-    const containers = picked.map(el => {
-      const node = document.importNode(el, true);
-      holder.appendChild(node);
-      return node;
-    });
-    openAttempt = 0;
-    await initPackProcessing(containers);
-    return true;
-  }
-
-  function showOpenFailure(nation, diag) {
-    inlineBusy = false;
-    const panel = ensurePackPanel();
-    panel.querySelector('.mf-pack-title').textContent = '🎁 Pack didn\'t open';
-    const canRetry = openAttempt < 2;
-    panel.querySelector('.mf-pack-status').textContent =
-      'That press didn\'t reveal a pack. ' +
-      (canRetry
-        ? 'Press the big button again to try the deck page\'s own open form/link — each try is your press, nothing auto-retries.'
-        : 'Screenshot or copy the diagnostics below and send them over — they say exactly what came back.');
-    const diagEl = panel.querySelector('.mf-pack-diag');
-    diagEl.innerHTML = '<pre class="mf-diag"></pre>' +
-      '<div class="mf-diag-actions">' +
-      '<button type="button" class="mf-secondary" id="mf-copy-diag">Copy diagnostics</button>' +
-      '<button type="button" class="mf-secondary" id="mf-deck-route">🎁 Open on deck page</button>' +
-      '</div>';
-    diagEl.querySelector('.mf-diag').textContent = diag.text;
-    diagEl.querySelector('#mf-deck-route').addEventListener('click', () => {
-      location.href = deckUrl(nation);
-    });
-    diagEl.querySelector('#mf-copy-diag').addEventListener('click', async (ev) => {
-      try {
-        await navigator.clipboard.writeText(diag.text);
-        ev.target.textContent = 'Copied ✓';
-      } catch (e) {
-        const ta = document.createElement('textarea');
-        ta.value = diag.text;
-        document.body.appendChild(ta);
-        ta.select();
-        try { document.execCommand('copy'); ev.target.textContent = 'Copied ✓'; }
-        catch (e2) { ev.target.textContent = 'Copy failed — screenshot it'; }
-        ta.remove();
-      }
-    });
-    if (inlinePacks) {
-      hidePack();
-      if (canRetry) {
-        showPrimary(mfOneButtonLabel('retry-open-fetch'), 'mf-packgold',
-          () => openPackInline(nation));
-        showEscape('⬅ Back to queue', backButton(returnUrl, itemId).fn);
-      } else {
-        showPrimary('⬅ Back to queue', 'mf-back', backButton(returnUrl, itemId).fn);
-        hideEscape();
-      }
-    } else {
-      showPack('🎁 Open on deck page', () => { location.href = deckUrl(nation); });
-      showPrimary('⬅ Back to queue', 'mf-back', backButton(returnUrl, itemId).fn);
-    }
-  }
-
-  /* Submit/fetch an extracted open action verbatim (+ our markers). */
-  async function fetchOpenAction(action, nation) {
-    if (action.kind === 'link') {
-      const url = mfWithMarkers(new URL(action.href, location.href).href, markerParams());
-      return mfSpacedFetch(url);
-    }
-    const url = mfWithMarkers(
-      new URL(action.action || mfPlainDeckUrl(nation), location.href).href, markerParams());
-    return mfSpacedFetch(url, {
-      method: action.method || 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams(action.fields).toString(),
-    });
-  }
-
-  /* ONE press opens the pack, in place. Attempt order across presses
-     (never auto-retried — each attempt is his press):
-       1. The page's REAL open control: link/form copied verbatim and
-          fetched, or button clicked in-page and the reveal observed
-          (the standard community-script move: .lootboxbutton.click()).
-       2. The deck page's own open form/link (chk/localid included),
-          copied verbatim from a plain deck fetch; constructed
-          ?open_loot_box=1 URL only if the deck has no such action.
-     Failure shows diagnostics + Copy button. */
-  async function openPackInline(nation) {
-    if (inlineBusy || mfBusy) return;
-    inlineBusy = true;
-    inlineNextPack = false;
-    const panel = ensurePackPanel();
-    panel.querySelector('.mf-pack-status').textContent = 'Opening pack…';
-    const diagEl = panel.querySelector('.mf-pack-diag');
-    if (diagEl) diagEl.innerHTML = '';
-    if (inlinePacks) {
-      hidePack();
-      const b = showPrimary(mfOneButtonLabel('opening'), 'mf-packgold', () => {});
-      b.disabled = true;
-    } else if (packBtn) {
-      packBtn.disabled = true; packBtn.textContent = '🎁 Opening…';
-    }
-    const fail = (diagInput) => {
-      openAttempt++;
-      showOpenFailure(nation, mfOpenDiagnostics(diagInput));
-    };
-    try { sessionStorage.setItem('mf_open_pending',
-      JSON.stringify({ nation, item: itemId, ts: Date.now() })); } catch (e) {}
-
-    /* Attempt 1: real control on THIS page. */
-    if (openAttempt === 0) {
-      const ctrl = findOpenPackControl()
-        || (lootBtn ? { kind: 'click', el: lootBtn } : null);
-      if (ctrl && ctrl.kind === 'link' && ctrl.el.href) {
-        try {
-          const r = await mfSpacedFetch(mfWithMarkers(ctrl.el.href, markerParams()));
-          inlineBusy = false;
-          if (r.status < 400 && !mfLooksLikeLogin(r.text)
-            && await renderFetchedPack(r.text, nation)) return;
-          fail({ method: 'fetch page open link', status: r.status, url: r.url, html: r.text });
-        } catch (e) {
-          fail({ method: 'fetch page open link', url: ctrl.el.href, html: '', error: e.message });
-        }
-        return;
-      }
-      if (ctrl && ctrl.kind === 'form') {
-        const action = mfExtractOpenPackAction(ctrl.el.outerHTML)
-          || mfExtractOpenPackAction(document.documentElement.outerHTML);
-        if (action) {
-          try {
-            const r = await fetchOpenAction(action, nation);
-            inlineBusy = false;
-            if (r.status < 400 && !mfLooksLikeLogin(r.text)
-              && await renderFetchedPack(r.text, nation)) return;
-            fail({ method: 'submit page open form (verbatim)', status: r.status, url: r.url, html: r.text });
-          } catch (e) {
-            fail({ method: 'submit page open form (verbatim)', url: location.href, html: '', error: e.message });
-          }
-          return;
-        }
-      }
-      if (ctrl && ctrl.el.closest && ctrl.el.closest('form')) {
-        const action = mfExtractOpenPackAction(ctrl.el.closest('form').outerHTML);
-        if (action) {
-          try {
-            const r = await fetchOpenAction(action, nation);
-            inlineBusy = false;
-            if (r.status < 400 && !mfLooksLikeLogin(r.text)
-              && await renderFetchedPack(r.text, nation)) return;
-            fail({ method: 'submit open-button form (verbatim)', status: r.status, url: r.url, html: r.text });
-          } catch (e) {
-            fail({ method: 'submit open-button form (verbatim)', url: location.href, html: '', error: e.message });
-          }
-          return;
-        }
-      }
-      if (ctrl) {
-        /* Button: click the real control, watch for the reveal. If the
-           click navigates instead, mf_open_pending + markers mean the
-           landing page picks up pack processing / the one button. */
-        const before = document.querySelectorAll('.deckcard-container').length;
-        try { carryParams(ctrl.el); } catch (e) {}
-        try { ctrl.el.click(); } catch (e) {
-          fail({ method: 'click page open button', url: location.href,
-            html: document.documentElement.outerHTML, error: e.message });
-          return;
-        }
-        const deadline = Date.now() + 6000;
-        while (Date.now() < deadline) {
-          await mfSleep(250);
-          const found = findPackCards();
-          const nowCount = document.querySelectorAll('.deckcard-container').length;
-          if (found.length && (nowCount > before || /open_loot_box/.test(location.href)
-            || found.some(el => el.closest('[class*="loot"], [class*="pack"], [class*="newcard"]')))) {
-            inlineBusy = false;
-            openAttempt = 0;
-            inlineNextPack = !!document.querySelector('.lootboxbutton, a[href*="open_loot_box"]');
-            await initPackProcessing(found);
-            return;
-          }
-        }
-        fail({ method: 'click page open button (no reveal in 6s)', url: location.href,
-          html: document.documentElement.outerHTML,
-          error: 'clicked the page open control; no pack cards appeared' });
-        return;
-      }
-      /* No control on this page: fall through to deck fetch this press. */
-      openAttempt = 1;
-    }
-
-    /* Attempt 2: deck page's own open form/link verbatim, else the
-       constructed ?open_loot_box=1 URL (no template-overall=none). */
-    try {
-      let action = isDeck
-        ? mfExtractOpenPackAction(document.documentElement.outerHTML) : null;
-      let deckDiag = null;
-      if (!action) {
-        const deck = await mfSpacedFetch(mfPlainDeckUrl(nation, markerParams()));
-        deckDiag = deck;
-        if (deck.status < 400 && !mfLooksLikeLogin(deck.text)) {
-          action = mfExtractOpenPackAction(deck.text);
-        }
-      }
-      if (action) {
-        const r = await fetchOpenAction(action, nation);
-        inlineBusy = false;
-        if (r.status < 400 && !mfLooksLikeLogin(r.text)
-          && await renderFetchedPack(r.text, nation)) return;
-        fail({ method: 'deck open form/link verbatim', status: r.status, url: r.url, html: r.text });
-        return;
-      }
-      const r = await mfSpacedFetch(mfInlineOpenUrl(nation, markerParams()));
-      inlineBusy = false;
-      if (r.status < 400 && !mfLooksLikeLogin(r.text)
-        && await renderFetchedPack(r.text, nation)) return;
-      fail({ method: 'constructed ?open_loot_box=1 (no open form/link on deck)',
-        status: r.status, url: r.url, html: r.text,
-        error: deckDiag && mfLooksLikeLogin(deckDiag.text)
-          ? 'deck fetch returned a login page — log in as this nation first' : '' });
-    } catch (e) {
-      fail({ method: 'deck fetch / open fetch', url: location.href, html: '', error: e.message });
-    }
   }
 
   function showLogin(nation) {
@@ -1693,8 +1531,8 @@ function main() {
       '<textarea id="mf-set-over" rows="4" autocapitalize="none"></textarea></label>' +
       '<label style="display:flex;gap:10px;align-items:center;font-size:16px;color:#f2f4fa">' +
       '<input type="checkbox" id="mf-set-inline" style="width:26px;height:26px"> ' +
-      'Open packs inline — one button does everything</label>' +
-      '<p>On: the big bottom-right button becomes 🎁 Open pack and opens it in place — no bottom-left button. Off = old route: bottom-left pack button goes to the deck page and taps its open-pack button. ' +
+      'Open packs inline — one button clicks the page\'s open-pack button</label>' +
+      '<p>On: the big bottom-right button becomes 🎁 Open pack and literally clicks the page\'s own open-pack button (🎁 Go to deck first if that button is not on the current page) — no bottom-left button. Off = old route: bottom-left pack button clicks the deck page\'s open-pack button. ' +
       'The sheet\'s Setup checkbox sends this preference with each link and wins when present.</p>' +
       '<button type="button" id="mf-set-save" class="mf-btn mf-go">Save</button>' +
       '<button type="button" id="mf-set-close" class="mf-btn">Close</button>' +
@@ -1746,6 +1584,8 @@ function main() {
       #mf-primary.mf-back{background:#2b8fe0;color:#04182b}
       #mf-primary.mf-go{background:#37c978;color:#06240f}
       #mf-primary.mf-packgold{background:#e0a02b;color:#2b1a02}
+      .mf-real-open{outline:5px solid #e0a02b!important;outline-offset:3px;
+        scroll-margin-top:40vh;scroll-margin-bottom:40vh;position:relative;z-index:1}
       .mf-diag{white-space:pre-wrap;word-break:break-word;background:#0d1119;color:#ffd479;
         border-radius:12px;padding:12px;font-size:13px;line-height:1.5;margin:10px 0}
       .mf-diag-actions{display:flex;gap:8px}

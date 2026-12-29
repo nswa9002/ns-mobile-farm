@@ -70,36 +70,35 @@ Two pieces:
    above, middle highlighted (like CompactorRand), and the fixed
    bottom-right **"▶ Answer (highlighted)"** answers with it — or tap a
    different option in the list. Dismiss stays reachable; "Skip" is top-left.
-5. **Packs open inline, one button (v2.6.0, default on).** When a pack is
-   available — a queue pack stop, or a pack that just dropped after an
-   issue — the big bottom-right button itself becomes gold
-   **🎁 Open pack**. Press it (tap or swipe up, same as always) and the
-   pack opens **right there, in the flow**; process the cards; the same
-   button is then **⬅ Back to queue** (or **🎁 Open next pack** if
-   another is waiting — each open its own press; a small top-left escape
-   leaves without opening). No bottom-left button in inline mode.
-   Opening tries, across presses (never auto-retried):
-   1. the page's **real open-pack control** — a link/form copied verbatim
-      and fetched, or the button itself clicked in-page with the reveal
-      watched for (the standard `.lootboxbutton.click()` move);
-   2. on a second press, the **deck page's own open form/link copied
-      verbatim** (chk/localid included) from a plain deck fetch — the
-      constructed `?open_loot_box=1` URL (query-param shape, no
-      `template-overall=none`) only if the deck has no such action.
-   If a press doesn't reveal a pack, the panel shows **diagnostics**
-   (method, HTTP status, final path, page title/heading, login-form /
-   loot-button / card counts, page-text snippet) with a
-   **Copy diagnostics** button — screenshot or copy that and send it
-   over; it says exactly what came back. Junk on inline-opened cards
-   submits a copy of the card's junk form from the fetched page (fresh
-   `localid` included), since imported nodes don't carry the page's JS
-   handlers; sell is unchanged.
+5. **Packs: one button clicks the page's own open-pack button (v2.7.0,
+   inline default on).** When a pack is available — a queue pack stop,
+   or a pack that just dropped after an issue — the big bottom-right
+   button itself becomes gold **🎁 Open pack**. The page's real
+   open-pack button (`.button.lootboxbutton`) is outlined in gold and
+   scrolled to screen center so you can see it, and pressing the big
+   button (tap or swipe up, same as always) **literally clicks that
+   on-page button** — nothing clever: no fetch, no constructed open
+   URL, no copied form. The page then does whatever it does (navigate
+   or reveal in place) and pack processing picks up from there; the
+   same big button is then **⬅ Back to queue** (or **🎁 Open next
+   pack** if another pack's button is on the page — each open its own
+   press; a small top-left escape leaves without opening). No
+   bottom-left button in inline mode.
+   - If a pack dropped but there's **no open-pack button on the
+     current page**, the big button reads **🎁 Go to deck** instead —
+     the deck is where the real button lives, and there the same spot
+     becomes 🎁 Open pack.
+   - If no open-pack button is found on the deck either, the panel
+     says so and lists **every control that was found on the page**
+     (copyable diagnostics — no field values, no marker URLs) instead
+     of guessing. Screenshot/copy that and send it over.
    - **Option to not open inline:** uncheck **"Open packs inline"** in
      the sheet's Setup (sent with every queue link as `mfInline`, wins
      when present) or in the userscript's ⚙ settings. Off = previous
-     behavior: pack stops go to the deck page and the bottom-left button
-     mirrors/taps the deck's open-pack control; a dropped pack's left
-     button reads **🎁 Pack — go to deck**; right stays back-to-queue.
+     behavior: the bottom-left pack button clicks the deck page's
+     open-pack button (a dropped pack's left button reads
+     **🎁 Pack — go to deck** when the button isn't on that page);
+     right stays back-to-queue.
    - **Pack processing (v2.4.0):** when the pack opens, the userscript
      **pre-flips every card** (display only, staggered ~150ms — the same
      thing community Auto Flip scripts do), hides the page chrome, and
@@ -130,9 +129,10 @@ Two pieces:
      panel says so and **⬅ Back to queue** (bottom-right, as always)
      returns. A plain deck listing (no pack just opened) is left alone.
 6. **Result page:** if a pack dropped from an issue, the big bottom-right
-   button becomes **🎁 Open pack** and opens it inline right there (with
-   inline off, the bottom-left button reads **🎁 Pack — go to deck** and
-   right stays back-to-queue). Hit Safari's Back
+   button becomes **🎁 Open pack** and clicks the page's own open-pack
+   button — or **🎁 Go to deck** if that button isn't on the result page
+   (with inline off, the bottom-left button does the same job and right
+   stays back-to-queue). Hit Safari's Back
    instead and the sheet's bottom-right button becomes "✓ Done — next", so
    either path resumes.
 7. Progress, stats, the queue and any unfinished loading persist in
@@ -224,7 +224,7 @@ so an action can never fire twice.
    puppets), Save, Build queue. Tap Next; when the userscript asks, enter
    the same shared password in its ⚙ settings once. Then it's thumb
    bottom-right, tap (or swipe up), tap, tap — the same button opens
-   packs too (inline mode).
+   packs too (inline mode — it clicks the page's own open-pack button).
 
 ## Known unknowns (not live-tested)
 
@@ -238,13 +238,13 @@ NationStates HTML. Things only a real run on your phone can confirm:
   `data-nname`, `.dilemmapaper`, `.lootboxbutton`) — selectors mirror SCS and
   CompactorRand, and the login detection has fallbacks, but markup drift
   could break a step. The escape hatches (Skip, Back, Mark done) always work.
-- The deck page's exact open-pack control markup / reveal shape. Inline
-  opening now clicks the page's real control first, then copies the deck's
-  open form/link verbatim, then the constructed `?open_loot_box=1` URL —
-  and shows copyable diagnostics if none of that reveals cards. First
-  check: press 🎁 Open pack (bottom-right) on a pack stop / dropped pack.
-  If it doesn't open, press the big button again (deck-form attempt), and
-  if it still doesn't, send the diagnostics from the panel.
+- The deck page's exact open-pack button markup / reveal shape. The big
+  button now does exactly one thing: click the page's own open-pack
+  button (`.button.lootboxbutton` first), outlined and scrolled into
+  view so you can see it exists. First check: on a pack stop, is the
+  real button outlined at screen center, and does pressing 🎁 Open pack
+  (bottom-right) open the pack? If the panel instead says no open-pack
+  button was found, send the copyable control list from the panel.
 - iOS Userscripts `GM_getValue`/`GM_setValue` support varies by version; the
   script codes defensively and falls back to localStorage either way.
 - Pack processing markup (v2.4.0): selectors mirror community scripts
@@ -265,9 +265,11 @@ issues+packs XML parsing, API queue grouping, links-only fallback queue,
 streaming append + build-state persistence/resume without duplicates,
 URL building, swipe-up threshold logic, pack-processing bid parsing /
 localid extraction / sell-form assembly / response classification /
-card done-states (fixture HTML), inline-pack open URL / preference
-resolution / junk-form extraction / fallback wiring, one-button state
-machine sequence, verbatim deck open-form extraction (chk/localid),
-diagnostics extraction (no hidden values / marker query leaked), and
+card done-states (fixture HTML), real-button pick priority
+(`.button.lootboxbutton` first, literal click, our own button never
+picked), inline preference resolution / junk-form extraction,
+one-button state machine sequence, no-button diagnostics (controls
+listed, no field values / marker query leaked), fetch-based opening
+fully removed, and
 that the fixed-button
 geometry strings match between sheet and userscript. No network.
