@@ -228,3 +228,43 @@ assert(user.indexOf('if (isDeck)') < user.indexOf('if (isEnact || lootBtn)'),
 assert(user.includes('triggerOpenPack'), 'left button triggers real control');
 assert(user.includes('mfDeckIndicatesPacks'), 'packs-indicated fallback wired');
 console.log('test-queue.js: deck open-pack assertions passed');
+
+/* ---- pause-before-navigate: abort is not CORS ---- */
+const typeErr = new TypeError('Load failed');
+const abortErr = new Error('aborted'); abortErr.name = 'AbortError';
+assert.strictEqual(H.classifyFetchError(abortErr, { visible: true }), 'abort',
+  'AbortError is never CORS');
+assert.strictEqual(H.classifyFetchError(typeErr,
+  { abortedByUs: true, visible: true }), 'abort', 'our abort is not CORS');
+assert.strictEqual(H.classifyFetchError(typeErr,
+  { navigating: true, visible: true }), 'abort',
+  'navigation-killed fetch TypeError is not CORS');
+assert.strictEqual(H.classifyFetchError(typeErr,
+  { hidden: true, visible: false }), 'abort', 'hidden-tab TypeError is not CORS');
+assert.strictEqual(H.classifyFetchError(typeErr,
+  { visible: false }), 'abort', 'not visible: no CORS verdict');
+assert.strictEqual(H.classifyFetchError(typeErr,
+  { visible: true }), 'cors-candidate',
+  'visible, un-aborted TypeError is only a CORS candidate (retry first)');
+assert.strictEqual(H.classifyFetchError(new Error('HTTP 500'),
+  { visible: true }), 'other', 'HTTP errors are not CORS');
+/* build state persists paused flag; in-flight puppet stays unqueried */
+const pauseBuildState = H.newBuildState(streamPuppets, 'api');
+assert.strictEqual(pauseBuildState.paused, false);
+pauseBuildState.queried.push('alpha'); pauseBuildState.paused = true;
+const pauseRestored = JSON.parse(JSON.stringify(pauseBuildState));
+assert.strictEqual(pauseRestored.paused, true, 'paused persists across navigation');
+assert.deepStrictEqual(H.remainingFromBuild(pauseRestored), ['beta', 'gamma'],
+  'paused build resumes only unqueried puppets, no duplicates');
+/* wiring markers: pause+abort happens BEFORE location.href navigation */
+assert(html.includes('AbortController'), 'in-flight fetch is abortable');
+assert(html.indexOf('await pauseBuild()') > -1 &&
+  html.indexOf('await pauseBuild()') < html.indexOf('location.href=itemUrl'),
+  'pauseBuild() awaited before navigating');
+assert(html.includes('fetchController.abort()'), 'pause aborts in-flight fetch');
+assert(html.includes("addEventListener('pagehide'"), 'pagehide pauses build');
+assert(html.includes('pauseBuildNow()'), 'hidden/pagehide synchronous pause wired');
+assert(html.includes('corsRetried'), 'visible TypeError retried once before CORS fallback');
+assert(html.includes('Paused while you farm'), 'paused UI copy, no CORS scare text');
+assert(html.includes('classifyFetchError(e,'), 'catch classifies abort vs CORS');
+console.log('test-queue.js: pause/abort-vs-CORS assertions passed');

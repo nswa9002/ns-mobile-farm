@@ -225,7 +225,7 @@ function buildQueueItems(puppets){
 function newBuildState(puppets,mode){
   return {mode:mode,total:puppets.length,
     puppets:puppets.map(function(p){return p.nation;}),
-    queried:[],failed:[],complete:false,corsFallback:false,note:'',
+    queried:[],failed:[],complete:false,corsFallback:false,note:'',paused:false,
     seq:0,lastQueryAt:0,startedAt:Date.now()};
 }
 function remainingFromBuild(build){
@@ -241,6 +241,18 @@ var MF_SWIPE_MIN_PX=48;
 function isSwipeUp(dx,dy,ms){
   return dy<=-MF_SWIPE_MIN_PX&&Math.abs(dy)>=Math.abs(dx)*0.8&&ms<=1200;
 }
+/* Abort vs CORS: tapping Next mid-build navigates away and aborts the
+   in-flight fetch, which Safari reports as a TypeError — the SAME error
+   type as a real CORS block. Only a TypeError on a visible page that we
+   did not abort and are not navigating away from is a CORS candidate
+   (and even then the builder retries once before believing it). */
+function classifyFetchError(e,ctx){
+  ctx=ctx||{};
+  if(e&&e.name==='AbortError')return 'abort';
+  if(ctx.abortedByUs||ctx.navigating||ctx.hidden)return 'abort';
+  if(e&&e.name==='TypeError')return ctx.visible?'cors-candidate':'abort';
+  return 'other';
+}
 function appendItems(items,newItems){
   var have={};items.forEach(function(x){have[x.id]=1;});
   var added=0;
@@ -253,7 +265,7 @@ if(typeof module!=='undefined'&&module.exports){
     buildQueueItems:buildQueueItems,buildApiQueueItems:buildApiQueueItems,
     itemsForResult:itemsForResult,itemsForLinksPuppet:itemsForLinksPuppet,
     newBuildState:newBuildState,remainingFromBuild:remainingFromBuild,
-    appendItems:appendItems,isSwipeUp:isSwipeUp,
+    appendItems:appendItems,isSwipeUp:isSwipeUp,classifyFetchError:classifyFetchError,
     MF_SWIPE_MIN_PX:MF_SWIPE_MIN_PX};
 }
 
@@ -285,6 +297,8 @@ function returnUrl(){return location.href.split('?')[0].split('#')[0];}
    returning to this page resumes querying the remaining puppets in the
    background. API reads only, sequential, rate-limit spacing as before. */
 var building=false, buildGen=0;
+var buildPaused=false, navigatingAway=false;
+var fetchController=null, buildRunPromise=null;
 function persistQueue(){lsSet(LS.queue,queue);}
 function buildActive(){return !!(queue&&queue.build&&!queue.build.complete);}
 function startBuild(mode){
@@ -296,6 +310,8 @@ function startBuild(mode){
       +'or use the links-only queue.');return;
   }
   buildGen++; /* cancel any previous build loop */
+  if(fetchController)fetchController.abort();
+  buildPaused=false;navigatingAway=false;
   queue={items:[],idx:0,pendingId:null,builtAt:Date.now(),
     build:newBuildState(puppets,mode)};
   stats={issues:0,packs:0,startedAt:Date.now()};lsSet(LS.stats,stats);
@@ -306,22 +322,59 @@ function startBuild(mode){
 function buildLinksQueue(){startBuild('links');}
 function buildQueue(){startBuild('api');}
 function sleep(ms){return new Promise(function(r){setTimeout(r,ms);});}
+/* Sleep that wakes early when the build is paused/navigating, so pausing
+   never has to wait out a rate-limit delay. */
+async function buildSleep(ms){
+  var end=Date.now()+ms, gen=buildGen;
+  while(Date.now()<end){
+    if(buildPaused||navigatingAway||document.hidden||gen!==buildGen)return;
+    await sleep(Math.min(25,end-Date.now()));
+  }
+}
+function abortError(){var e=new Error('aborted');e.name='AbortError';return e;}
+/* Pause BEFORE navigating away: flag + persist, abort the in-flight fetch,
+   give the loop a tick to settle, only then let the caller navigate. The
+   in-flight puppet is not marked queried, so resume re-queries it once.
+   An aborted fetch must never be mistaken for CORS. */
+async function pauseBuild(){
+  buildPaused=true;navigatingAway=true;
+  if(queue&&queue.build&&!queue.build.complete){
+    queue.build.paused=true;persistQueue();
+  }
+  if(fetchController)fetchController.abort();
+  buildGen++; /* invalidate the current loop so it cannot resume itself */
+  if(buildRunPromise){
+    await Promise.race([buildRunPromise,sleep(500)]);
+  }else{
+    await sleep(0);
+  }
+}
+/* Synchronous pause for pagehide / tab-hidden (no time to await). */
+function pauseBuildNow(){
+  buildPaused=true;
+  if(queue&&queue.build&&!queue.build.complete){
+    queue.build.paused=true;persistQueue();
+  }
+  if(fetchController)fetchController.abort();
+  buildGen++;
+}
 function puppetByNation(n){
   var found=null;
   parsePuppets(setup.puppets).forEach(function(p){if(p.nation===n)found=p;});
   return found||{nation:n};
 }
-async function queryPuppet(p){
+async function queryPuppet(p,signal){
   var url='https://www.nationstates.net/cgi-bin/api.cgi?nation='
     +encodeURIComponent(p.nation)+'&q=issues+packs';
-  var opts={headers:{'X-Password':passwordFor(p,setup.shared)}};
+  var opts={headers:{'X-Password':passwordFor(p,setup.shared)},signal:signal};
   var res=await fetch(url,opts);
   if(res.status===429){
     var wait=parseInt(res.headers.get('Retry-After')||'5',10)*1000;
     if(queue&&queue.build)queue.build.note='Rate-limited; waiting '
       +Math.round(wait/1000)+'s, retrying once…';
     render();
-    await sleep(wait);
+    await buildSleep(wait);
+    if(signal&&signal.aborted)throw abortError();
     res=await fetch(url,opts);
   }
   if(!res.ok)throw new Error('HTTP '+res.status);
@@ -330,11 +383,15 @@ async function queryPuppet(p){
     remaining:parseInt(res.headers.get('RateLimit-Remaining')||'99',10),
     reset:parseInt(res.headers.get('RateLimit-Reset')||'0',10)};
 }
-async function runBuild(gen){
-  if(building||!buildActive())return;
+function runBuild(gen){
+  if(building||!buildActive()||buildPaused||navigatingAway||document.hidden)return;
+  buildRunPromise=runBuildLoop(gen);
+}
+async function runBuildLoop(gen){
   building=true;
+  var corsRetried={}; /* nation -> true once a visible TypeError was retried */
   try{
-    while(gen===buildGen&&view==='queue'&&buildActive()){
+    while(gen===buildGen&&view==='queue'&&buildActive()&&!buildPaused&&!navigatingAway&&!document.hidden){
       var build=queue.build;
       var remaining=remainingFromBuild(build);
       if(!remaining.length){build.complete=true;persistQueue();render();break;}
@@ -345,30 +402,50 @@ async function runBuild(gen){
         build.queried.push(nation);
         if(!remainingFromBuild(build).length)build.complete=true;
         persistQueue();render();
-        await sleep(30); /* let the UI paint between puppets */
+        await buildSleep(30); /* let the UI paint between puppets */
         continue;
       }
       /* api mode: keep >=0.7s between queries, even across resumes */
       var since=Date.now()-(build.lastQueryAt||0);
-      if(build.lastQueryAt&&since<700)await sleep(700-since);
-      if(gen!==buildGen||view!=='queue'||!buildActive())break;
+      if(build.lastQueryAt&&since<700)await buildSleep(700-since);
+      if(gen!==buildGen||view!=='queue'||!buildActive()||buildPaused||navigatingAway||document.hidden)break;
       build.lastQueryAt=Date.now();persistQueue();
+      fetchController=(typeof AbortController!=='undefined')?new AbortController():null;
       try{
-        var r=await queryPuppet(p);
+        var r=await queryPuppet(p,fetchController?fetchController.signal:undefined);
         if(gen!==buildGen||!queue||queue.build!==build)break;
         var res2=itemsForResult({nation:nation,issues:r.parsed.issues,
           packs:r.parsed.packs},build.seq);
         build.seq=res2.seq;
+        if(!build.corsFallback)build.note='';
         appendItems(queue.items,res2.items);
         build.queried.push(nation);
         if(!remainingFromBuild(build).length)build.complete=true;
         persistQueue();render(); /* items usable immediately */
-        if(r.remaining<=2&&r.reset>0)await sleep(r.reset*1000);
+        if(r.remaining<=2&&r.reset>0)await buildSleep(r.reset*1000);
       }catch(e){
-        if(gen!==buildGen||!queue||queue.build!==build)break;
-        if(e instanceof TypeError){
-          /* CORS: this origin cannot read api.cgi. Stream links-only stops
-             for every puppet not yet loaded, and say so. */
+        var kind=classifyFetchError(e,{
+          abortedByUs:!!(fetchController&&fetchController.signal.aborted),
+          navigating:navigatingAway,hidden:document.hidden,
+          visible:!document.hidden});
+        if(kind==='abort'||gen!==buildGen||!queue||queue.build!==build){
+          /* We paused / navigated / hid the tab: not CORS, no fallback,
+             puppet stays unqueried and is re-queried on resume. */
+          break;
+        }
+        if(kind==='cors-candidate'){
+          if(!corsRetried[nation]){
+            /* One fresh retry while visible before believing it's CORS —
+               transient/navigation TypeErrors must not flip the queue. */
+            corsRetried[nation]=true;
+            build.note='API call hiccup — retrying once…';
+            persistQueue();render();
+            await buildSleep(600);
+            if(gen!==buildGen||buildPaused||navigatingAway||document.hidden)break;
+            continue;
+          }
+          /* Confirmed CORS: this origin cannot read api.cgi. Stream
+             links-only stops for every puppet not yet loaded, and say so. */
           build.corsFallback=true;build.mode='links';
           build.note='⚠️ Safari blocked the API call (CORS) — switched to '
             +'links-only stops for the remaining puppets. Exact counts need '
@@ -383,14 +460,18 @@ async function runBuild(gen){
       }
     }
   }finally{
-    building=false;
+    building=false;fetchController=null;
     if(gen===buildGen)render();
     else maybeResumeBuild(); /* superseded by a newer build: hand over */
   }
 }
 /* Resume loading whenever the sheet is (back) in front with work left. */
 function maybeResumeBuild(){
-  if(view==='queue'&&buildActive()&&!building)runBuild(buildGen);
+  if(view!=='queue'||!buildActive()||building)return;
+  if(document.hidden)return; /* only resume with the sheet in front */
+  navigatingAway=false;buildPaused=false;
+  if(queue.build.paused){queue.build.paused=false;persistQueue();}
+  runBuild(buildGen);
 }
 
 function current(){return queue&&queue.idx<queue.items.length?queue.items[queue.idx]:null;}
@@ -463,8 +544,11 @@ function render(){
     $('buildText').textContent=build.complete
       ?'Loaded '+loaded+'/'+build.total+' puppets · '+total+' items'
         +(build.corsFallback?' · links-only (CORS fallback)':'')
-      :'Loading puppets… '+loaded+'/'+build.total+' loaded · '+total+' items ready'
-        +(total?' — start tapping, the rest keep loading':'');
+      :(buildPaused||build.paused)&&!building
+        ?'⏸ Paused while you farm — resumes when you\'re back · '
+          +loaded+'/'+build.total+' loaded · '+total+' items ready'
+        :'Loading puppets… '+loaded+'/'+build.total+' loaded · '+total+' items ready'
+          +(total?' — start tapping, the rest keep loading':'');
     var notes=[];
     if(build.note)notes.push(build.note);
     if(build.failed&&build.failed.length)notes.push('Failed: '+build.failed.join(', '));
@@ -517,9 +601,10 @@ function advance(status){
   queue.pendingId=null;queue.idx++;
   lsSet(LS.queue,queue);render();
 }
-function openCurrent(){
-  var cur=current();if(!cur)return;
+async function openCurrent(){
+  var cur=current();if(!cur||navigatingAway)return;
   queue.pendingId=cur.id;lsSet(LS.queue,queue);
+  await pauseBuild(); /* pause + abort in-flight fetch BEFORE navigating */
   location.href=itemUrl(cur,setup.main,returnUrl());
 }
 
@@ -535,28 +620,32 @@ function openCurrent(){
   }
 })();
 /* Back-button return: bfcache restore re-renders and shows the pending prompt. */
-window.addEventListener('pageshow',function(){render();maybeResumeBuild();});
+window.addEventListener('pageshow',function(){
+  navigatingAway=false;render();maybeResumeBuild();
+});
+window.addEventListener('pagehide',function(){pauseBuildNow();});
 document.addEventListener('visibilitychange',function(){
-  if(!document.hidden){render();maybeResumeBuild();}
+  if(document.hidden)pauseBuildNow();
+  else{render();maybeResumeBuild();}
 });
 
 $('save').onclick=function(){readSetup();log('Saved on this phone.');};
 $('buildLinks').onclick=buildLinksQueue;
 $('clear').onclick=function(){
   if(!confirm('Delete setup, queue and stats from this phone?'))return;
-  buildGen++; /* cancel any pending build */
+  pauseBuildNow(); /* cancel any pending build */
   Object.values(LS).forEach(function(k){localStorage.removeItem(k);});
   setup={main:'',shared:'',puppets:''};queue=null;stats={issues:0,packs:0,startedAt:null};
   view='setup';fillSetup();$('log').textContent='Cleared.';render();
 };
-$('editSetup').onclick=function(){view='setup';fillSetup();render();};
+$('editSetup').onclick=function(){pauseBuildNow();view='setup';fillSetup();render();};
 $('resumeQueue').onclick=function(){view='queue';render();maybeResumeBuild();};
 $('pendingAgain').onclick=openCurrent;
 $('markDone').onclick=function(){advance('done');};
 $('skip').onclick=function(){advance('skipped');};
 $('resetQueue').onclick=function(){
   if(!queue||!confirm('Throw away this queue?'))return;
-  buildGen++; /* cancel any pending build */
+  pauseBuildNow(); /* cancel any pending build */
   queue=null;localStorage.removeItem(LS.queue);view='setup';fillSetup();render();
 };
 if(isStandalone(navigator,window.matchMedia&&window.matchMedia.bind(window))){

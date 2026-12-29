@@ -40,14 +40,23 @@ Two pieces:
    (CORS), the sheet says so and streams **links-only stops** (issues page
    + deck page, no counts) for the puppets not yet loaded — also available
    as its own button from the start.
-   - **Pause/resume:** tapping Next leaves for NationStates, which kills
-     any in-flight query. Build state (which puppets are loaded, failures,
-     item counter) persists in localStorage inside the queue, so returning
-     to the sheet — Back-to-queue, Safari Back, or reopening it —
-     **automatically resumes querying the remaining puppets** in the
-     background while the queue stays usable. A puppet whose query was
-     killed is simply re-queried; its items append once, never duplicated,
-     and done/skipped stops stay done. Catch up to everything loaded so
+   - **Pause/resume:** using the queue before building finishes is fine.
+     Tapping Next **pauses loading first** — the paused state persists and
+     any in-flight query is aborted cleanly (AbortController) *before*
+     navigating to NationStates; hiding the tab / pagehide pauses the same
+     way. That matters because a navigation-killed fetch surfaces in Safari
+     as a `TypeError`, the same error type as a real CORS block: aborted /
+     navigating / hidden-tab failures are **never** treated as CORS, and
+     even a visible-page `TypeError` is retried once before the sheet
+     believes it's CORS and falls back to links-only. While paused the
+     sheet shows "⏸ Paused while you farm — resumes when you're back".
+     Build state (which puppets are loaded, failures, item counter)
+     persists in localStorage inside the queue, so returning to the sheet
+     — Back-to-queue, Safari Back, or reopening it — **automatically
+     resumes querying the remaining puppets** in the background while the
+     queue stays usable (only once the sheet is back in front). A puppet
+     whose query was paused is simply re-queried; its items append once,
+     never duplicated, and done/skipped stops stay done. Catch up to everything loaded so
      far and the big button shows "Building…" in its usual spot until the
      next links land. Reset/Clear cancels pending loading; building again
      replaces the old queue and build state.
