@@ -158,7 +158,8 @@ for (const frag of ['attachSwipe', 'MF_SWIPE_MIN_PX = 48', 'suppressClickUntil',
   assert(user.includes(frag), 'userscript swipe: ' + frag);
 }
 assert(user.includes('attachSwipe(submit'), 'login button swipe wired');
-assert(user.includes('attachSwipe(btn, fn)'), 'primary+pack swipe wired');
+assert(user.includes('attachSwipe(primaryBtn') && user.includes('attachSwipe(packBtn'),
+  'primary+pack swipe wired (persistent buttons, swapping actions)');
 console.log('test-queue.js: swipe assertions passed');
 
 /* ---- home-screen standalone: extensions don't run there ---- */
@@ -268,3 +269,78 @@ assert(html.includes('corsRetried'), 'visible TypeError retried once before CORS
 assert(html.includes('Paused while you farm'), 'paused UI copy, no CORS scare text');
 assert(html.includes('classifyFetchError(e,'), 'catch classifies abort vs CORS');
 console.log('test-queue.js: pause/abort-vs-CORS assertions passed');
+
+/* ---- pack processing: bid parsing, localid, sell form assembly ---- */
+assert.strictEqual(U.mfParsePrice('12.34'), 12.34);
+assert.strictEqual(U.mfParsePrice('1,234.50'), 1234.5);
+assert.strictEqual(U.mfParsePrice('no price'), null);
+assert.strictEqual(U.mfFormatPrice(12.3), '12.30');
+assert.strictEqual(U.mfFormatPrice(null), '');
+
+const auctionFixture =
+  '<table id="cardauctionoffertable">' +
+  '<tr class="cardauctionunmatchedrow-bid"><td>bidder</td><td class="cardprice">3.50</td></tr>' +
+  '<tr class="cardauctionunmatchedrow-bid"><td>bidder2</td><td class="cardprice">12.34</td></tr>' +
+  '<tr class="cardauctionunmatchedrow-ask"><td>asker</td><td class="cardprice">99.99</td></tr>' +
+  '</table>' +
+  '<form method="POST" action="page=deck/card=123/season=2">' +
+  '<input type="hidden" name="localid" value="abc123">' +
+  '<input type="hidden" name="cardid" value="123">' +
+  '<input class="auctionbid" name="auction_ask" value="">' +
+  '<input type="submit" name="sell_submit" value="Sell">' +
+  '</form>' +
+  '<form method="POST" action="page=deck/card=123/season=2">' +
+  '<input type="hidden" name="localid" value="abc123">' +
+  '<input name="auction_bid" value="">' +
+  '</form>';
+/* highest standing BID wins; the 99.99 ask row must not count */
+assert.strictEqual(U.mfHighestBidFromHtml(auctionFixture), 12.34);
+assert.strictEqual(U.mfHighestBidFromHtml('<p>no offers</p>'), null);
+assert.strictEqual(U.mfHighestBidFromHtml(
+  '<tr class="cardauctionunmatchedrow-bid"><td class="cardprice">0.01</td></tr>'), 0.01);
+
+assert.strictEqual(U.mfExtractLocalId(auctionFixture), 'abc123');
+assert.strictEqual(U.mfExtractLocalId('<input value="xyz" name="localid">'), 'xyz',
+  'attribute order does not matter');
+assert.strictEqual(U.mfExtractLocalId('<p>nothing</p>'), null);
+
+const sellForm = U.mfExtractSellForm(auctionFixture);
+assert.strictEqual(sellForm.action, 'page=deck/card=123/season=2');
+assert.strictEqual(sellForm.method, 'POST');
+assert.strictEqual(sellForm.localid, 'abc123');
+assert.strictEqual(sellForm.fields.cardid, '123', 'hidden fields copied');
+assert.strictEqual(sellForm.fields.sell_submit, 'Sell', 'named submit copied');
+assert(!('auction_bid' in sellForm.fields), 'buy form fields not mixed in');
+const assembled = U.mfAssembleSellFields(sellForm, 12.34);
+assert.strictEqual(assembled.auction_ask, '12.34', 'ask set to confirmed bid');
+assert.strictEqual(assembled.localid, 'abc123', 'fetched localid used on confirm');
+assert.strictEqual(sellForm.fields.auction_ask, '', 'source form not mutated');
+assert.strictEqual(U.mfExtractSellForm('<p>no form</p>'), null);
+
+/* sell response classification: unknown never auto-retries */
+assert.strictEqual(U.mfSellResponseState('<p>You have sold your card!</p>', 200), 'sold');
+assert.strictEqual(U.mfSellResponseState('<p>Security error: invalid localid</p>', 200), 'error');
+assert.strictEqual(U.mfSellResponseState('<p>Your ask has been placed</p>', 200), 'placed');
+assert.strictEqual(U.mfSellResponseState('<p>whatever</p>', 500), 'error');
+assert.strictEqual(U.mfSellResponseState('<p>deck page</p>', 200), 'unknown');
+
+assert.deepStrictEqual(U.mfParseCardLink('page=deck/card=123/season=2'),
+  { cardId: '123', season: '2' });
+assert.deepStrictEqual(U.mfParseCardLink('page=deck/'), { cardId: null, season: null });
+
+/* card done-state transitions; terminal states never reopen */
+assert.strictEqual(U.mfNextCardState('open', 'junk'), 'junked');
+assert.strictEqual(U.mfNextCardState('open', 'sell'), 'sold');
+assert.strictEqual(U.mfNextCardState('open', 'keep'), 'kept');
+assert.strictEqual(U.mfNextCardState('sold', 'junk'), 'sold');
+assert.strictEqual(U.mfNextCardState('junked', 'sell'), 'junked');
+
+/* wiring markers: pre-flip, compact rows, junk no-confirm, confirm flow */
+for (const frag of ['initPackProcessing', 'mfFaceDownControl', 'mf-pack-panel',
+  '.deckcard-container', '.deckcard-junk-button', 'window.confirm = () => true',
+  'mfHighestBidFromHtml', 'mfExtractSellForm', 'Confirm sell @',
+  'mfAssembleSellFields', 'No bid', 'Sell @ ']) {
+  assert(user.includes(frag), 'pack processing wiring: ' + frag);
+}
+assert(user.includes('@version      2.4.0'), 'userscript version bumped');
+console.log('test-queue.js: pack-processing assertions passed');

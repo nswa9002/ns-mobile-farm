@@ -81,6 +81,34 @@ Two pieces:
    button reappears for the next one (each open is a separate tap; one queue
    pack stop = one pack, extras are your call). No open-pack control = left
    side empty.
+   - **Pack processing (v2.4.0):** when the pack opens, the userscript
+     **pre-flips every card** (display only, staggered ~150ms — the same
+     thing community Auto Flip scripts do), hides the page chrome, and
+     pulls the whole pack to the **top of the screen as compact rows** —
+     name, rarity, market value, thumbnail — so all 5 cards are
+     processable at once without scrolling. Each row has:
+     - **🗑 Junk** — one tap, **no confirm** (any junk confirmation is
+       suppressed/clicked through). Triggers that card's real junk
+       control; the row greys out when done.
+     - **Sell @ \<bid\>** — shown only when the card has a **standing
+       bid** (checked sequentially from each card's auction page; "No
+       bid" is disabled, Junk/Keep still work). Tapping Sell does *not*
+       sell yet: it **re-fetches the auction page fresh** for the current
+       highest bid and the current **`localid`**, then shows
+       **"Sell \<card\> for \<price\>?"** — **✓ Confirm** takes over the
+       fixed bottom-right spot, **✕ Cancel** the bottom-left. Only the
+       Confirm tap submits, at exactly the confirmed price, using the
+       just-fetched localid and a copy of the auction form's own fields.
+       If the price moved since the button rendered, the confirm shows
+       the fresh price and that's what's used. Stale-localid/security
+       errors and vanished bids are reported with a re-fetch path —
+       **nothing is ever auto-retried** (an unclear result locks the
+       card as "verify" rather than risking a double-sell).
+     - **Keep** — marks the card done without junking/selling.
+     While one junk/sell is in flight, every other card's buttons are
+     disabled (nothing simultaneous). When all cards are processed the
+     panel says so and **⬅ Back to queue** (bottom-right, as always)
+     returns. A plain deck listing (no pack just opened) is left alone.
 6. **Result page:** if a pack dropped from an issue, the bottom-left button
    reads **🎁 Pack — go to deck** and takes you to that nation's deck page to
    open it there; **⬅ Back to queue** stays bottom-right. Hit Safari's Back
@@ -107,10 +135,17 @@ so an action can never fire twice.
 ## Rules compliance (by design)
 
 - **Every restricted action is your gesture:** answering an issue, opening a
-  pack, and logging in/switching nations each require you to physically tap
-  or swipe up on a button. No timers, no auto-clicks, no background requests, nothing
-  simultaneous. The userscript disables other submit buttons on the login
-  screen so a stray tap can't fire a second action.
+  pack, logging in/switching nations, junking a card (your Junk tap), and
+  selling a card (your Confirm tap, at the price shown) each require you
+  to physically tap or swipe up on a button. The only automatic clicks
+  are pack card **flips** (display only, like community Auto Flip
+  scripts) and clicking through a junk confirmation your Junk tap
+  already authorised. Bid checks and the Sell tap's price/localid fetch
+  are sequential same-origin *reads* with script identification; the
+  sell submit fires only on Confirm. Nothing simultaneous — other
+  buttons disable while one action is in flight. The userscript disables
+  other submit buttons on the login screen so a stray tap can't fire a
+  second action.
 - **Identification:** sheet links and the login form carry
   `script=MobileFarm__by_9003__usedBy_<main>&userclick=<timestamp>`, the same
   convention SCS/Hare use. API queue queries are sequential with rate-limit
@@ -192,13 +227,23 @@ NationStates HTML. Things only a real run on your phone can confirm:
   button says.
 - iOS Userscripts `GM_getValue`/`GM_setValue` support varies by version; the
   script codes defensively and falls back to localStorage either way.
-- Pack card-flip animations on the deck page are left as NS renders them;
-  you tap cards to flip, then Back to queue.
+- Pack processing markup (v2.4.0): selectors mirror community scripts
+  (`.deckcard-container`, `.deckcard-junk-button`,
+  `.deckcard-info-cardlink a`, `.deckcard-card-mv`; auction bid rows
+  `.cardauctionunmatchedrow-bid .cardprice`; sell form
+  `input[name="auction_ask"]` + hidden `localid`). First-pack checks:
+  cards pre-flip, rows appear at top, Junk needs no confirm and greys
+  the row, Sell shows the standing bid, Confirm shows the fresh price
+  and the sale lands (no security/localid error). If a row's name/bid
+  looks wrong or Junk shows "no change", note what the page actually
+  shows — that's the selector/response wording to fix.
 
 ## Tests
 
 `node test-queue.js` — puppet parsing with password overrides, fixture
 issues+packs XML parsing, API queue grouping, links-only fallback queue,
 streaming append + build-state persistence/resume without duplicates,
-URL building, swipe-up threshold logic, and that the fixed-button
+URL building, swipe-up threshold logic, pack-processing bid parsing /
+localid extraction / sell-form assembly / response classification /
+card done-states (fixture HTML), and that the fixed-button
 geometry strings match between sheet and userscript. No network.

@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         NS Mobile Farm
 // @namespace    mobilefarm.9003
-// @version      2.3.0
-// @description  Touch companion for the Mobile Farm tap-through sheet: huge fixed right-side proceed button (tap or swipe up), pack button bottom-left. Only acts on URLs carrying mobilefarm=1. Never auto-clicks — every restricted action is your gesture.
+// @version      2.4.0
+// @description  Touch companion for the Mobile Farm tap-through sheet: huge fixed right-side proceed button (tap or swipe up), pack button bottom-left, pack processing (pre-flip, one-tap junk, sell-at-bid with price confirm). Only acts on URLs carrying mobilefarm=1. Never auto-clicks a restricted action — every login/answer/open/junk/sell is your gesture (card flips are display-only).
 // @match        https://www.nationstates.net/*
 // @grant        GM_getValue
 // @grant        GM_setValue
@@ -75,8 +75,163 @@ function mfWithMarkers(href, extra) {
   return u.href;
 }
 
+/* ---- pure pack-processing helpers (unit-tested in test-queue.js) ----
+   Bid/localid/form extraction works on fetched auction-page HTML as text,
+   so it can be tested against fixtures without a browser. */
+
+/* "12.34" / "1,234.50" / "¤12.34" -> 12.34 ; junk -> null */
+function mfParsePrice(text) {
+  if (text == null) return null;
+  const m = String(text).replace(/,/g, '').match(/-?\d+(?:\.\d+)?/);
+  if (!m) return null;
+  const n = parseFloat(m[0]);
+  return Number.isFinite(n) ? n : null;
+}
+function mfFormatPrice(n) {
+  if (n == null || !Number.isFinite(n)) return '';
+  return (Math.round(n * 100) / 100).toFixed(2);
+}
+
+/* Highest standing bid from auction-page HTML: bid rows are
+   .cardauctionunmatchedrow-bid containing a .cardprice (community
+   keybinds scripts read the last row as highest; taking the max of all
+   bid-row prices is equivalent when sorted and safer when not). */
+function mfHighestBidFromHtml(html) {
+  const s = String(html || '');
+  const prices = [];
+  const rowRe = /cardauctionunmatchedrow-bid/g;
+  let m;
+  const starts = [];
+  while ((m = rowRe.exec(s)) !== null) starts.push(m.index);
+  for (let i = 0; i < starts.length; i++) {
+    const slice = s.slice(starts[i], i + 1 < starts.length ? starts[i + 1] : starts[i] + 4000);
+    const pm = slice.match(/cardprice[^>]*>([^<]+)</);
+    if (pm) {
+      const p = mfParsePrice(pm[1]);
+      if (p != null && p > 0) prices.push(p);
+    }
+  }
+  return prices.length ? Math.max.apply(null, prices) : null;
+}
+
+function mfAttr(tag, name) {
+  const m = String(tag).match(new RegExp(name + '\\s*=\\s*"([^"]*)"', 'i'))
+    || String(tag).match(new RegExp(name + "\\s*=\\s*'([^']*)'", 'i'));
+  return m ? m[1] : null;
+}
+function mfDecodeEntities(s) {
+  return String(s == null ? '' : s)
+    .replace(/&quot;/g, '"').replace(/&#0?39;|&apos;/g, "'")
+    .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+}
+
+/* localid hidden field (per-nation synchronizer; stale = security error).
+   Attribute order varies, so scan input tags. */
+function mfExtractLocalId(html) {
+  const tags = String(html || '').match(/<input\b[^>]*>/gi) || [];
+  for (const tag of tags) {
+    if ((mfAttr(tag, 'name') || '').toLowerCase() === 'localid') {
+      const v = mfAttr(tag, 'value');
+      if (v) return mfDecodeEntities(v);
+    }
+  }
+  return null;
+}
+
+/* The sell form = the form containing input[name="auction_ask"].
+   Returns {action, method, fields, localid} copying EVERY named input
+   (hidden fields included) plus the first named submit control, so the
+   confirm submit mirrors the page's own form exactly. */
+function mfExtractSellForm(html) {
+  const s = String(html || '');
+  const formRe = /<form\b([^>]*)>([\s\S]*?)<\/form>/gi;
+  let m;
+  while ((m = formRe.exec(s)) !== null) {
+    const body = m[2];
+    if (!/name\s*=\s*["']auction_ask["']/i.test(body)) continue;
+    const fields = {};
+    const inputs = body.match(/<input\b[^>]*>/gi) || [];
+    let submitField = null;
+    for (const tag of inputs) {
+      const name = mfAttr(tag, 'name');
+      if (!name) continue;
+      const type = (mfAttr(tag, 'type') || 'text').toLowerCase();
+      const value = mfDecodeEntities(mfAttr(tag, 'value') || '');
+      if (type === 'submit' || type === 'button' || type === 'image') {
+        if (!submitField && type === 'submit') submitField = { name, value };
+        continue;
+      }
+      if (type === 'checkbox' || type === 'radio') {
+        if (!/\bchecked\b/i.test(tag)) continue;
+      }
+      fields[name] = value;
+    }
+    const buttons = body.match(/<button\b[^>]*>/gi) || [];
+    for (const tag of buttons) {
+      const name = mfAttr(tag, 'name');
+      const type = (mfAttr(tag, 'type') || 'submit').toLowerCase();
+      if (name && type === 'submit' && !submitField) {
+        submitField = { name, value: mfDecodeEntities(mfAttr(tag, 'value') || '') };
+      }
+    }
+    if (submitField) fields[submitField.name] = submitField.value;
+    return {
+      action: mfDecodeEntities(mfAttr(m[1], 'action') || ''),
+      method: (mfAttr(m[1], 'method') || 'POST').toUpperCase(),
+      fields,
+      localid: fields.localid || mfExtractLocalId(body),
+    };
+  }
+  return null;
+}
+
+/* Fields for the confirm submit: copy of the fetched form's fields with
+   auction_ask set to the confirmed bid. Never mutates the source form. */
+function mfAssembleSellFields(form, bid) {
+  const fields = Object.assign({}, form && form.fields);
+  fields.auction_ask = mfFormatPrice(bid);
+  if (form && form.localid && !fields.localid) fields.localid = form.localid;
+  return fields;
+}
+
+/* Classify a sell-submit response. Unknown is its own state: the submit
+   may have landed, so it must never be auto-retried (double-sell risk). */
+function mfSellResponseState(html, status) {
+  const s = String(html || '');
+  if (status && status >= 400) return 'error';
+  if (/security error|invalid localid|localid[^<]{0,40}(invalid|expired|mismatch|stale)/i.test(s)) return 'error';
+  if (/you have sold|sold your card|sale complete|transaction complete|matched (?:with|the) (?:bid|ask)/i.test(s)) return 'sold';
+  if (/ask (?:has been |is )?(?:placed|listed)|listed for sale|your ask/i.test(s)) return 'placed';
+  if (/an error occurred|could not (?:sell|complete)|insufficient|no longer (?:available|owned)/i.test(s)) return 'error';
+  return 'unknown';
+}
+
+/* Card identity from a .deckcard-info-cardlink href. */
+function mfParseCardLink(href) {
+  const s = String(href || '');
+  const card = s.match(/card=(\d+)/);
+  const season = s.match(/season=(\d+)/);
+  return { cardId: card ? card[1] : null, season: season ? season[1] : null };
+}
+
+/* Per-card processing state transitions. Terminal states never reopen. */
+function mfNextCardState(current, action) {
+  if (['junked', 'sold', 'kept'].includes(current)) return current;
+  if (action === 'junk') return 'junked';
+  if (action === 'sell') return 'sold';
+  if (action === 'placed') return 'placed';
+  if (action === 'keep') return 'kept';
+  if (action === 'pending') return 'pending';
+  return current || 'open';
+}
+
 if (typeof module !== 'undefined' && module.exports) {
-  module.exports = { mfPickOpenPack, mfDeckIndicatesPacks, mfWithMarkers };
+  module.exports = {
+    mfPickOpenPack, mfDeckIndicatesPacks, mfWithMarkers,
+    mfParsePrice, mfFormatPrice, mfHighestBidFromHtml, mfExtractLocalId,
+    mfExtractSellForm, mfAssembleSellFields, mfSellResponseState,
+    mfParseCardLink, mfNextCardState,
+  };
 }
 
 /* Only ever act on sheet-generated links. Normal browsing is untouched. */
@@ -106,6 +261,11 @@ function main() {
 
   injectStyles();
   disableOtherSubmitsLater();
+
+  /* Fixed thumb buttons are single persistent elements whose label/action
+     swap per state (pack sell-confirm temporarily borrows both spots). */
+  let primaryBtn = null, primaryFn = null, primaryLabel = '', primaryCls = '';
+  let packBtn = null, packFn = null, packLabel = '';
 
   const loggedOut = !!document.querySelector('#loggedout');
   const loggedInEl = document.querySelector('#loggedin');
@@ -154,6 +314,9 @@ function main() {
     }
     showPrimary('⬅ Back to queue', 'mf-back', backButton(returnUrl, itemId).fn);
     showGear();
+    /* Pack processing: pre-flip + compact junk/sell rows, when this deck
+       page is showing a freshly opened pack. */
+    initPackProcessing();
     return;
   }
 
@@ -319,25 +482,39 @@ function main() {
     });
   }
   function showPrimary(label, cls, fn) {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.id = 'mf-primary';
-    btn.className = cls || '';
-    btn.textContent = label;
-    attachSwipe(btn, fn);
-    document.body.appendChild(btn);
+    primaryLabel = label; primaryCls = cls || ''; primaryFn = fn;
+    if (!primaryBtn) {
+      primaryBtn = document.createElement('button');
+      primaryBtn.type = 'button';
+      primaryBtn.id = 'mf-primary';
+      attachSwipe(primaryBtn, () => { if (primaryFn) primaryFn(); });
+      document.body.appendChild(primaryBtn);
+    }
+    primaryBtn.className = primaryCls;
+    primaryBtn.textContent = label;
+    primaryBtn.disabled = false;
+    primaryBtn.style.display = '';
     document.body.style.paddingBottom = '240px';
-    return btn;
+    return primaryBtn;
   }
   function showPack(label, fn) {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.id = 'mf-pack';
-    btn.textContent = label;
-    attachSwipe(btn, fn);
-    document.body.appendChild(btn);
+    packLabel = label; packFn = fn;
+    if (!packBtn) {
+      packBtn = document.createElement('button');
+      packBtn.type = 'button';
+      packBtn.id = 'mf-pack';
+      attachSwipe(packBtn, () => { if (packFn) packFn(); });
+      document.body.appendChild(packBtn);
+    }
+    packBtn.textContent = label;
+    packBtn.disabled = false;
+    packBtn.style.display = '';
     document.body.style.paddingBottom = '240px';
-    return btn;
+    return packBtn;
+  }
+  function hidePack() {
+    packFn = null; packLabel = '';
+    if (packBtn) packBtn.style.display = 'none';
   }
   function showGear() {
     const gear = document.createElement('button');
@@ -386,6 +563,356 @@ function main() {
     esc.addEventListener('click', backButton(returnUrl, itemId).fn);
     document.body.appendChild(esc);
     showGear();
+  }
+
+  /* ================= pack processing =================
+     After a pack opens on the deck page: pre-flip every card (display
+     only), pull the pack to the top as compact rows, one-tap Junk (no
+     confirm) and Sell-at-standing-bid (tap Sell -> fresh fetch of price
+     + localid -> confirm the price -> submit with that localid).
+     Sequential throughout: while one junk/sell is in flight every other
+     action button is disabled (simultaneity rule). */
+
+  const mfSleep = (ms) => new Promise(r => setTimeout(r, ms));
+  let mfLastFetchAt = 0;
+  async function mfSpacedFetch(url, opts) {
+    const wait = Math.max(0, 700 - (Date.now() - mfLastFetchAt));
+    if (wait) await mfSleep(wait);
+    mfLastFetchAt = Date.now();
+    const res = await fetch(url, Object.assign({ credentials: 'same-origin' }, opts || {}));
+    return { status: res.status, text: await res.text() };
+  }
+  function mfIdentified(href) {
+    return mfWithMarkers(href, {
+      script: 'MobileFarm__by_9003__usedBy_' + (loadCreds().main || 'unknown'),
+      userclick: String(Date.now()),
+    });
+  }
+
+  /* Which .deckcard-container elements are the just-opened pack (not the
+     whole deck listing)? Pack reveal after open_loot_box, containers
+     inside a loot/pack section, or face-down cards. A plain deck listing
+     with many cards and no pack context is left alone. */
+  function findPackCards() {
+    const all = Array.from(document.querySelectorAll('.deckcard-container'));
+    if (!all.length) return [];
+    const inPackSection = all.filter(el =>
+      el.closest('[class*="loot"], [id*="loot"], [class*="pack"], [id*="pack"], [class*="newcard"], [class*="new-card"]'));
+    if (inPackSection.length) return inPackSection;
+    if (/open_loot_box/.test(location.href)) return all.slice(0, 12);
+    const faceDown = all.filter(el => mfFaceDownControl(el));
+    if (faceDown.length) return faceDown.slice(0, 12);
+    return [];
+  }
+
+  /* The flip control of a face-down card, or null if face-up. Never an
+     anchor (that would navigate to the card page). */
+  function mfFaceDownControl(container) {
+    const cls = (container.className || '').toLowerCase();
+    const control = container.querySelector(
+      'button[class*="flip"], [class*="deckcard-flip"], [data-flip], ' +
+      'button[class*="facedown"], button[class*="face-down"], [class*="card-back"]');
+    if (control && control.tagName !== 'A') return control;
+    if (/(facedown|face-down|unflipped|cardback)/.test(cls)) return container;
+    const img = container.querySelector('img');
+    if (img && /(cardback|card-back|facedown|face-down)/i.test((img.src || '') + ' ' + (img.alt || ''))) {
+      return img.closest('button') || container;
+    }
+    return null;
+  }
+
+  async function initPackProcessing() {
+    let containers = findPackCards();
+    if (!containers.length) return;
+    document.body.classList.add('mf-packmode');
+
+    const panel = document.createElement('div');
+    panel.id = 'mf-pack-panel';
+    panel.innerHTML = '<div class="mf-pack-title">🎁 Pack — flipping…</div>' +
+      '<div class="mf-pack-status"></div><div class="mf-pack-rows"></div>';
+    document.body.insertBefore(panel, document.body.firstChild);
+    const statusEl = panel.querySelector('.mf-pack-status');
+    const titleEl = panel.querySelector('.mf-pack-title');
+
+    /* 1. Pre-flip all face-down cards, staggered. Display only. */
+    let flipped = 0;
+    for (const c of containers) {
+      const control = mfFaceDownControl(c);
+      if (control) { try { control.click(); flipped++; } catch (e) { /* keep going */ } await mfSleep(150); }
+    }
+    if (flipped) await mfSleep(650);
+    /* Flip may re-render the containers; re-query before reading cards. */
+    const refreshed = findPackCards();
+    if (refreshed.length) containers = refreshed;
+    titleEl.textContent = '🎁 Pack — junk or sell each card';
+
+    /* 2. Compact rows at the top; originals hidden but kept in the DOM
+       so Junk can click the card's real junk control. */
+    const cards = containers.map((container, i) => mfBuildCardRow(container, i, panel, statusEl));
+    containers.forEach(c => c.classList.add('mf-original-hidden'));
+    mfUpdatePackTitle(cards, titleEl);
+
+    /* 3. Standing bids, fetched sequentially from each card's auction
+       page (same-origin; the sell tap re-fetches fresh price+localid). */
+    for (const card of cards) {
+      if (card.state !== 'open' || !card.auctionUrl) continue;
+      try {
+        const { status, text } = await mfSpacedFetch(mfIdentified(card.auctionUrl));
+        if (status >= 400) throw new Error('HTTP ' + status);
+        card.bid = mfHighestBidFromHtml(text);
+        mfRenderSellButton(card);
+      } catch (e) {
+        card.bid = undefined;
+        card.sellBtn.textContent = 'Retry bid check';
+        card.sellBtn.disabled = false;
+        card.sellBtn.classList.remove('mf-nobid');
+      }
+    }
+  }
+
+  function mfCardInfo(container) {
+    const link = container.querySelector('.deckcard-info-cardlink a, a[href*="card="]');
+    const junkBtn = container.querySelector('.deckcard-junk-button');
+    const mvEl = container.querySelector('.deckcard-card-mv');
+    const rarityEl = container.querySelector('[class*="rarity"]');
+    const img = container.querySelector('img');
+    const name = (link && link.textContent.trim())
+      || (img && img.alt && img.alt.trim()) || 'Card';
+    const rarity = (junkBtn && junkBtn.dataset && junkBtn.dataset.rarity)
+      || (rarityEl && rarityEl.textContent.trim()) || '';
+    return {
+      name,
+      rarity,
+      mv: mvEl ? mvEl.textContent.trim() : '',
+      href: link ? link.href : '',
+      junkBtn,
+      imgSrc: img && !/(cardback|facedown)/i.test(img.src || '') ? img.src : '',
+    };
+  }
+
+  let mfBusy = false;
+  function mfSetBusy(cards, busy) {
+    mfBusy = busy;
+    for (const c of cards) {
+      const terminal = ['junked', 'sold', 'kept', 'placed', 'pending'].includes(c.state);
+      c.junkBtn.disabled = busy || terminal;
+      c.keepBtn.disabled = busy || terminal;
+      c.sellBtn.disabled = busy || terminal || c.bid === null;
+    }
+  }
+  function mfUpdatePackTitle(cards, titleEl) {
+    const left = cards.filter(c => c.state === 'open').length;
+    titleEl.textContent = left
+      ? '🎁 Pack — ' + left + ' card' + (left === 1 ? '' : 's') + ' to process'
+      : '🎁 Pack done — ⬅ Back to queue (bottom-right)';
+  }
+  function mfMarkCard(card, cards, titleEl, state, note) {
+    card.state = mfNextCardState(card.state, state === 'junked' ? 'junk'
+      : state === 'sold' ? 'sell' : state);
+    card.row.classList.add('mf-card-done');
+    card.noteEl.textContent = note || card.state;
+    mfSetBusy(cards, false);
+    mfUpdatePackTitle(cards, titleEl);
+  }
+
+  function mfBuildCardRow(container, index, panel, statusEl) {
+    const info = mfCardInfo(container);
+    const titleEl = panel.querySelector('.mf-pack-title');
+    const row = document.createElement('div');
+    row.className = 'mf-card-row';
+    row.innerHTML =
+      (info.imgSrc ? '<img class="mf-card-img" alt="">' : '') +
+      '<div class="mf-card-main"><div class="mf-card-name"></div>' +
+      '<div class="mf-card-meta"></div><div class="mf-card-note"></div>' +
+      '<div class="mf-card-actions">' +
+      '<button type="button" class="mf-junk">🗑 Junk</button>' +
+      '<button type="button" class="mf-sell" disabled>Checking bid…</button>' +
+      '<button type="button" class="mf-keep">Keep</button>' +
+      '</div></div>';
+    if (info.imgSrc) row.querySelector('.mf-card-img').src = info.imgSrc;
+    row.querySelector('.mf-card-name').textContent = info.name;
+    row.querySelector('.mf-card-meta').textContent =
+      [info.rarity, info.mv ? 'MV ' + info.mv : ''].filter(Boolean).join(' · ');
+    panel.querySelector('.mf-pack-rows').appendChild(row);
+
+    const card = {
+      index, container, row, info, state: 'open', bid: undefined,
+      auctionUrl: info.href || '',
+      junkBtn: row.querySelector('.mf-junk'),
+      sellBtn: row.querySelector('.mf-sell'),
+      keepBtn: row.querySelector('.mf-keep'),
+      noteEl: row.querySelector('.mf-card-note'),
+    };
+    if (!info.junkBtn) { card.junkBtn.disabled = true; card.junkBtn.textContent = 'No junk btn'; }
+    if (!card.auctionUrl) { card.sellBtn.textContent = 'No card link'; }
+
+    card.junkBtn.addEventListener('click', () => mfJunkCard(card, mfAllCards(panel), titleEl, statusEl));
+    card.keepBtn.addEventListener('click', () => {
+      if (mfBusy || card.state !== 'open') return;
+      mfMarkCard(card, mfAllCards(panel), titleEl, 'kept', 'Kept');
+    });
+    card.sellBtn.addEventListener('click', () => mfSellTap(card, mfAllCards(panel), titleEl, statusEl));
+    row._mfCard = card;
+    return card;
+  }
+  function mfAllCards(panel) {
+    return Array.from(panel.querySelectorAll('.mf-card-row')).map(r => r._mfCard).filter(Boolean);
+  }
+  function mfRenderSellButton(card) {
+    if (card.bid == null) {
+      card.sellBtn.textContent = 'No bid';
+      card.sellBtn.disabled = true;
+      card.sellBtn.classList.add('mf-nobid');
+    } else {
+      card.sellBtn.textContent = 'Sell @ ' + mfFormatPrice(card.bid);
+      card.sellBtn.disabled = mfBusy || card.state !== 'open';
+      card.sellBtn.classList.remove('mf-nobid');
+    }
+  }
+
+  /* Junk: one tap, no confirm. Click the card's real junk control,
+     suppressing window.confirm for that click and clicking through a
+     DOM confirmation if one appears. */
+  async function mfJunkCard(card, cards, titleEl, statusEl) {
+    if (mfBusy || card.state !== 'open' || !card.info.junkBtn) return;
+    mfSetBusy(cards, true);
+    statusEl.textContent = 'Junking ' + card.info.name + '…';
+    const realConfirm = window.confirm;
+    window.confirm = () => true;
+    try {
+      card.info.junkBtn.click();
+      const deadline = Date.now() + 4000;
+      let done = false;
+      while (Date.now() < deadline) {
+        await mfSleep(150);
+        /* DOM confirmation modal: click its junk/confirm control. */
+        const modalBtn = Array.from(document.querySelectorAll(
+          'button, input[type="submit"], input[type="button"]')).find(el => {
+          if (el.closest('#mf-pack-panel') || el.id === 'mf-primary' || el.id === 'mf-pack') return false;
+          const t = ((el.textContent || '') + ' ' + (el.value || '')).trim().toLowerCase();
+          const visible = el.offsetParent !== null || el.getClientRects().length;
+          return visible && /^(junk|confirm|yes|ok|junk it|yes, junk)/.test(t);
+        });
+        if (modalBtn) { modalBtn.click(); continue; }
+        const c = card.container;
+        if (!document.contains(c) || c.classList.contains('mf-junked')
+          || /(junked|removed|sold)/i.test(c.className || '')
+          || !c.querySelector('.deckcard-junk-button')
+          || (card.info.junkBtn.disabled && card.info.junkBtn.dataset.mfClicked)) {
+          done = true; break;
+        }
+        if (card.info.junkBtn.disabled) card.info.junkBtn.dataset.mfClicked = '1';
+      }
+      if (done) {
+        statusEl.textContent = '';
+        mfMarkCard(card, cards, titleEl, 'junked', 'Junked');
+      } else {
+        /* No visible change: don't claim success, don't auto-retry. */
+        statusEl.textContent = '⚠️ Junk for ' + card.info.name +
+          ' showed no change — check the deck below; tap Junk again only if it is still there.';
+        mfSetBusy(cards, false);
+      }
+    } catch (e) {
+      statusEl.textContent = '⚠️ Junk failed for ' + card.info.name + ': ' + e.message;
+      mfSetBusy(cards, false);
+    } finally {
+      window.confirm = realConfirm;
+    }
+  }
+
+  /* Sell tap = preparation only: fetch the auction page FRESH for the
+     current highest bid + current localid, then show the price confirm.
+     The submit happens only on the Confirm tap, with that localid. */
+  async function mfSellTap(card, cards, titleEl, statusEl) {
+    if (mfBusy || card.state !== 'open' || !card.auctionUrl) return;
+    mfSetBusy(cards, true);
+    statusEl.textContent = 'Fetching current bid + localid for ' + card.info.name + '…';
+    let form, bid;
+    try {
+      const { status, text } = await mfSpacedFetch(mfIdentified(card.auctionUrl));
+      if (status >= 400) throw new Error('HTTP ' + status);
+      bid = mfHighestBidFromHtml(text);
+      form = mfExtractSellForm(text);
+    } catch (e) {
+      statusEl.textContent = '⚠️ Could not fetch auction page for ' + card.info.name +
+        ' (' + e.message + ') — tap Sell to re-fetch.';
+      mfSetBusy(cards, false);
+      return;
+    }
+    card.bid = bid;
+    mfRenderSellButton(card);
+    if (bid == null) {
+      statusEl.textContent = 'No standing bid for ' + card.info.name + ' anymore.';
+      mfSetBusy(cards, false);
+      return;
+    }
+    if (!form || !form.localid) {
+      statusEl.textContent = '⚠️ No sell form/localid found for ' + card.info.name +
+        ' — tap Sell to re-fetch.';
+      mfSetBusy(cards, false);
+      return;
+    }
+    statusEl.textContent = '';
+    mfShowSellConfirm(card, cards, titleEl, statusEl, form, bid);
+  }
+
+  function mfShowSellConfirm(card, cards, titleEl, statusEl, form, bid) {
+    const prevPrimary = { label: primaryLabel, cls: primaryCls, fn: primaryFn };
+    const prevPack = packFn ? { label: packLabel, fn: packFn } : null;
+    const overlay = document.createElement('div');
+    overlay.id = 'mf-confirm';
+    overlay.innerHTML = '<div class="mf-confirm-text"></div>' +
+      '<div class="mf-confirm-sub">Confirm (bottom-right) sells at exactly this price, ' +
+      'using the localid just fetched. Cancel is bottom-left.</div>';
+    overlay.querySelector('.mf-confirm-text').textContent =
+      'Sell ' + card.info.name + ' for ' + mfFormatPrice(bid) + '?';
+    document.body.appendChild(overlay);
+    const restore = () => {
+      overlay.remove();
+      showPrimary(prevPrimary.label, prevPrimary.cls, prevPrimary.fn);
+      if (prevPack) showPack(prevPack.label, prevPack.fn); else hidePack();
+    };
+    showPack('✕ Cancel', () => { restore(); mfSetBusy(cards, false); });
+    showPrimary('✓ Confirm sell @ ' + mfFormatPrice(bid), 'mf-go', async () => {
+      if (mfBusy && overlay.dataset.submitting) return;
+      overlay.dataset.submitting = '1';
+      if (primaryBtn) primaryBtn.disabled = true;
+      if (packBtn) packBtn.disabled = true;
+      statusEl.textContent = 'Selling ' + card.info.name + ' @ ' + mfFormatPrice(bid) + '…';
+      try {
+        const action = mfIdentified(new URL(form.action || card.auctionUrl, location.href).href);
+        const fields = mfAssembleSellFields(form, bid);
+        const { status, text } = await mfSpacedFetch(action, {
+          method: form.method || 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: new URLSearchParams(fields).toString(),
+        });
+        const state = mfSellResponseState(text, status);
+        restore();
+        if (state === 'sold') {
+          statusEl.textContent = '';
+          mfMarkCard(card, cards, titleEl, 'sold', 'Sold @ ' + mfFormatPrice(bid));
+        } else if (state === 'placed') {
+          statusEl.textContent = 'Ask placed @ ' + mfFormatPrice(bid) +
+            ' but not matched — the bid may have gone. Check the card page.';
+          mfMarkCard(card, cards, titleEl, 'placed', 'Ask placed @ ' + mfFormatPrice(bid));
+        } else if (state === 'error') {
+          statusEl.textContent = '⚠️ Sell rejected (stale localid / bid gone / security). ' +
+            'Nothing auto-retried — tap Sell to re-fetch price + localid.';
+          mfSetBusy(cards, false);
+        } else {
+          /* Unknown: submit may have landed. Never auto-retry (could
+             double-sell); lock the card and say to verify. */
+          statusEl.textContent = '⚠️ Sell submitted but result unclear — verify on the card page before trying again.';
+          mfMarkCard(card, cards, titleEl, 'pending', 'Sell submitted — verify');
+        }
+      } catch (e) {
+        restore();
+        statusEl.textContent = '⚠️ Sell submit failed (' + e.message +
+          ') — result unknown, verify before retrying. Nothing auto-retried.';
+        mfMarkCard(card, cards, titleEl, 'pending', 'Sell unknown — verify');
+      }
+    });
   }
 
   function showLogin(nation) {
@@ -569,6 +1096,38 @@ function main() {
         border:1px solid #333c55;background:#121625;color:#f2f4fa;box-sizing:border-box}
       .mf-modal .mf-btn{width:100%;min-height:64px;margin-top:12px;font-size:20px;font-weight:700;border:0;border-radius:14px;background:#2a3350;color:#f2f4fa}
       .mf-modal .mf-go{background:#37c978;color:#06240f}
+      /* pack processing: cards pulled to the top, chrome minimized */
+      body.mf-packmode #banner,body.mf-packmode #header,body.mf-packmode header,
+      body.mf-packmode nav,body.mf-packmode .banner{display:none!important}
+      body.mf-packmode{padding-bottom:240px}
+      .mf-original-hidden{display:none!important}
+      #mf-pack-panel{position:relative;z-index:99990;margin:calc(8px + env(safe-area-inset-top)) 8px 16px;
+        background:#141926;color:#f2f4fa;border-radius:18px;padding:14px;
+        font-family:-apple-system,system-ui,sans-serif;box-shadow:0 6px 24px rgba(0,0,0,.5)}
+      .mf-pack-title{font-size:22px;font-weight:800;margin-bottom:6px}
+      .mf-pack-status{font-size:16px;color:#ffd479;min-height:20px;margin-bottom:8px}
+      .mf-card-row{display:flex;gap:12px;align-items:center;background:#1e2538;
+        border-radius:14px;padding:10px;margin:10px 0}
+      .mf-card-img{width:56px;height:78px;object-fit:cover;border-radius:8px;flex:0 0 auto}
+      .mf-card-main{flex:1;min-width:0}
+      .mf-card-name{font-size:19px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+      .mf-card-meta{font-size:14px;color:#9aa4bd;margin:2px 0}
+      .mf-card-note{font-size:14px;color:#ffd479;min-height:18px}
+      .mf-card-actions{display:flex;gap:8px;margin-top:6px}
+      .mf-card-actions button{flex:1;min-height:64px;font-size:18px;font-weight:800;
+        border:0;border-radius:12px;padding:8px 4px}
+      .mf-card-actions .mf-junk{background:#c0392b;color:#fff}
+      .mf-card-actions .mf-sell{background:#37c978;color:#06240f}
+      .mf-card-actions .mf-keep{background:#2a3350;color:#f2f4fa;flex:0 0 76px}
+      .mf-card-actions button:disabled{opacity:.38}
+      .mf-card-actions .mf-nobid{background:#2a3350;color:#9aa4bd}
+      .mf-card-done{opacity:.45}
+      #mf-confirm{position:fixed;z-index:99998;left:12px;right:12px;
+        bottom:calc(232px + env(safe-area-inset-bottom));background:#1b2030;color:#f2f4fa;
+        border:3px solid #37c978;border-radius:18px;padding:18px;text-align:center;
+        font-family:-apple-system,system-ui,sans-serif;box-shadow:0 10px 32px rgba(0,0,0,.6)}
+      .mf-confirm-text{font-size:26px;font-weight:800}
+      .mf-confirm-sub{font-size:15px;color:#9aa4bd;margin-top:8px}
     `;
     document.head.appendChild(style);
   }
