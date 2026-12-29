@@ -80,6 +80,13 @@ Every issue, pack and login is your own gesture — nothing fires on its own.</d
   NationStates API for each puppet's exact issues + packs, and once in the companion userscript's
   ⚙ settings, so it can switch logins. In each place it's stored only on this phone and sent only
   to nationstates.net. There is no server.</p>
+  <label style="display:flex;gap:10px;align-items:center;font-size:16px;color:var(--ink)">
+    <input type="checkbox" id="inlinePacks" checked style="width:26px;height:26px">
+    Open packs inline (in the flow, before back-to-queue)</label>
+  <p class="small">On: the gold pack button opens the pack right where you are and shows the
+  junk/sell rows immediately. Off: old route — pack button goes to the deck page and taps its
+  open-pack button. Sent with every queue link (<code>mfInline</code>); the userscript ⚙ has the
+  same toggle, but this sheet setting wins when present.</p>
   <div class="row">
     <button id="save">Save setup</button>
     <button id="clear">Clear all data</button>
@@ -168,7 +175,7 @@ function parseIssuesPacks(xml){
   return {issues:issues,packs:pm?parseInt(pm[1],10):0};
 }
 function scriptId(main){return 'MobileFarm__by_9003__usedBy_'+(canonNation(main)||'unknown');}
-function itemUrl(item, main, returnUrl){
+function itemUrl(item, main, returnUrl, inlinePacks){
   var base, n=encodeURIComponent(item.nation);
   if(item.type==='issue')
     base='https://www.nationstates.net/nation='+n+'/page=show_dilemma/dilemma='
@@ -181,6 +188,7 @@ function itemUrl(item, main, returnUrl){
     base='https://www.nationstates.net/page=deck/nation='+n+'/template-overall=none/';
   return base+(base.indexOf('?')>=0?'&':'?')+'mobilefarm=1&mfitem='+encodeURIComponent(item.id)
     +'&mfreturn='+encodeURIComponent(returnUrl||'')
+    +'&mfInline='+(inlinePacks===false?'0':'1')
     +'&script='+encodeURIComponent(scriptId(main))+'&userclick='+Date.now();
 }
 /* Streaming queue building (like Hare): items for ONE puppet at a time,
@@ -275,16 +283,16 @@ var $=function(id){return document.getElementById(id);};
 var LS={setup:'mf_setup',queue:'mf_queue',stats:'mf_stats'};
 function lsGet(k,d){try{var v=localStorage.getItem(k);return v?JSON.parse(v):d;}catch(e){return d;}}
 function lsSet(k,v){try{localStorage.setItem(k,JSON.stringify(v));}catch(e){}}
-var setup=lsGet(LS.setup,{main:'',shared:'',puppets:''});
+var setup=lsGet(LS.setup,{main:'',shared:'',puppets:'',inlinePacks:true});
 var queue=lsGet(LS.queue,null); /* {items:[],idx:0,pendingId:null,builtAt} */
 var stats=lsGet(LS.stats,{issues:0,packs:0,startedAt:null});
 var view='setup'; /* 'setup' | 'queue' — decides what the fixed primary button does */
 
 function log(msg){var el=$('log');el.textContent+=msg+'\n';el.scrollTop=el.scrollHeight;}
-function fillSetup(){$('main').value=setup.main||'';$('shared').value=setup.shared||'';$('puppets').value=setup.puppets||'';}
+function fillSetup(){$('main').value=setup.main||'';$('shared').value=setup.shared||'';$('puppets').value=setup.puppets||'';$('inlinePacks').checked=setup.inlinePacks!==false;}
 function readSetup(){
   setup={main:$('main').value.trim(),shared:$('shared').value,
-    puppets:$('puppets').value.trim()};
+    puppets:$('puppets').value.trim(),inlinePacks:$('inlinePacks').checked};
   lsSet(LS.setup,setup);return setup;
 }
 function returnUrl(){return location.href.split('?')[0].split('#')[0];}
@@ -605,7 +613,7 @@ async function openCurrent(){
   var cur=current();if(!cur||navigatingAway)return;
   queue.pendingId=cur.id;lsSet(LS.queue,queue);
   await pauseBuild(); /* pause + abort in-flight fetch BEFORE navigating */
-  location.href=itemUrl(cur,setup.main,returnUrl());
+  location.href=itemUrl(cur,setup.main,returnUrl(),setup.inlinePacks);
 }
 
 /* return flow: userscript links back with ?done=<itemid> */
@@ -635,7 +643,7 @@ $('clear').onclick=function(){
   if(!confirm('Delete setup, queue and stats from this phone?'))return;
   pauseBuildNow(); /* cancel any pending build */
   Object.values(LS).forEach(function(k){localStorage.removeItem(k);});
-  setup={main:'',shared:'',puppets:''};queue=null;stats={issues:0,packs:0,startedAt:null};
+  setup={main:'',shared:'',puppets:'',inlinePacks:true};queue=null;stats={issues:0,packs:0,startedAt:null};
   view='setup';fillSetup();$('log').textContent='Cleared.';render();
 };
 $('editSetup').onclick=function(){pauseBuildNow();view='setup';fillSetup();render();};

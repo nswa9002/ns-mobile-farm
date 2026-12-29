@@ -69,18 +69,33 @@ Two pieces:
    above, middle highlighted (like CompactorRand), and the fixed
    bottom-right **"▶ Answer (highlighted)"** answers with it — or tap a
    different option in the list. Dismiss stays reachable; "Skip" is top-left.
-5. **Packs open from the deck page.** Queue pack stops link straight to the
-   nation's deck page. The first pack triggers from the deck page itself:
-   the page has an open-pack button whose open URL (`open_loot_box`) starts
-   the open, and the gold **🎁 Open pack** button **bottom-left** mirrors
-   that control — your tap/swipe navigates to its open URL, submits its
-   form, or clicks it, whichever the page uses. If no control is found but
-   the deck says unopened packs exist, the left button falls back to the
-   deck URL with `open_loot_box=1` added (still only on your tap). After opening, **⬅ Back to queue** (bottom-right, as always)
-   returns and auto-advances; if another pack is still openable, the left
-   button reappears for the next one (each open is a separate tap; one queue
-   pack stop = one pack, extras are your call). No open-pack control = left
-   side empty.
+5. **Packs open inline (v2.5.0, default on).** When a pack is available —
+   a queue pack stop on the deck page, or a pack that just dropped after
+   an issue — the gold **🎁 Open pack** button **bottom-left** opens it
+   **right there, in the flow, before you go back to the queue**: your
+   tap fetches the open URL (`page=deck/nation=<n>/open_loot_box=1/…`,
+   same-origin, script-identified) and the revealed cards render
+   straight into the processing panel below (pre-flip, junk/sell/keep).
+   This deliberately does **not** depend on finding/tapping the deck
+   page's own open-pack control — that detection (selector/text
+   matching, plus the control's own JS under `template-overall=none`)
+   is the piece that could silently fail and leave packs unopened.
+   Junk on inline-opened cards submits a copy of the card's junk form
+   from the fetched page (fresh `localid` included), since imported
+   nodes don't carry the page's JS handlers; sell is unchanged.
+   After the full pack is processed, **⬅ Back to queue** (bottom-right)
+   returns and auto-advances; if another pack is waiting, the left
+   button offers **🎁 Open next pack** (each open its own tap; one queue
+   pack stop = one pack, extras are your call). If the inline fetch
+   fails, returns a login page, or contains no cards, the panel says so
+   plainly and the left button becomes **🎁 Open on deck page** — the
+   old route, one explicit tap, never an auto-retry loop.
+   - **Option to not open inline:** uncheck **"Open packs inline"** in
+     the sheet's Setup (sent with every queue link as `mfInline`, wins
+     when present) or in the userscript's ⚙ settings. Off = previous
+     behavior: pack stops go to the deck page and the left button
+     mirrors/taps the deck's open-pack control; a dropped pack's left
+     button reads **🎁 Pack — go to deck**.
    - **Pack processing (v2.4.0):** when the pack opens, the userscript
      **pre-flips every card** (display only, staggered ~150ms — the same
      thing community Auto Flip scripts do), hides the page chrome, and
@@ -110,8 +125,8 @@ Two pieces:
      panel says so and **⬅ Back to queue** (bottom-right, as always)
      returns. A plain deck listing (no pack just opened) is left alone.
 6. **Result page:** if a pack dropped from an issue, the bottom-left button
-   reads **🎁 Pack — go to deck** and takes you to that nation's deck page to
-   open it there; **⬅ Back to queue** stays bottom-right. Hit Safari's Back
+   opens it inline right there (or, with inline off, reads
+   **🎁 Pack — go to deck**); **⬅ Back to queue** stays bottom-right. Hit Safari's Back
    instead and the sheet's bottom-right button becomes "✓ Done — next", so
    either path resumes.
 7. Progress, stats, the queue and any unfinished loading persist in
@@ -227,6 +242,13 @@ NationStates HTML. Things only a real run on your phone can confirm:
   button says.
 - iOS Userscripts `GM_getValue`/`GM_setValue` support varies by version; the
   script codes defensively and falls back to localStorage either way.
+- Inline pack opening (v2.5.0): the open URL shape
+  (`page=deck/nation=<n>/open_loot_box=1/template-overall=none/`) and
+  that the response contains `.deckcard-container` cards with junk
+  forms. First check: tap 🎁 on a deck stop / dropped pack — pack
+  should appear in the panel without leaving the page; junk/sell each
+  card; then Back to queue. If the panel says no cards came back, use
+  🎁 Open on deck page and note what the deck shows.
 - Pack processing markup (v2.4.0): selectors mirror community scripts
   (`.deckcard-container`, `.deckcard-junk-button`,
   `.deckcard-info-cardlink a`, `.deckcard-card-mv`; auction bid rows
@@ -245,5 +267,6 @@ issues+packs XML parsing, API queue grouping, links-only fallback queue,
 streaming append + build-state persistence/resume without duplicates,
 URL building, swipe-up threshold logic, pack-processing bid parsing /
 localid extraction / sell-form assembly / response classification /
-card done-states (fixture HTML), and that the fixed-button
+card done-states (fixture HTML), inline-pack open URL / preference
+resolution / junk-form extraction / fallback wiring, and that the fixed-button
 geometry strings match between sheet and userscript. No network.

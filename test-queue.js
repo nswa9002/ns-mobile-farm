@@ -342,5 +342,58 @@ for (const frag of ['initPackProcessing', 'mfFaceDownControl', 'mf-pack-panel',
   'mfAssembleSellFields', 'No bid', 'Sell @ ']) {
   assert(user.includes(frag), 'pack processing wiring: ' + frag);
 }
-assert(user.includes('@version      2.4.0'), 'userscript version bumped');
+assert(user.includes('@version      2.5.0'), 'userscript version bumped');
 console.log('test-queue.js: pack-processing assertions passed');
+
+/* ---- inline pack opening: toggle, open URL, parse, junk form, fallback ---- */
+assert(user.includes('@version      2.5.0'), 'userscript version bumped for inline packs');
+const inlineUrl = U.mfInlineOpenUrl('Cardmania 1', { mobilefarm: '1', mfitem: 'i7', mfInline: '1' });
+assert(inlineUrl.startsWith(
+  'https://www.nationstates.net/page=deck/nation=cardmania%201/open_loot_box=1/template-overall=none/?'),
+  'inline open URL constructed directly, no control detection needed');
+assert(inlineUrl.includes('mobilefarm=1') && inlineUrl.includes('mfInline=1'));
+/* preference: sheet param wins, then userscript setting, default ON */
+assert.strictEqual(U.mfResolveInlinePref('0', true), false, 'sheet off wins');
+assert.strictEqual(U.mfResolveInlinePref('1', false), true, 'sheet on wins');
+assert.strictEqual(U.mfResolveInlinePref(null, false), false, 'userscript setting');
+assert.strictEqual(U.mfResolveInlinePref(null, undefined), true, 'default inline ON');
+assert.strictEqual(U.mfResolveInlinePref('junk', undefined), true, 'junk param ignored');
+/* sheet sends mfInline with queue links; checkbox persisted in setup */
+assert(H.itemUrl(apiItems[2], '9005', 'https://example.com/farm/', true).includes('mfInline=1'));
+assert(H.itemUrl(apiItems[2], '9005', 'https://example.com/farm/', false).includes('mfInline=0'));
+assert(H.itemUrl(apiItems[2], '9005', 'https://example.com/farm/').includes('mfInline=1'),
+  'inline defaults on in sheet links');
+assert(html.includes('id="inlinePacks"'), 'sheet setup checkbox');
+assert(html.includes('Open packs inline'), 'sheet toggle copy');
+/* fetched-pack parse sanity + login detection */
+const packFixture = '<div class="lootbox"><div class="deckcard-container">a</div>' +
+  '<div class="deckcard-container">b</div></div>';
+assert.strictEqual(U.mfCountDeckCards(packFixture), 2);
+assert.strictEqual(U.mfCountDeckCards('<p>no cards</p>'), 0);
+assert.strictEqual(U.mfLooksLikeLogin('<div id="loggedout"></div>'), true);
+assert.strictEqual(U.mfLooksLikeLogin(packFixture), false);
+/* junk action extraction from imported container HTML */
+const junkFixture = '<div class="deckcard-container">' +
+  '<form method="POST" action="page=deck/nation=x">' +
+  '<input type="hidden" name="localid" value="lid9">' +
+  '<input type="hidden" name="cardid" value="42">' +
+  '<button class="deckcard-junk-button" name="junk_card" value="42">Junk</button>' +
+  '</form></div>';
+const junkAction = U.mfExtractJunkAction(junkFixture);
+assert.strictEqual(junkAction.kind, 'form');
+assert.strictEqual(junkAction.fields.localid, 'lid9', 'junk form keeps fresh localid');
+assert.strictEqual(junkAction.fields.junk_card, '42', 'named junk submit copied');
+assert.strictEqual(U.mfExtractJunkAction('<a href="page=deck/junk_card=42">Junk</a>').kind, 'link');
+assert.strictEqual(U.mfExtractJunkAction('<p>nothing</p>'), null);
+assert.strictEqual(U.mfJunkResponseState('<p>Card junked!</p>', 200), 'junked');
+assert.strictEqual(U.mfJunkResponseState('<p>Security error</p>', 200), 'error');
+assert.strictEqual(U.mfJunkResponseState('<p>deck</p>', 200), 'unknown');
+/* wiring: inline path, toggle, fallback, next-pack, old route preserved */
+for (const frag of ['openPackInline', 'mfInlineOpenUrl', 'DOMParser',
+  'mf-inline-holder', 'Open on deck page', 'Open next pack',
+  'mf-set-inline', 'loadPrefs', 'mfInline']) {
+  assert(user.includes(frag), 'inline wiring: ' + frag);
+}
+assert(user.includes('triggerOpenPack'), 'toggle-off deck route preserved');
+assert(user.includes('Pack — go to deck'), 'toggle-off result route preserved');
+console.log('test-queue.js: inline pack assertions passed');

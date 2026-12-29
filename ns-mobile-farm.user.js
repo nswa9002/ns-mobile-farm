@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         NS Mobile Farm
 // @namespace    mobilefarm.9003
-// @version      2.4.0
-// @description  Touch companion for the Mobile Farm tap-through sheet: huge fixed right-side proceed button (tap or swipe up), pack button bottom-left, pack processing (pre-flip, one-tap junk, sell-at-bid with price confirm). Only acts on URLs carrying mobilefarm=1. Never auto-clicks a restricted action — every login/answer/open/junk/sell is your gesture (card flips are display-only).
+// @version      2.5.0
+// @description  Touch companion for the Mobile Farm tap-through sheet: huge fixed right-side proceed button (tap or swipe up), pack button bottom-left, inline pack opening (toggleable) + pack processing (pre-flip, one-tap junk, sell-at-bid with price confirm). Only acts on URLs carrying mobilefarm=1. Never auto-clicks a restricted action — every login/answer/open/junk/sell is your gesture (card flips are display-only).
 // @match        https://www.nationstates.net/*
 // @grant        GM_getValue
 // @grant        GM_setValue
@@ -225,12 +225,95 @@ function mfNextCardState(current, action) {
   return current || 'open';
 }
 
+
+/* ---- inline pack opening (pure, unit-tested) ----
+   Inline open does NOT depend on finding the deck page's open-pack
+   control (the selector/text detection that could silently fail, and
+   whose own JS may not run under template-overall=none): the tap
+   fetches the constructed open URL and the revealed cards are parsed
+   out of the response and rendered into the processing panel in place. */
+function mfInlineOpenUrl(nation, markers) {
+  const base = 'https://www.nationstates.net/page=deck/nation='
+    + encodeURIComponent(String(nation || '').toLowerCase())
+    + '/open_loot_box=1/template-overall=none/';
+  return mfWithMarkers(base, markers || {});
+}
+/* Source of truth for the inline preference: the sheet's mfInline URL
+   param when present (it also syncs the userscript setting), else the
+   userscript ⚙ setting, default ON. */
+function mfResolveInlinePref(param, stored) {
+  if (param === '1' || param === 'true') return true;
+  if (param === '0' || param === 'false') return false;
+  if (stored === true || stored === false) return stored;
+  return true;
+}
+/* Count pack card containers in fetched HTML (parse sanity / fallback
+   decision) without a DOM. */
+function mfCountDeckCards(html) {
+  return (String(html || '').match(/deckcard-container/g) || []).length;
+}
+/* Does fetched HTML look like a login / wrong-nation page rather than a
+   pack reveal? Then inline open must fall back, never render junk rows. */
+function mfLooksLikeLogin(html) {
+  const s = String(html || '');
+  return /id=["']loggedout["']/.test(s) || /name=["']logging_in["']/.test(s);
+}
+/* Junk action from a card container's HTML: the form containing the
+   junk control (copy every field incl. localid, like the sell form),
+   or a junk link href. Imported DOM nodes lose the page's JS handlers,
+   so junk submits this copied form instead of relying on a click. */
+function mfExtractJunkAction(html) {
+  const s = String(html || '');
+  const formRe = /<form\b([^>]*)>([\s\S]*?)<\/form>/gi;
+  let m;
+  while ((m = formRe.exec(s)) !== null) {
+    const body = m[2];
+    if (!/deckcard-junk-button|name\s*=\s*["'][^"']*junk/i.test(body)) continue;
+    const fields = {};
+    let submitField = null;
+    for (const tag of body.match(/<input\b[^>]*>/gi) || []) {
+      const name = mfAttr(tag, 'name');
+      if (!name) continue;
+      const type = (mfAttr(tag, 'type') || 'text').toLowerCase();
+      const value = mfDecodeEntities(mfAttr(tag, 'value') || '');
+      if (type === 'submit' || type === 'button' || type === 'image') {
+        if (!submitField && type === 'submit') submitField = { name, value };
+        continue;
+      }
+      if ((type === 'checkbox' || type === 'radio') && !/\bchecked\b/i.test(tag)) continue;
+      fields[name] = value;
+    }
+    for (const tag of body.match(/<button\b[^>]*>/gi) || []) {
+      const name = mfAttr(tag, 'name');
+      const type = (mfAttr(tag, 'type') || 'submit').toLowerCase();
+      if (name && type === 'submit' && !submitField) {
+        submitField = { name, value: mfDecodeEntities(mfAttr(tag, 'value') || '') };
+      }
+    }
+    if (submitField) fields[submitField.name] = submitField.value;
+    return { kind: 'form', action: mfDecodeEntities(mfAttr(m[1], 'action') || ''),
+      method: (mfAttr(m[1], 'method') || 'POST').toUpperCase(), fields };
+  }
+  const link = s.match(/<a\b[^>]*href\s*=\s*["']([^"']*junk[^"']*)["']/i);
+  if (link) return { kind: 'link', href: mfDecodeEntities(link[1]) };
+  return null;
+}
+function mfJunkResponseState(html, status) {
+  const s = String(html || '');
+  if (status && status >= 400) return 'error';
+  if (/security error|invalid localid/i.test(s)) return 'error';
+  if (/junked|card (?:has been )?removed|you (?:have )?received/i.test(s)) return 'junked';
+  return 'unknown';
+}
+
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     mfPickOpenPack, mfDeckIndicatesPacks, mfWithMarkers,
     mfParsePrice, mfFormatPrice, mfHighestBidFromHtml, mfExtractLocalId,
     mfExtractSellForm, mfAssembleSellFields, mfSellResponseState,
     mfParseCardLink, mfNextCardState,
+    mfInlineOpenUrl, mfResolveInlinePref, mfCountDeckCards,
+    mfLooksLikeLogin, mfExtractJunkAction, mfJunkResponseState,
   };
 }
 
@@ -258,6 +341,13 @@ function main() {
   } catch (e) { /* private mode etc. — back button falls back to history */ }
   const returnUrl = mfreturn || safeLs('mf_return');
   const itemId = mfitem || safeLs('mf_item');
+  /* Inline pack opening preference: sheet mfInline param wins and syncs
+     the userscript setting; otherwise ⚙ setting; default ON. */
+  const inlinePacks = mfResolveInlinePref(params.get('mfInline'),
+    loadPrefs().inlinePacks);
+  if (params.has('mfInline')) savePrefs({ inlinePacks });
+  let inlineBusy = false;
+  let inlineNextPack = false; /* another pack waiting after this one */
 
   injectStyles();
   disableOtherSubmitsLater();
@@ -304,7 +394,13 @@ function main() {
        open_loot_box=1 (his tap only). No packs: left empty. Right is
        always back to queue. After opening, if another pack is openable
        the left button reappears — each open is his separate tap. */
-    if (openPack) {
+    if (inlinePacks && targetNation) {
+      /* Inline: don't depend on detecting the deck's open control at
+         all — the tap fetches the open URL and renders the pack here.
+         Offered on every deck stop; if no pack is actually waiting the
+         fetch says so and offers the deck-page route, never loops. */
+      showPack('🎁 Open pack', () => openPackInline(targetNation));
+    } else if (openPack) {
       showPack('🎁 Open pack', () => triggerOpenPack(openPack));
     } else if (mfDeckIndicatesPacks(document.body && document.body.textContent)) {
       showPack('🎁 Open pack', () => {
@@ -315,7 +411,8 @@ function main() {
     showPrimary('⬅ Back to queue', 'mf-back', backButton(returnUrl, itemId).fn);
     showGear();
     /* Pack processing: pre-flip + compact junk/sell rows, when this deck
-       page is showing a freshly opened pack. */
+       page is showing a freshly opened pack (non-inline route, or a
+       reload after opening). Inline opens call it with fetched cards. */
     initPackProcessing();
     return;
   }
@@ -326,7 +423,12 @@ function main() {
        the fixed LEFT button as a trip to that nation's deck (plain deck
        URL + our markers) — not an in-place open. Left empty = no pack. */
     if (lootBtn && targetNation) {
-      showPack('🎁 Pack — go to deck', () => { location.href = deckUrl(targetNation); });
+      if (inlinePacks) {
+        /* Open the dropped pack right here, before going back to queue. */
+        showPack('🎁 Open pack', () => openPackInline(targetNation));
+      } else {
+        showPack('🎁 Pack — go to deck', () => { location.href = deckUrl(targetNation); });
+      }
     }
     showPrimary('⬅ Back to queue', 'mf-back', backButton(returnUrl, itemId).fn);
     showGear();
@@ -348,6 +450,7 @@ function main() {
     return 'https://www.nationstates.net/page=deck/nation=' + encodeURIComponent(nation)
       + '/template-overall=none/?mobilefarm=1&mfitem=' + encodeURIComponent(itemId || '')
       + '&mfreturn=' + encodeURIComponent(returnUrl || '')
+      + '&mfInline=' + (inlinePacks ? '1' : '0')
       + '&script=MobileFarm__by_9003__usedBy_' + encodeURIComponent(loadCreds().main || 'unknown')
       + '&userclick=' + Date.now();
   }
@@ -397,6 +500,7 @@ function main() {
       mobilefarm: '1',
       mfitem: itemId || '',
       mfreturn: returnUrl || '',
+      mfInline: inlinePacks ? '1' : '0',
       script: 'MobileFarm__by_9003__usedBy_' + (loadCreds().main || 'unknown'),
       userclick: String(Date.now()),
     };
@@ -527,7 +631,8 @@ function main() {
   /* Keep our marker/return params alive across NS's own links/forms. */
   function carryParams(el) {
     const extra = 'mobilefarm=1&mfitem=' + encodeURIComponent(itemId || '')
-      + '&mfreturn=' + encodeURIComponent(returnUrl || '');
+      + '&mfreturn=' + encodeURIComponent(returnUrl || '')
+      + '&mfInline=' + (inlinePacks ? '1' : '0');
     const add = (u) => u + (u.includes('?') ? '&' : '?') + extra;
     if (el.tagName === 'A' && el.href) el.href = add(el.href);
     if (el.tagName === 'FORM' && el.action) el.action = add(el.action);
@@ -621,9 +726,11 @@ function main() {
     return null;
   }
 
-  async function initPackProcessing() {
-    let containers = findPackCards();
+  async function initPackProcessing(provided) {
+    let containers = provided && provided.length ? provided : findPackCards();
     if (!containers.length) return;
+    const existing = document.getElementById('mf-pack-panel');
+    if (existing) existing.remove();
     document.body.classList.add('mf-packmode');
 
     const panel = document.createElement('div');
@@ -642,12 +749,15 @@ function main() {
     }
     if (flipped) await mfSleep(650);
     /* Flip may re-render the containers; re-query before reading cards. */
-    const refreshed = findPackCards();
-    if (refreshed.length) containers = refreshed;
+    if (!provided) {
+      const refreshed = findPackCards();
+      if (refreshed.length) containers = refreshed;
+    }
     titleEl.textContent = '🎁 Pack — junk or sell each card';
 
     /* 2. Compact rows at the top; originals hidden but kept in the DOM
        so Junk can click the card's real junk control. */
+    hidePack(); /* no opening another pack mid-processing (sequential) */
     const cards = containers.map((container, i) => mfBuildCardRow(container, i, panel, statusEl));
     containers.forEach(c => c.classList.add('mf-original-hidden'));
     mfUpdatePackTitle(cards, titleEl);
@@ -705,6 +815,11 @@ function main() {
     titleEl.textContent = left
       ? '🎁 Pack — ' + left + ' card' + (left === 1 ? '' : 's') + ' to process'
       : '🎁 Pack done — ⬅ Back to queue (bottom-right)';
+    /* Full pack processed and another is waiting: left button offers
+       the next inline open (its own tap). Right stays back-to-queue. */
+    if (!left && inlinePacks && inlineNextPack && targetNation && !inlineBusy) {
+      showPack('🎁 Open next pack', () => openPackInline(targetNation));
+    }
   }
   function mfMarkCard(card, cards, titleEl, state, note) {
     card.state = mfNextCardState(card.state, state === 'junked' ? 'junk'
@@ -746,6 +861,10 @@ function main() {
     if (!info.junkBtn) { card.junkBtn.disabled = true; card.junkBtn.textContent = 'No junk btn'; }
     if (!card.auctionUrl) { card.sellBtn.textContent = 'No card link'; }
 
+    card.junkAction = mfExtractJunkAction(container.outerHTML || '');
+    if (!info.junkBtn && card.junkAction) {
+      card.junkBtn.disabled = false; card.junkBtn.textContent = '🗑 Junk';
+    }
     card.junkBtn.addEventListener('click', () => mfJunkCard(card, mfAllCards(panel), titleEl, statusEl));
     card.keepBtn.addEventListener('click', () => {
       if (mfBusy || card.state !== 'open') return;
@@ -774,7 +893,42 @@ function main() {
      suppressing window.confirm for that click and clicking through a
      DOM confirmation if one appears. */
   async function mfJunkCard(card, cards, titleEl, statusEl) {
-    if (mfBusy || card.state !== 'open' || !card.info.junkBtn) return;
+    if (mfBusy || card.state !== 'open') return;
+    if (!card.info.junkBtn && !card.junkAction) return;
+    /* Inline-opened cards are imported nodes: the page's JS junk handler
+       is not bound to them, so submit the copied junk form (fresh
+       localid from the fetched pack page) / fetch the junk link. */
+    if (card.junkAction) {
+      mfSetBusy(cards, true);
+      statusEl.textContent = 'Junking ' + card.info.name + '…';
+      try {
+        const a = card.junkAction;
+        const url = mfIdentified(new URL(a.kind === 'link' ? a.href
+          : (a.action || location.href), location.href).href);
+        const opts = a.kind === 'link' ? {}
+          : { method: a.method || 'POST',
+              headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+              body: new URLSearchParams(a.fields).toString() };
+        const { status, text } = await mfSpacedFetch(url, opts);
+        const state = mfJunkResponseState(text, status);
+        if (state === 'junked') {
+          statusEl.textContent = '';
+          mfMarkCard(card, cards, titleEl, 'junked', 'Junked');
+        } else if (state === 'error') {
+          statusEl.textContent = '⚠️ Junk rejected for ' + card.info.name +
+            ' (stale localid/security?) — nothing auto-retried.';
+          mfSetBusy(cards, false);
+        } else {
+          statusEl.textContent = '⚠️ Junk submitted for ' + card.info.name +
+            ' but result unclear — verify on the deck before retrying.';
+          mfMarkCard(card, cards, titleEl, 'pending', 'Junk submitted — verify');
+        }
+      } catch (e) {
+        statusEl.textContent = '⚠️ Junk failed for ' + card.info.name + ': ' + e.message;
+        mfSetBusy(cards, false);
+      }
+      return;
+    }
     mfSetBusy(cards, true);
     statusEl.textContent = 'Junking ' + card.info.name + '…';
     const realConfirm = window.confirm;
@@ -915,6 +1069,81 @@ function main() {
     });
   }
 
+
+  /* ================= inline pack opening =================
+     His tap on the gold left button fetches the open URL (same-origin,
+     identified, sequential) and renders the revealed pack into the
+     processing panel on THIS page — no deck-page navigation, no return
+     to queue first. Fetched card containers are imported into a hidden
+     holder; junk submits the copied junk form (see mfJunkCard), sell
+     already fetches auction page + localid. Any failure says so plainly
+     and turns the left button into the old deck-page route — one
+     attempt per tap, never a loop. */
+  async function openPackInline(nation) {
+    if (inlineBusy || mfBusy) return;
+    inlineBusy = true;
+    inlineNextPack = false;
+    if (packBtn) { packBtn.disabled = true; packBtn.textContent = '🎁 Opening…'; }
+    const fail = (msg) => {
+      inlineBusy = false;
+      let panel = document.getElementById('mf-pack-panel');
+      if (!panel) {
+        panel = document.createElement('div');
+        panel.id = 'mf-pack-panel';
+        panel.innerHTML = '<div class="mf-pack-title">🎁 Pack</div>' +
+          '<div class="mf-pack-status"></div><div class="mf-pack-rows"></div>';
+        document.body.insertBefore(panel, document.body.firstChild);
+        document.body.classList.add('mf-packmode');
+      }
+      panel.querySelector('.mf-pack-status').textContent = msg;
+      showPack('🎁 Open on deck page', () => { location.href = deckUrl(nation); });
+    };
+    let html, status;
+    try {
+      const url = mfInlineOpenUrl(nation, markerParams());
+      ({ status, text: html } = await mfSpacedFetch(url));
+    } catch (e) {
+      fail('⚠️ Inline open failed (' + e.message + '). Tap 🎁 Open on deck page to use the deck route instead.');
+      return;
+    }
+    if (status >= 400 || mfLooksLikeLogin(html)) {
+      fail('⚠️ Inline open got ' + (status >= 400 ? 'HTTP ' + status : 'a login page') +
+        ' — you may need to log in as ' + nation.replace(/_/g, ' ') +
+        ' first. Tap 🎁 Open on deck page for the deck route.');
+      return;
+    }
+    let doc;
+    try { doc = new DOMParser().parseFromString(html, 'text/html'); }
+    catch (e) { fail('⚠️ Could not parse the opened pack. Tap 🎁 Open on deck page instead.'); return; }
+    const all = Array.from(doc.querySelectorAll('.deckcard-container'));
+    const inSection = all.filter(el =>
+      el.closest('[class*="loot"], [id*="loot"], [class*="pack"], [id*="pack"], [class*="newcard"], [class*="new-card"]'));
+    const picked = (inSection.length ? inSection : all).slice(0, 12);
+    if (!picked.length) {
+      fail('No pack cards came back — there may be no unopened pack for ' +
+        nation.replace(/_/g, ' ') + ', or the reveal markup changed. ' +
+        'Tap 🎁 Open on deck page to check there, or ⬅ Back to queue.');
+      return;
+    }
+    /* Another pack waiting? (open control / unopened text in response) */
+    inlineNextPack = !!doc.querySelector('.lootboxbutton, a[href*="open_loot_box"]')
+      || mfDeckIndicatesPacks(doc.body && doc.body.textContent);
+    /* Import containers into a hidden holder so rows/junk forms are live. */
+    let holder = document.getElementById('mf-inline-holder');
+    if (holder) holder.remove();
+    holder = document.createElement('div');
+    holder.id = 'mf-inline-holder';
+    holder.style.display = 'none';
+    document.body.appendChild(holder);
+    const containers = picked.map(el => {
+      const node = document.importNode(el, true);
+      holder.appendChild(node);
+      return node;
+    });
+    inlineBusy = false;
+    await initPackProcessing(containers);
+  }
+
   function showLogin(nation) {
     /* Disable every other submit so a stray tap can't fire a second
        restricted action (simultaneity rule). */
@@ -1005,6 +1234,20 @@ function main() {
     try { localStorage.setItem('mf_creds', raw); } catch (e) { /* ignore */ }
   }
 
+  function loadPrefs() {
+    let p = { inlinePacks: true };
+    try {
+      const raw = gmGet('mf_prefs') || safeLs('mf_prefs');
+      if (raw) p = Object.assign(p, JSON.parse(raw));
+    } catch (e) { /* defaults */ }
+    return p;
+  }
+  function savePrefs(p) {
+    const raw = JSON.stringify(Object.assign(loadPrefs(), p));
+    gmSet('mf_prefs', raw);
+    try { localStorage.setItem('mf_prefs', raw); } catch (e) { /* ignore */ }
+  }
+
   function showSettings() {
     if (document.getElementById('mf-settings')) return;
     const creds = loadCreds();
@@ -1022,6 +1265,11 @@ function main() {
       '<label>Shared puppet password<input id="mf-set-shared" type="password"></label>' +
       '<label>Per-nation overrides (nation,password per line)' +
       '<textarea id="mf-set-over" rows="4" autocapitalize="none"></textarea></label>' +
+      '<label style="display:flex;gap:10px;align-items:center;font-size:16px;color:#f2f4fa">' +
+      '<input type="checkbox" id="mf-set-inline" style="width:26px;height:26px"> ' +
+      'Open packs inline (in the flow, before back-to-queue)</label>' +
+      '<p>Off = old route: pack button goes to the deck page and taps its open-pack button. ' +
+      'The sheet\'s Setup checkbox sends this preference with each link and wins when present.</p>' +
       '<button type="button" id="mf-set-save" class="mf-btn mf-go">Save</button>' +
       '<button type="button" id="mf-set-close" class="mf-btn">Close</button>' +
       '</div>';
@@ -1029,6 +1277,7 @@ function main() {
     overlay.querySelector('#mf-set-main').value = creds.main || '';
     overlay.querySelector('#mf-set-shared').value = creds.shared || '';
     overlay.querySelector('#mf-set-over').value = overrideText;
+    overlay.querySelector('#mf-set-inline').checked = inlinePacks;
     overlay.querySelector('#mf-set-close').addEventListener('click', () => overlay.remove());
     overlay.querySelector('#mf-set-save').addEventListener('click', () => {
       const overrides = {};
@@ -1036,6 +1285,7 @@ function main() {
         const i = line.indexOf(',');
         if (i > 0) overrides[line.slice(0, i).trim().toLowerCase().replace(/\s+/g, '_')] = line.slice(i + 1).trim();
       });
+      savePrefs({ inlinePacks: overlay.querySelector('#mf-set-inline').checked });
       saveCreds({
         main: overlay.querySelector('#mf-set-main').value.trim(),
         shared: overlay.querySelector('#mf-set-shared').value,
