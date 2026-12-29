@@ -1,0 +1,312 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>NS Mobile Farm</title>
+<style>
+  :root{--bg:#10131a;--card:#1b2030;--ink:#f2f4fa;--mut:#9aa4bd;--acc:#37c978;--acc2:#2b8fe0;--warn:#e0a02b;--bad:#e05252}
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.45 -apple-system,system-ui,sans-serif;padding:16px 16px 40px}
+  h1{font-size:24px;margin:4px 0 2px} .sub{color:var(--mut);font-size:14px;margin-bottom:16px}
+  .card{background:var(--card);border-radius:16px;padding:16px;margin-bottom:14px}
+  label{display:block;font-size:14px;color:var(--mut);margin:12px 0 4px}
+  input,textarea{width:100%;font-size:17px;padding:12px;border-radius:10px;border:1px solid #333c55;background:#121625;color:var(--ink)}
+  textarea{min-height:150px;font-family:ui-monospace,monospace;font-size:15px}
+  button{font:inherit;border:0;border-radius:14px;padding:16px 18px;background:#2a3350;color:var(--ink);cursor:pointer}
+  button:active{filter:brightness(1.25)} button:disabled{opacity:.45}
+  .big{display:block;width:100%;min-height:104px;font-size:28px;font-weight:700;background:var(--acc);color:#06240f;margin:14px 0}
+  .big.blue{background:var(--acc2);color:#04182b}
+  .row{display:flex;gap:10px}.row>*{flex:1}
+  .small{font-size:14px;color:var(--mut)} .warn{color:var(--warn)} .bad{color:var(--bad)}
+  .bar{height:14px;background:#262e47;border-radius:7px;overflow:hidden;margin:8px 0}
+  .bar>i{display:block;height:100%;background:var(--acc);width:0%}
+  .item{font-size:22px;font-weight:600}.item .type{text-transform:uppercase;letter-spacing:.08em;font-size:14px;color:var(--acc)}
+  .hidden{display:none!important}
+  #log{white-space:pre-wrap;font-size:13px;color:var(--mut);max-height:180px;overflow:auto}
+  .stats{display:flex;gap:8px;flex-wrap:wrap}.stats div{background:#121625;border-radius:10px;padding:8px 12px;font-size:14px}
+</style>
+</head>
+<body>
+<h1>NS Mobile Farm</h1>
+<div class="sub">Tap-through card farming. Every issue, pack and login is your own tap — nothing fires on its own.</div>
+
+<section id="setup" class="card">
+  <div class="item">Setup</div>
+  <label for="main">Main nation (script identification)</label>
+  <input id="main" autocomplete="off" autocapitalize="none" placeholder="9005">
+  <label for="shared">Shared puppet password</label>
+  <input id="shared" type="password" autocomplete="off" placeholder="Used unless a line overrides it">
+  <label for="puppets">Puppets — one per line, optional <code>,password</code> override</label>
+  <textarea id="puppets" autocapitalize="none" autocomplete="off" spellcheck="false"
+    placeholder="cardmania 1&#10;cardmania 2,specialpassword&#10;9007"></textarea>
+  <p class="small">🔒 Passwords are stored <b>only in this browser's localStorage on this phone</b> and are sent
+  only to nationstates.net (API header here; login form in the companion userscript). Nowhere else, ever.
+  Anyone with your unlocked phone + this page can read them — use Clear when done if that matters.</p>
+  <div class="row">
+    <button id="save">Save setup</button>
+    <button id="clear">Clear all data</button>
+  </div>
+  <button id="build" class="big blue">Build queue</button>
+  <button id="buildLinks" style="width:100%">Build links-only queue (no API)</button>
+  <p class="small">“Build queue” asks the NS API (one puppet at a time, ≥0.7s apart) how many issues/packs each
+  puppet has. If the browser blocks that (CORS), you'll get a clear message — use links-only instead, which
+  queues each puppet's issues page + deck page with no counts.</p>
+  <div id="log"></div>
+</section>
+
+<section id="queue" class="card hidden">
+  <div class="row" style="align-items:center">
+    <div class="item" style="flex:2">Queue</div>
+    <button id="editSetup">Setup</button>
+  </div>
+  <div class="bar"><i id="progFill"></i></div>
+  <div id="progText" class="small"></div>
+  <div class="stats" id="stats" style="margin:10px 0"></div>
+  <div id="pendingBox" class="hidden">
+    <p class="warn">You left for the item below. If you finished it (or hit Back after finishing), mark it done.</p>
+    <div class="row">
+      <button id="pendingDone">✓ Done — next</button>
+      <button id="pendingAgain">Not yet — reopen</button>
+    </div>
+  </div>
+  <div id="current" style="margin-top:14px"></div>
+  <button id="next" class="big">Next ▶</button>
+  <div class="row">
+    <button id="skip">Skip</button>
+    <button id="markDone">Mark done</button>
+    <button id="resetQueue">Reset queue</button>
+  </div>
+  <p class="small">Next opens the item in this same tab. The companion userscript compacts the page to giant
+  buttons and gives you a giant “Back to queue” button when you're done. Queue progress is saved on this
+  phone, so leaving and coming back resumes where you were.</p>
+</section>
+
+<script>
+'use strict';
+/* ================= pure helpers (also unit-tested in test-queue.js) ================= */
+function canonNation(s){return String(s||'').trim().toLowerCase().replace(/\s+/g,'_');}
+function parsePuppets(text, shared){
+  var out=[], seen={};
+  String(text||'').split(/\r?\n/).forEach(function(line){
+    line=line.trim(); if(!line) return;
+    var i=line.indexOf(',');
+    var name=canonNation(i<0?line:line.slice(0,i));
+    var pw=i<0?(shared||''):line.slice(i+1).trim();
+    if(!name||seen[name]) return; seen[name]=1;
+    out.push({nation:name,password:pw});
+  });
+  return out;
+}
+/* Parse q=issues+packs XML without DOMParser so it is testable anywhere. */
+function parseIssuesPacks(xml){
+  var issues=[], m, re=/<ISSUE\b[^>]*\bid="(\d+)"/g;
+  while((m=re.exec(String(xml||'')))) issues.push(m[1]);
+  var pm=/<PACKS>(\d+)<\/PACKS>/.exec(String(xml||''));
+  return {issues:issues, packs:pm?parseInt(pm[1],10):0};
+}
+function scriptId(main){return 'MobileFarm__by_9003__usedBy_'+(canonNation(main)||'unknown');}
+function itemUrl(item, main, returnUrl){
+  var base, n=encodeURIComponent(item.nation);
+  if(item.type==='issue')
+    base='https://www.nationstates.net/nation='+n+'/page=show_dilemma/dilemma='+item.dilemmaId+'/template-overall=none/';
+  else if(item.type==='pack')
+    base='https://www.nationstates.net/page=deck/nation='+n+'/?open_loot_box=1/template-overall=none/';
+  else if(item.type==='issues-page')
+    base='https://www.nationstates.net/nation='+n+'/page=dilemmas/template-overall=none/';
+  else /* deck */
+    base='https://www.nationstates.net/page=deck/nation='+n+'/template-overall=none/';
+  var sep=base.indexOf('?')>=0?'&':'?';
+  return base+sep+'mobilefarm=1&mfitem='+encodeURIComponent(item.id)
+    +'&mfreturn='+encodeURIComponent(returnUrl||'')
+    +'&script='+encodeURIComponent(scriptId(main))+'&userclick='+Date.now();
+}
+/* Group by nation (issues then packs) to minimise login switches. */
+function buildQueueItems(results){
+  var items=[], seq=0;
+  results.forEach(function(r){
+    (r.issues||[]).forEach(function(id){
+      items.push({id:'i'+(++seq),nation:r.nation,type:'issue',dilemmaId:id,status:'todo'});
+    });
+    for(var k=0;k<(r.packs||0);k++)
+      items.push({id:'i'+(++seq),nation:r.nation,type:'pack',status:'todo'});
+    if(r.linksOnly){
+      items.push({id:'i'+(++seq),nation:r.nation,type:'issues-page',status:'todo'});
+      items.push({id:'i'+(++seq),nation:r.nation,type:'deck',status:'todo'});
+    }
+  });
+  return items;
+}
+if(typeof module!=='undefined'&&module.exports){
+  module.exports={canonNation:canonNation,parsePuppets:parsePuppets,
+    parseIssuesPacks:parseIssuesPacks,itemUrl:itemUrl,buildQueueItems:buildQueueItems};
+}
+
+/* ================= app ================= */
+if(typeof document!=='undefined'){
+var $=function(id){return document.getElementById(id);};
+var LS={setup:'mf_setup',queue:'mf_queue',stats:'mf_stats'};
+function lsGet(k,d){try{var v=localStorage.getItem(k);return v?JSON.parse(v):d;}catch(e){return d;}}
+function lsSet(k,v){try{localStorage.setItem(k,JSON.stringify(v));}catch(e){}}
+var setup=lsGet(LS.setup,{main:'',shared:'',puppets:''});
+var queue=lsGet(LS.queue,null); /* {items:[],idx:0,pendingId:null,builtAt} */
+var stats=lsGet(LS.stats,{issues:0,packs:0,startedAt:null});
+var building=false;
+
+function log(msg){var el=$('log');el.textContent+=msg+'\n';el.scrollTop=el.scrollHeight;}
+function fillSetup(){$('main').value=setup.main||'';$('shared').value=setup.shared||'';$('puppets').value=setup.puppets||'';}
+function readSetup(){
+  setup={main:$('main').value.trim(),shared:$('shared').value,puppets:$('puppets').value};
+  lsSet(LS.setup,setup);return setup;
+}
+function returnUrl(){return location.href.split('?')[0].split('#')[0];}
+function sleep(ms){return new Promise(function(r){setTimeout(r,ms);});}
+
+async function buildQueue(linksOnly){
+  if(building) return; readSetup();
+  var puppets=parsePuppets(setup.puppets,setup.shared);
+  if(!puppets.length){log('Add at least one puppet first.');return;}
+  building=true;$('build').disabled=$('buildLinks').disabled=true;$('log').textContent='';
+  var results=[], failures=0;
+  try{
+    for(var i=0;i<puppets.length;i++){
+      var p=puppets[i];
+      if(linksOnly){results.push({nation:p.nation,linksOnly:true});continue;}
+      log('Asking API about '+p.nation+' ('+(i+1)+'/'+puppets.length+')…');
+      var t0=Date.now(), waitMs=700;
+      try{
+        var resp=await fetch('https://www.nationstates.net/cgi-bin/api.cgi?nation='
+          +encodeURIComponent(p.nation)+'&q=issues+packs',{
+          headers:{'X-Password':p.password||''},credentials:'omit'});
+        /* honour rate-limit headers when the API sends them */
+        var rem=resp.headers.get('RateLimit-Remaining')||resp.headers.get('X-Ratelimit-Remaining');
+        var reset=resp.headers.get('RateLimit-Reset')||resp.headers.get('X-Ratelimit-Reset');
+        if(rem!==null&&parseInt(rem,10)<=1&&reset)
+          waitMs=Math.max(waitMs,(parseInt(reset,10)*1000)-Date.now()+250);
+        if(resp.status===429){
+          var ra=parseInt(resp.headers.get('Retry-After')||'5',10);
+          log('  rate-limited; waiting '+ra+'s, then one retry…');
+          await sleep(ra*1000);
+          resp=await fetch('https://www.nationstates.net/cgi-bin/api.cgi?nation='
+            +encodeURIComponent(p.nation)+'&q=issues+packs',{
+            headers:{'X-Password':p.password||''},credentials:'omit'});
+        }
+        if(!resp.ok) throw new Error('HTTP '+resp.status);
+        var parsed=parseIssuesPacks(await resp.text());
+        results.push({nation:p.nation,issues:parsed.issues,packs:parsed.packs});
+        log('  '+parsed.issues.length+' issues, '+parsed.packs+' packs');
+      }catch(e){
+        failures++;
+        log('  ✗ '+p.nation+': '+e.message);
+        if(e instanceof TypeError){ /* network/CORS: no point hammering the rest */
+          log('Fetch was blocked — this is almost certainly CORS: NationStates does not send '+
+              'Access-Control-Allow-Origin, so a page on another origin cannot read the API. '+
+              'Use “Build links-only queue” instead (no counts, still tap-through).');
+          break;
+        }
+      }
+      var elapsed=Date.now()-t0;
+      if(i<puppets.length-1&&elapsed<waitMs) await sleep(waitMs-elapsed);
+    }
+  }finally{building=false;$('build').disabled=$('buildLinks').disabled=false;}
+  var items=buildQueueItems(results);
+  if(!items.length){log('Queue is empty — nothing to do (or every lookup failed).');return;}
+  queue={items:items,idx:0,pendingId:null,builtAt:Date.now()};
+  stats={issues:0,packs:0,startedAt:Date.now()};lsSet(LS.stats,stats);
+  lsSet(LS.queue,queue);
+  log('Queue built: '+items.length+' items'+(failures?' ('+failures+' puppets failed)':'')+'.');
+  showQueue();
+}
+
+function current(){return queue&&queue.idx<queue.items.length?queue.items[queue.idx]:null;}
+function fmtDur(ms){var s=Math.round(ms/1000);return Math.floor(s/60)+'m '+(s%60)+'s';}
+function render(){
+  if(!queue){$('queue').classList.add('hidden');$('setup').classList.remove('hidden');return;}
+  $('setup').classList.add('hidden');$('queue').classList.remove('hidden');
+  var total=queue.items.length, done=queue.items.filter(function(x){return x.status==='done';}).length;
+  var skipped=queue.items.filter(function(x){return x.status==='skipped';}).length;
+  var issuesLeft=queue.items.slice(queue.idx).filter(function(x){return x.type==='issue'||x.type==='issues-page';}).length;
+  var packsLeft=queue.items.slice(queue.idx).filter(function(x){return x.type==='pack'||x.type==='deck';}).length;
+  $('progFill').style.width=(total?Math.round(100*(done+skipped)/total):0)+'%';
+  $('progText').textContent=(done+skipped)+' / '+total+' handled · '+issuesLeft+' issue stops left · '+packsLeft+' pack stops left';
+  var elapsed=stats.startedAt?Date.now()-stats.startedAt:0;
+  var handled=done+skipped;
+  var eta=handled>0?fmtDur(elapsed/handled*(total-handled)):'—';
+  $('stats').innerHTML='<div>Issues answered: <b>'+stats.issues+'</b></div>'
+    +'<div>Packs opened: <b>'+stats.packs+'</b></div>'
+    +'<div>Elapsed: <b>'+fmtDur(elapsed)+'</b></div>'
+    +'<div>Est. remaining: <b>'+eta+'</b></div>';
+  var cur=current();
+  $('pendingBox').classList.toggle('hidden',!(queue.pendingId&&cur&&queue.pendingId===cur.id));
+  if(!cur){
+    $('current').innerHTML='<div class="item">🎉 Queue finished</div><p class="small">Build a fresh queue from Setup when issues refill (~6h).</p>';
+    $('next').disabled=true;$('next').textContent='Done';
+  }else{
+    $('next').disabled=false;
+    var label={'issue':'Issue','pack':'Open pack','issues-page':'Issues page','deck':'Deck / packs'}[cur.type];
+    $('current').innerHTML='<div class="item"><span class="type">'+label+'</span><br>'
+      +cur.nation.replace(/_/g,' ')+'</div>'
+      +'<div class="small">Item '+(queue.idx+1)+' of '+total
+      +(queue.items[queue.idx-1]&&queue.items[queue.idx-1].nation!==cur.nation?' · login switch coming up':'')
+      +'</div>';
+    $('next').textContent='Next: '+label+' ▶';
+  }
+}
+function showQueue(){render();}
+function advance(status){
+  var cur=current();if(!cur)return;
+  cur.status=status;
+  if(status==='done'){
+    if(cur.type==='issue'||cur.type==='issues-page')stats.issues++;
+    if(cur.type==='pack'||cur.type==='deck')stats.packs++;
+    lsSet(LS.stats,stats);
+  }
+  queue.pendingId=null;queue.idx++;
+  lsSet(LS.queue,queue);render();
+}
+function openCurrent(){
+  var cur=current();if(!cur)return;
+  queue.pendingId=cur.id;lsSet(LS.queue,queue);
+  location.href=itemUrl(cur,setup.main,returnUrl());
+}
+
+/* return flow: userscript links back with ?done=<itemid> */
+(function handleReturn(){
+  var q=new URLSearchParams(location.search), doneId=q.get('done');
+  if(doneId&&queue){
+    var it=queue.items.find(function(x){return x.id===doneId;});
+    if(it&&it.status==='todo'){
+      queue.idx=queue.items.indexOf(it);advance('done');
+    }
+    history.replaceState(null,'',returnUrl());
+  }
+})();
+/* Back-button return: bfcache restore re-renders and shows the pending prompt. */
+window.addEventListener('pageshow',render);
+document.addEventListener('visibilitychange',function(){if(!document.hidden)render();});
+
+$('save').onclick=function(){readSetup();log('Saved on this phone.');};
+$('clear').onclick=function(){
+  if(!confirm('Delete setup, passwords, queue and stats from this phone?'))return;
+  Object.values(LS).forEach(function(k){localStorage.removeItem(k);});
+  setup={main:'',shared:'',puppets:''};queue=null;stats={issues:0,packs:0,startedAt:null};
+  fillSetup();$('log').textContent='Cleared.';render();
+};
+$('build').onclick=function(){buildQueue(false);};
+$('buildLinks').onclick=function(){buildQueue(true);};
+$('editSetup').onclick=function(){$('queue').classList.add('hidden');$('setup').classList.remove('hidden');fillSetup();};
+$('next').onclick=openCurrent;
+$('pendingAgain').onclick=openCurrent;
+$('pendingDone').onclick=function(){advance('done');};
+$('markDone').onclick=function(){advance('done');};
+$('skip').onclick=function(){advance('skipped');};
+$('resetQueue').onclick=function(){
+  if(!queue||!confirm('Throw away this queue?'))return;
+  queue=null;localStorage.removeItem(LS.queue);render();
+};
+fillSetup();render();
+}
+</script>
+</body>
+</html>
