@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         NS Mobile Farm
 // @namespace    mobilefarm.9003
-// @version      3.3.0
-// @description  Touch companion for the Mobile Farm tap-through sheet: ONE huge fixed right-side button (tap or swipe up) drives everything in inline mode — Next, log in, answer, open pack, back to queue. Pack opening feels like a power-pack app: burst, cards dealt face-down one at a time, tap to flip (rarity glow); KEEP or SELL never locked — values read from the card before flipping — sell at max(MV, standing bid) with price confirm + localid, disabled with no MV/bid. Only acts on URLs carrying mobilefarm=1. Never auto-clicks a restricted action — every login/answer/open/sell is your gesture (card flips are display-only).
+// @version      3.4.0
+// @description  Touch companion for the Mobile Farm tap-through sheet: ONE huge fixed right-side button (tap or swipe up) drives everything in inline mode — Next, log in, answer, open pack, back to queue. Pack opening feels like a power-pack app: burst, cards dealt face-down one at a time, tap to flip (rarity glow); KEEP or SELL never locked — values read from the card before flipping — sell at max(MV, standing bid) — the Sell button itself becomes Confirm — + localid, disabled with no MV/bid. Only acts on URLs carrying mobilefarm=1. Never auto-clicks a restricted action — every login/answer/open/sell is your gesture (card flips are display-only).
 // @match        https://www.nationstates.net/*
 // @grant        GM_getValue
 // @grant        GM_setValue
@@ -418,10 +418,11 @@ function mfControlsDiagnostics(cands, pageLabel) {
 /* ONE-BUTTON state machine (inline mode): the fixed right button is the
    only thumb button; its label/action follow the flow state. Pure so
    the sequence can be unit-tested: login -> answer -> open-pack ->
-   opening -> back (process cards) -> open-next-pack / go-to-deck / back. */
+   opening -> back (process cards) -> open-next-pack / go-to-deck / back.
+   Sell-confirm is inline on the card's own Sell button (v3.4.0) and
+   never borrows this button. */
 function mfOneButtonState(ctx) {
   const c = ctx || {};
-  if (c.confirmSell) return 'confirm-sell';
   if (c.opening) return 'opening';
   if (c.needLogin) return 'login';
   if (c.isDilemma) return 'answer';
@@ -440,7 +441,6 @@ function mfOneButtonLabel(state, nation) {
     case 'open-next-pack': return '🎁 Open next pack';
     case 'opening': return '🎁 Opening…';
     case 'go-to-deck': return '🎁 Go to deck';
-    case 'confirm-sell': return '✓ Confirm sell';
     default: return '⬅ Back to queue';
   }
 }
@@ -627,6 +627,36 @@ function mfDeckNextIndex(states, from) {
   }
   return -1;
 }
+/* Inline sell-confirm state machine (v3.4.0): the SAME button is
+   Sell -> (fetch fresh bid+localid) -> ✓ Confirm @ price -> submit.
+   Keep becomes ✕ Cancel while confirming. Fetch/submit failure or
+   cancel reverts to plain Sell; success is terminal. */
+function mfSellFlowTransition(state, action) {
+  const cur = state || 'idle';
+  const table = {
+    idle: { sell: 'fetching' },
+    fetching: { fetched: 'confirm', 'fetch-failed': 'idle' },
+    confirm: { confirm: 'submitting', cancel: 'idle' },
+    submitting: { submitted: 'done', 'submit-failed': 'idle' },
+    done: {},
+  };
+  return (table[cur] && table[cur][action]) || cur;
+}
+/* Streamlined removal: processing a card removes it from the list
+   immediately; the next open card (if any) is ready to go, summary
+   only when none remain. Pure index math for the deck/grid. */
+function mfProcessedAdvance(states, processedIndex) {
+  const list = (states || []).slice();
+  if (processedIndex >= 0 && processedIndex < list.length
+    && list[processedIndex] === 'open') list[processedIndex] = 'done';
+  const remaining = list.filter(x => x === 'open').length;
+  let nextIndex = -1;
+  for (let i = Math.max(0, processedIndex); i < list.length; i++) {
+    if (list[i] === 'open') { nextIndex = i; break; }
+  }
+  if (nextIndex < 0) nextIndex = list.indexOf('open');
+  return { nextIndex, remaining, complete: remaining === 0 };
+}
 function mfDeckProgress(states, current) {
   const total = (states || []).length;
   const done = (states || []).filter(x => x !== 'open').length;
@@ -650,6 +680,7 @@ if (typeof module !== 'undefined' && module.exports) {
     MF_CARD_SWIPE_PX, mfSwipeDirection, mfSwipeAction, mfIsTap,
     mfShouldProcessPack,
     mfDeckNextIndex, mfDeckProgress,
+    mfSellFlowTransition, mfProcessedAdvance,
   };
 }
 
@@ -695,6 +726,8 @@ function main() {
     || loadCreds().main || '');
   let openingBusy = false; /* a real-button click is in flight */
   let mfBusy = false; /* a sell is in flight (sequential rule) */
+  let mfPackCards = []; /* registry: processed rows are REMOVED from
+     the DOM, so the full pack list lives here for totals/summary */
   const mfSleep = (ms) => new Promise(r => setTimeout(r, ms));
   let mfLastFetchAt = 0;
   let packProcessingActive = false;
@@ -713,7 +746,7 @@ function main() {
   disableOtherSubmitsLater();
 
   /* Fixed thumb buttons are single persistent elements whose label/action
-     swap per state (pack sell-confirm temporarily borrows both spots). */
+     swap per state (sell-confirm is inline on the card, never here). */
   let primaryBtn = null, primaryFn = null, primaryLabel = '', primaryCls = '';
   let packBtn = null, packFn = null, packLabel = '';
 
@@ -856,7 +889,7 @@ function main() {
   /* Gather every control on the page as a descriptor for
      mfPickOpenPack / mfControlsDiagnostics. Our own injected UI is
      flagged isOurs so detection can never pick our giant button, the
-     pack panel, settings, confirm or login. Hidden uses computed
+     pack panel, settings or login. Hidden uses computed
      style, not offsetParent (fixed/sticky controls and template-none
      pages can report offsetParent null while visible). */
   function gatherOpenCandidates() {
@@ -895,7 +928,7 @@ function main() {
         hidden,
         isOurs: /^mf-/.test(el.id || '') || /(^|\s)mf-/.test(cls)
           || !!(el.closest && el.closest(
-            '#mf-pack-panel, #mf-pack-cards, #mf-confirm, #mf-settings, #mf-login, #mf-escape')),
+            '#mf-pack-panel, #mf-pack-cards, #mf-settings, #mf-login, #mf-escape')),
       });
     });
     return cands;
@@ -1262,8 +1295,10 @@ function main() {
      control, display only) with rarity glow; then two options —
      KEEP or SELL at max(MV, standing bid), disabled with no MV/bid
      badge. Bid/MV labels read from DOM badges (no automatic
-     fetches); Sell tap fetches fresh bid+localid, confirm shows
-     max(MV, fresh bid), submit only on Confirm. Sequential
+     fetches); Sell tap fetches fresh bid+localid and that same
+     button becomes ✓ Confirm @ max(MV, fresh bid) (Keep becomes
+     ✕ Cancel); submit only on Confirm, processed card removed and
+     next ready immediately. Sequential
      throughout (simultaneity rule). Grid fallback: same Keep/Sell. */
 
   async function mfSpacedFetch(url, opts) {
@@ -1371,6 +1406,7 @@ function main() {
       ? mfSortCardsForReveal(described) : mfSortCardsByValue(described);
     const cards = ordered.map(d =>
       mfAttachCardControls(d.container, d.info, d.index, panel, grid, statusEl));
+    mfPackCards = cards;
     cards.forEach(card => mfRenderSellButton(card));
     if (swipeDeck) {
       mfInitRevealDeck(cards, panel, grid, titleEl, statusEl);
@@ -1477,13 +1513,7 @@ function main() {
 
   function mfSetBusy(cards, busy) {
     mfBusy = busy;
-    for (const c of cards) {
-      const terminal = ['sold', 'kept', 'placed', 'pending'].includes(c.state);
-      const locked = busy || terminal; /* never flip-locked (v3.3.0) */
-      c.keepBtn.disabled = locked;
-      c.sellBtn.disabled = locked
-        || !mfSellButtonState(c.badge, !!c.auctionUrl, c.info.mvNum).enabled;
-    }
+    for (const c of cards) mfRenderSellButton(c);
   }
   function mfPackTotals(cards) {
     return mfPackSummary(cards.map(c => ({
@@ -1549,11 +1579,16 @@ function main() {
     card.state = mfNextCardState(card.state, state === 'sold' ? 'sell' : state);
     card.flipState = mfFlipTransition(card.flipState, 'decide');
     if (card.flipState !== 'decided') card.flipState = 'decided';
-    card.row.classList.add('mf-card-done');
+    card.confirm = null; card.sellPhase = 'done';
     card.noteEl.textContent = note || card.state;
+    /* Streamlined (v3.4.0): processed card leaves the list NOW —
+       deck and grid alike — next card is ready immediately, no
+       greyed/collapsed leftovers, summary only after the last card.
+       The registry (mfPackCards) keeps it for totals. */
+    card.row.remove();
     mfSetBusy(cards, false);
-    mfUpdatePackTitle(cards, titleEl);
     if (swipeDeck) mfSwipeAdvance(cards, titleEl, card);
+    else mfUpdatePackTitle(cards, titleEl);
   }
 
   /* Inject KEEP / SELL onto the REAL card (moved, not cloned). No
@@ -1590,14 +1625,19 @@ function main() {
       keepBtn: wrap.querySelector('.mf-keep'),
       noteEl: wrap.querySelector('.mf-card-note'),
       flipState: swipeDeck ? 'facedown' : 'faceup',
+      confirm: null, sellPhase: 'idle', submitting: false,
     };
     if (!swipeDeck) wrap.classList.add('mf-faceup');
     mfRefreshCardFace(card);
     mfRenderSellButton(card);
-    card.keepBtn.addEventListener('click', () =>
-      mfKeepCard(card, mfAllCards(), titleEl, statusEl));
-    card.sellBtn.addEventListener('click', () =>
-      mfSellTap(card, mfAllCards(), titleEl, statusEl));
+    card.keepBtn.addEventListener('click', () => {
+      if (card.confirm) mfCancelSellConfirm(card, mfAllCards(), titleEl, statusEl);
+      else mfKeepCard(card, mfAllCards(), titleEl, statusEl);
+    });
+    card.sellBtn.addEventListener('click', () => {
+      if (card.confirm) mfSubmitSellConfirm(card, mfAllCards(), titleEl, statusEl);
+      else mfSellTap(card, mfAllCards(), titleEl, statusEl);
+    });
     wrap._mfCard = card;
     return card;
   }
@@ -1612,20 +1652,43 @@ function main() {
     card.row.style.setProperty('--mf-rarity', tier.color);
   }
   function mfAllCards() {
+    if (mfPackCards.length) return mfPackCards;
     return Array.from(document.querySelectorAll('#mf-pack-cards .mf-card-wrap'))
       .map(r => r._mfCard).filter(Boolean);
   }
+  /* One pair of buttons, in line (v3.4.0): Sell becomes
+     "✓ Confirm @ price" in the exact same spot; Keep becomes
+     "✕ Cancel" beside it. No confirm box, no bottom-right borrow.
+     While confirming, this pair stays live and every other card
+     locks (sequential rule). */
   function mfRenderSellButton(card) {
     const st = mfSellButtonState(card.badge, !!card.auctionUrl, card.info.mvNum);
-    card.sellBtn.textContent = st.label;
-    /* Only can't-sell (no MV/bid), busy, or already-decided disables
-       Sell; Keep is never flip-locked. */
-    card.sellBtn.disabled = !st.enabled || mfBusy || card.state !== 'open';
-    card.sellBtn.classList.toggle('mf-nobid', !st.enabled);
-    card.keepBtn.disabled = mfBusy || card.state !== 'open';
+    const confirming = !!card.confirm && card.state === 'open';
+    if (confirming) {
+      card.sellBtn.textContent = card.submitting
+        ? 'Selling…' : '✓ Confirm @ ' + mfFormatPrice(card.confirm.price);
+      card.keepBtn.textContent = '✕ Cancel';
+    } else if (card.sellPhase === 'fetching') {
+      card.sellBtn.textContent = 'Fetching price…';
+      card.keepBtn.textContent = '💎 Keep';
+    } else {
+      card.sellBtn.textContent = st.label;
+      card.keepBtn.textContent = '💎 Keep';
+    }
+    card.sellBtn.classList.toggle('mf-confirming', confirming);
+    card.keepBtn.classList.toggle('mf-canceling', confirming);
+    card.sellBtn.classList.toggle('mf-nobid', !confirming && !st.enabled);
+    /* Only can't-sell (no MV/bid), another card's in-flight action,
+       submitting, or already-decided disables the pair; never
+       flip-locked (v3.3.0). */
+    const pairLocked = card.state !== 'open' || card.submitting
+      || (mfBusy && !confirming);
+    card.sellBtn.disabled = pairLocked || (!confirming && !st.enabled);
+    card.keepBtn.disabled = pairLocked;
   }
 
   function mfKeepCard(card, cards, titleEl, statusEl) {
+    if (card.confirm) { mfCancelSellConfirm(card, cards, titleEl, statusEl); return false; }
     if (mfBusy || card.state !== 'open') return false;
     statusEl.textContent = '';
     mfVibrate(15);
@@ -1719,9 +1782,14 @@ function main() {
         if (!stamps[k]) continue;
         if (k === 'sell') {
           const pr = mfSellPricing(card.info.mvNum, card.badge);
-          stamps[k].textContent = pr.canSell
-            ? (pr.price != null ? 'SELL @ ' + mfFormatPrice(pr.price) : 'SELL')
-            : "CAN'T SELL";
+          stamps[k].textContent = card.confirm
+            ? '✓ CONFIRM @ ' + mfFormatPrice(card.confirm.price)
+            : pr.canSell
+              ? (pr.price != null ? 'SELL @ ' + mfFormatPrice(pr.price) : 'SELL')
+              : "CAN'T SELL";
+        }
+        if (k === 'keep') {
+          stamps[k].textContent = card.confirm ? '✕ CANCEL' : 'KEEP';
         }
         stamps[k].style.opacity = act === k
           ? String(Math.min(1, Math.max(Math.abs(dx), Math.abs(dy)) / MF_CARD_SWIPE_PX)) : '0';
@@ -1734,7 +1802,7 @@ function main() {
       setTimeout(() => { el.style.transition = ''; }, 260);
     };
     el.addEventListener('pointerdown', (e) => {
-      if (mfBusy || card.state !== 'open' || card.deckIndex !== mfDeckIdx) return;
+      if ((mfBusy && !card.confirm) || card.state !== 'open' || card.deckIndex !== mfDeckIdx) return;
       if (e.target.closest('.mf-card-actions button')) return;
       start = { id: e.pointerId, x: e.clientX, y: e.clientY, t: Date.now(),
         onCard: !!e.target.closest('.deckcard-container') };
@@ -1753,8 +1821,8 @@ function main() {
       const dx = e.clientX - start.x, dy = e.clientY - start.y, ms = Date.now() - start.t;
       const onCard = start.onCard;
       start = null;
-      if (mfBusy || card.state !== 'open') { reset(); return; }
-      if (card.flipState === 'facedown' && mfIsTap(dx, dy, ms)) {
+      if ((mfBusy && !card.confirm) || card.state !== 'open') { reset(); return; }
+      if (card.flipState === 'facedown' && !card.confirm && mfIsTap(dx, dy, ms)) {
         mfFlipCardUp(card, titleEl, statusEl, onCard);
         return;
       }
@@ -1766,18 +1834,27 @@ function main() {
         mfVibrate(40);
         reset(); return;
       }
-      const fly = act === 'sell'
-        ? 'translate(120vw,-4vh) rotate(18deg)'
-        : 'translate(-120vw,6vh) rotate(-18deg)';
+      if (card.confirm) {
+        /* Second swipe in line: → confirms, ← cancels. Card stays
+           put until the submit lands, then it's removed. */
+        reset();
+        if (act === 'sell') await mfSubmitSellConfirm(card, cards, titleEl, statusEl);
+        else mfCancelSellConfirm(card, cards, titleEl, statusEl);
+        return;
+      }
+      if (act === 'sell') {
+        /* No fly-off: the Sell button itself becomes Confirm, right
+           where his thumb already is. */
+        reset();
+        await mfSellTap(card, cards, titleEl, statusEl);
+        return;
+      }
       el.style.transition = 'transform .3s ease, opacity .3s ease';
-      el.style.transform = fly; el.style.opacity = '0';
+      el.style.transform = 'translate(-120vw,6vh) rotate(-18deg)';
+      el.style.opacity = '0';
       setStamps(0, 0);
       await mfSleep(310);
-      if (act === 'keep') { mfKeepCard(card, cards, titleEl, statusEl); return; }
-      /* Sell: card returns behind the price confirm; cancel puts it
-         back in the deck, done advances. */
-      el.style.transition = ''; el.style.transform = ''; el.style.opacity = '';
-      await mfSellTap(card, cards, titleEl, statusEl);
+      mfKeepCard(card, cards, titleEl, statusEl);
     });
     el.addEventListener('pointercancel', () => { start = null; reset(); });
     /* Click fallback: if pointer events get swallowed (iOS Safari /
@@ -1785,22 +1862,26 @@ function main() {
        flips it. flipState guards against double-firing. */
     el.addEventListener('click', (e) => {
       if (e.target.closest('.mf-card-actions button')) return;
-      if (card.flipState === 'facedown' && card.state === 'open'
+      if (card.flipState === 'facedown' && !card.confirm && card.state === 'open'
         && card.deckIndex === mfDeckIdx) mfFlipCardUp(card, titleEl, statusEl,
           !!e.target.closest('.deckcard-container'));
     });
   }
 
   /* Sell tap = preparation only: fetch the auction page FRESH for the
-     current bid + localid, price = max(MV, fresh bid), then confirm.
+     current bid + localid, price = max(MV, fresh bid), then the SAME
+     button becomes ✓ Confirm @ price (Keep becomes ✕ Cancel).
      No fresh bid but MV exists -> ask at MV (may not match). Neither
-     -> can't sell. Submit only on the Confirm tap, with that localid. */
+     -> can't sell. Submit only on the Confirm tap, with that localid.
+     Fetch failure reverts the button to plain Sell. */
   async function mfSellTap(card, cards, titleEl, statusEl) {
+    if (card.confirm) return mfSubmitSellConfirm(card, cards, titleEl, statusEl);
     if (mfBusy || card.state !== 'open' || !card.auctionUrl) return;
     if (!mfSellPricing(card.info.mvNum, card.badge).canSell) {
       statusEl.textContent = "Can't sell " + card.info.name + ' — no MV/bid.';
       return;
     }
+    card.sellPhase = mfSellFlowTransition(card.sellPhase, 'sell');
     mfSetBusy(cards, true);
     statusEl.textContent = 'Fetching current bid + localid for ' + card.info.name + '…';
     let form, freshBid;
@@ -1812,6 +1893,7 @@ function main() {
     } catch (e) {
       statusEl.textContent = '⚠️ Could not fetch auction page for ' + card.info.name +
         ' (' + e.message + ') — tap Sell to re-fetch.';
+      card.sellPhase = mfSellFlowTransition(card.sellPhase, 'fetch-failed');
       mfSetBusy(cards, false);
       return;
     }
@@ -1824,96 +1906,98 @@ function main() {
     if (!pricing.canSell || pricing.price == null) {
       statusEl.textContent = "Can't sell " + card.info.name +
         ' — no MV and no standing bid anymore.';
+      card.sellPhase = mfSellFlowTransition(card.sellPhase, 'fetch-failed');
       mfSetBusy(cards, false);
       return;
     }
     if (!form || !form.localid) {
       statusEl.textContent = '⚠️ No sell form/localid found for ' + card.info.name +
         ' — tap Sell to re-fetch.';
+      card.sellPhase = mfSellFlowTransition(card.sellPhase, 'fetch-failed');
       mfSetBusy(cards, false);
       return;
     }
     statusEl.textContent = '';
-    mfShowSellConfirm(card, cards, titleEl, statusEl, form, pricing);
+    mfEnterSellConfirm(card, cards, titleEl, statusEl, form, pricing);
   }
 
-  function mfShowSellConfirm(card, cards, titleEl, statusEl, form, pricing) {
-    const price = pricing.price;
-    const prevPrimary = { label: primaryLabel, cls: primaryCls, fn: primaryFn };
-    const prevPack = packFn ? { label: packLabel, fn: packFn } : null;
-    const overlay = document.createElement('div');
-    overlay.id = 'mf-confirm';
+  /* Inline confirm (v3.4.0): Sell button -> ✓ Confirm @ price in the
+     same spot/size, Keep -> ✕ Cancel, breakdown on the card above
+     the buttons. Primary/pack thumb buttons are untouched. */
+  function mfEnterSellConfirm(card, cards, titleEl, statusEl, form, pricing) {
+    card.sellPhase = mfSellFlowTransition(card.sellPhase, 'fetched');
+    card.confirm = { form, pricing, price: pricing.price };
+    card.submitting = false;
     const breakdown = [
       pricing.mv != null ? 'MV ' + mfFormatPrice(pricing.mv) : 'MV —',
       pricing.bid != null ? 'Bid ' + mfFormatPrice(pricing.bid) : 'Bid —',
     ].join(' · ');
-    overlay.innerHTML = '<div class="mf-confirm-text"></div>' +
-      '<div class="mf-confirm-sub"></div>' +
-      '<div class="mf-confirm-sub">Confirm (bottom-right) lists at exactly this price, ' +
-      'using the localid just fetched.' +
-      (inlinePacks ? ' Cancel is the small button below.' : ' Cancel is bottom-left.') +
-      '</div>' +
-      (inlinePacks ? '<button type="button" id="mf-confirm-cancel" class="mf-secondary">✕ Cancel</button>' : '');
-    overlay.querySelector('.mf-confirm-text').textContent =
-      'Sell ' + card.info.name + ' for ' + mfFormatPrice(price) + '?';
-    overlay.querySelector('.mf-confirm-sub').textContent =
-      breakdown + ' — ' + pricing.note + '.';
-    document.body.appendChild(overlay);
-    const restore = () => {
-      overlay.remove();
-      showPrimary(prevPrimary.label, prevPrimary.cls, prevPrimary.fn);
-      if (inlinePacks) hidePack();
-      else if (prevPack) showPack(prevPack.label, prevPack.fn);
-      else hidePack();
-    };
-    if (inlinePacks) {
-      hidePack();
-      overlay.querySelector('#mf-confirm-cancel')
-        .addEventListener('click', () => { restore(); mfSetBusy(cards, false); });
-    } else {
-      showPack('✕ Cancel', () => { restore(); mfSetBusy(cards, false); });
-    }
-    showPrimary('✓ Confirm sell @ ' + mfFormatPrice(price), 'mf-go', async () => {
-      if (overlay.dataset.submitting) return;
-      overlay.dataset.submitting = '1';
-      if (primaryBtn) primaryBtn.disabled = true;
-      if (packBtn) packBtn.disabled = true;
-      statusEl.textContent = 'Selling ' + card.info.name + ' @ ' + mfFormatPrice(price) + '…';
-      try {
-        const action = mfIdentified(new URL(form.action || card.auctionUrl, location.href).href);
-        const fields = mfAssembleSellFields(form, price);
-        const { status, text } = await mfSpacedFetch(action, {
-          method: form.method || 'POST',
-          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-          body: new URLSearchParams(fields).toString(),
-        });
-        const state = mfSellResponseState(text, status);
-        restore();
+    card.noteEl.textContent = 'Sell ' + card.info.name + ' for '
+      + mfFormatPrice(pricing.price) + '? ' + breakdown + ' — '
+      + pricing.note + '. Tap ✓ Confirm to list at exactly this price.';
+    card.noteEl.classList.add('mf-confirm-note');
+    statusEl.textContent = '';
+    mfSetBusy(cards, true); /* locks other cards; this pair stays live */
+  }
+  function mfCancelSellConfirm(card, cards, titleEl, statusEl) {
+    if (!card.confirm || card.submitting) return;
+    card.sellPhase = mfSellFlowTransition(card.sellPhase, 'cancel');
+    card.confirm = null;
+    card.noteEl.textContent = '';
+    card.noteEl.classList.remove('mf-confirm-note');
+    statusEl.textContent = 'Sale cancelled — ' + card.info.name + ' stays. Keep or Sell.';
+    mfSetBusy(cards, false);
+  }
+  async function mfSubmitSellConfirm(card, cards, titleEl, statusEl) {
+    if (!card.confirm || card.submitting || card.state !== 'open') return;
+    const { form, pricing, price } = card.confirm;
+    card.sellPhase = mfSellFlowTransition(card.sellPhase, 'confirm');
+    card.submitting = true;
+    mfRenderSellButton(card);
+    statusEl.textContent = 'Selling ' + card.info.name + ' @ ' + mfFormatPrice(price) + '…';
+    try {
+      const action = mfIdentified(new URL(form.action || card.auctionUrl, location.href).href);
+      const fields = mfAssembleSellFields(form, price);
+      const { status, text } = await mfSpacedFetch(action, {
+        method: form.method || 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams(fields).toString(),
+      });
+      const state = mfSellResponseState(text, status);
+      card.submitting = false;
+      if (state === 'sold' || state === 'placed' || state === 'unknown') {
+        card.sellPhase = mfSellFlowTransition(card.sellPhase, 'submitted');
+        card.sellPrice = price;
         if (state === 'sold') {
-          card.sellPrice = price;
-          statusEl.textContent = '💰 Sold ' + card.info.name + ' @ ' + mfFormatPrice(price);
+          statusEl.textContent = '💰 Sold ' + card.info.name + ' @ ' + mfFormatPrice(price)
+            + ' — next card ready.';
           mfVibrate([30, 40, 60]);
           mfMarkCard(card, cards, titleEl, 'sold', 'Sold @ ' + mfFormatPrice(price));
         } else if (state === 'placed') {
-          card.sellPrice = price;
-          statusEl.textContent = 'Ask placed @ ' + mfFormatPrice(price) + ' — ' +
-            pricing.note + '. Check the card page.';
+          statusEl.textContent = 'Ask placed @ ' + mfFormatPrice(price) + ' — '
+            + pricing.note + '. Next card ready.';
           mfMarkCard(card, cards, titleEl, 'placed', 'Ask placed @ ' + mfFormatPrice(price));
-        } else if (state === 'error') {
-          statusEl.textContent = '⚠️ Sell rejected (stale localid / security). ' +
-            'Nothing auto-retried — tap Sell to re-fetch price + localid.';
-          mfSetBusy(cards, false);
         } else {
           statusEl.textContent = '⚠️ Sell submitted but result unclear — verify on the card page before trying again.';
           mfMarkCard(card, cards, titleEl, 'pending', 'Sell submitted — verify');
         }
-      } catch (e) {
-        restore();
-        statusEl.textContent = '⚠️ Sell submit failed (' + e.message +
-          ') — result unknown, verify before retrying. Nothing auto-retried.';
-        mfMarkCard(card, cards, titleEl, 'pending', 'Sell unknown — verify');
+      } else {
+        /* Rejected: revert to plain Sell, card stays, no auto-retry. */
+        card.sellPhase = mfSellFlowTransition(card.sellPhase, 'submit-failed');
+        card.confirm = null;
+        card.noteEl.textContent = '';
+        card.noteEl.classList.remove('mf-confirm-note');
+        statusEl.textContent = '⚠️ Sell rejected (stale localid / security). '
+          + 'Nothing auto-retried — tap Sell to re-fetch price + localid.';
+        mfSetBusy(cards, false);
       }
-    });
+    } catch (e) {
+      card.submitting = false;
+      card.sellPhase = mfSellFlowTransition(card.sellPhase, 'submitted');
+      statusEl.textContent = '⚠️ Sell submit failed (' + e.message
+        + ') — result unknown, verify before retrying. Nothing auto-retried.';
+      mfMarkCard(card, cards, titleEl, 'pending', 'Sell unknown — verify');
+    }
   }
 
 
@@ -2129,7 +2213,6 @@ function main() {
       .mf-diag-actions{display:flex;gap:8px}
       .mf-secondary{flex:1;min-height:56px;font-size:16px;font-weight:700;border:0;
         border-radius:12px;background:#2a3350;color:#f2f4fa;padding:12px}
-      #mf-confirm-cancel{width:100%;margin-top:14px}
       .mf-gear{position:fixed;z-index:99999;top:calc(10px + env(safe-area-inset-top));
         right:calc(10px + env(safe-area-inset-right));width:52px;height:52px;font-size:24px;
         border:0;border-radius:14px;background:#2a3350;color:#f2f4fa}
@@ -2254,12 +2337,14 @@ function main() {
         opacity:0;pointer-events:none;background:rgba(10,12,18,.55)}
       .mf-stamp-keep{left:14px;color:#8fb7ff;border-color:#8fb7ff;transform:rotate(-12deg)}
       .mf-stamp-sell{right:14px;color:#37c978;border-color:#37c978;transform:rotate(12deg)}
-      #mf-confirm{position:fixed;z-index:99998;left:12px;right:12px;
-        bottom:calc(232px + env(safe-area-inset-bottom));background:#1b2030;color:#f2f4fa;
-        border:3px solid #37c978;border-radius:18px;padding:18px;text-align:center;
-        font-family:-apple-system,system-ui,sans-serif;box-shadow:0 10px 32px rgba(0,0,0,.6)}
-      .mf-confirm-text{font-size:26px;font-weight:800}
-      .mf-confirm-sub{font-size:15px;color:#9aa4bd;margin-top:8px}
+      .mf-card-actions .mf-confirming{background:linear-gradient(180deg,#ffd23e,#e0a02b);
+        color:#2b1a02;box-shadow:0 6px 22px rgba(255,210,62,.55);
+        outline:3px solid #fff3c4;outline-offset:-3px}
+      .mf-card-actions .mf-canceling{background:linear-gradient(180deg,#5a2b3a,#40202c);
+        color:#ffd7de;box-shadow:0 6px 20px rgba(90,43,58,.5)}
+      .mf-card-note.mf-confirm-note{color:#ffe9a8;font-weight:700;
+        background:rgba(255,210,62,.12);border:1px solid rgba(255,210,62,.45);
+        border-radius:10px;padding:8px;line-height:1.4}
     `;
     document.head.appendChild(style);
   }

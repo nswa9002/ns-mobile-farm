@@ -128,17 +128,23 @@ Two pieces:
        bid badge → "Can't sell — no MV/bid"** (disabled; swipe-right
        rubber-bands back). Tapping Sell does *not* sell yet: it
        **re-fetches the auction page fresh** for the current bid and
-       **`localid`**, then confirms **"Sell \<card\> for \<price\>?"**
-       with the MV/bid breakdown — price = max(MV, fresh bid); if MV
-       is above the bid (or there's no bid) the confirm says the ask
-       is at MV and **may not match immediately**. **✓ Confirm** takes
-       the fixed bottom-right spot; **✕ Cancel** is a small button in
-       the confirm box (inline) or bottom-left (inline off). Only the
-       Confirm tap submits, at exactly the confirmed price, with the
+       **`localid`**, and **that same Sell button becomes
+       "✓ Confirm @ \<price\>"** in the exact same spot (v3.4.0) —
+       **Keep becomes "✕ Cancel"** beside it, MV/bid breakdown on the
+       card above the buttons; price = max(MV, fresh bid); if MV
+       is above the bid (or there's no bid) the breakdown says the ask
+       is at MV and **may not match immediately**. No confirm box, the
+       big bottom-right button is never borrowed. Only the second tap
+       (Confirm, or swipe → again; ✕ Cancel / swipe ← reverts to
+       plain Sell) submits, at exactly the confirmed price, with the
        just-fetched localid and a copy of the auction form's fields.
+       Fetch failure or a rejected submit reverts the button to Sell.
        Errors/unclear results are reported, **never auto-retried**
-       (unclear locks the card as "verify", no double-sell risk).
-     After the last card: a **summary** (kept X, sold Y for total,
+       (unclear marks the card "verify", no double-sell risk).
+     Processing a card (Keep or confirmed Sell) **removes it from
+     the list immediately** — deck and grid alike — and the next
+     card is ready to go, no extra taps. After the last card only:
+     a **summary** (kept X, sold Y for total,
      asks placed, best card), then **🎁 Open next pack** if another
      is waiting, else **⬅ Back to queue**. Toggle **"Power-pack
      reveal"** off in the sheet Setup or userscript ⚙ for the grid:
@@ -164,7 +170,7 @@ Two pieces:
 
 | Button | Position | Size |
 |---|---|---|
-| The one button (Build/Next/Login/Answer/🎁 Open pack/Back/Confirm) | fixed, `right: 12px + safe-area`, `bottom: 16px + safe-area` | `calc(50vw − 18px)` × `200px`, gold for Open pack |
+| The one button (Build/Next/Login/Answer/🎁 Open pack/Back) | fixed, `right: 12px + safe-area`, `bottom: 16px + safe-area` | `calc(50vw − 18px)` × `200px`, gold for Open pack |
 | Pack (inline OFF only, when one is available) | fixed mirror, `left: 12px + safe-area`, same bottom | same size, gold |
 
 Secondary actions (Skip, Mark done, Reset, Setup, ⚙, dismiss) live elsewhere
@@ -178,7 +184,7 @@ so an action can never fire twice.
 
 - **Every restricted action is your gesture:** answering an issue, opening a
   pack, logging in/switching nations, and selling a card (your Confirm
-  tap, at the price shown) each require you to physically tap or swipe
+  tap on the same Sell button, at the price shown) each require you to physically tap or swipe
   on a button. Card **flips** are your tap too (display only, like
   community Auto Flip scripts). MV/bid labeling reads the badges
   already on the card (no request at all); the only pack-processing

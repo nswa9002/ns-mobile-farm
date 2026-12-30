@@ -378,11 +378,11 @@ assert.strictEqual(U.mfNextCardState('kept', 'sell'), 'kept');
 /* wiring markers: power-pack reveal, confirm flow */
 for (const frag of ['initPackProcessing', 'mfFaceDownControl', 'mf-pack-panel',
   '.deckcard-container', 'mfPackBurst', 'mfFlipTarget',
-  'mfHighestBidFromHtml', 'mfExtractSellForm', 'Confirm sell @',
+  'mfHighestBidFromHtml', 'mfExtractSellForm', '✓ Confirm @ ',
   'mfAssembleSellFields', "Can't sell", 'Sell @ ']) {
   assert(user.includes(frag), 'pack processing wiring: ' + frag);
 }
-assert(user.includes('@version      3.3.0'), 'userscript version bumped');
+assert(user.includes('@version      3.4.0'), 'userscript version bumped');
 
 /* bid badge labeling: NO automatic auction fetches (10/min rule).
    .deckcard-card-buyers is the pack-reveal badge community scripts read. */
@@ -450,7 +450,7 @@ console.log('test-queue.js: bid-badge assertions passed');
 console.log('test-queue.js: pack-processing assertions passed');
 
 /* ---- inline pack opening: toggle + literal real-button click ---- */
-assert(user.includes('@version      3.3.0'), 'userscript version bumped');
+assert(user.includes('@version      3.4.0'), 'userscript version bumped');
 /* no fetch-based opening left: no constructed open URL, no form copying,
    no retry ladder */
 for (const gone of ['mfInlineOpenUrl', 'mfPlainDeckUrl', 'mfExtractOpenPackAction',
@@ -503,7 +503,8 @@ assert.strictEqual(U.mfOneButtonState(
   { processing: true, packProcessed: true, nextPack: true }), 'open-next-pack');
 assert.strictEqual(U.mfOneButtonState(
   { processing: true, packProcessed: true, nextPack: false }), 'back');
-assert.strictEqual(U.mfOneButtonState({ confirmSell: true, processing: true }), 'confirm-sell');
+assert.strictEqual(U.mfOneButtonState({ confirmSell: true, processing: true }), 'back',
+  'sell-confirm is inline on the card, never borrows the one button');
 assert.strictEqual(U.mfOneButtonState({ packElsewhere: true }), 'go-to-deck');
 assert.strictEqual(U.mfOneButtonLabel('go-to-deck'), '🎁 Go to deck');
 assert.strictEqual(U.mfOneButtonState({}), 'back');
@@ -551,7 +552,7 @@ assert.strictEqual(U.mfCountPackCards(
 /* wiring: one-button inline, literal click, no-button diagnostics */
 for (const frag of ['mfOneButtonState', 'mfOneButtonLabel', 'mf-packgold',
   'Copy diagnostics', 'mfControlsDiagnostics', 'showNoOpenButton',
-  'mf_open_pending', 'mfkind', 'showEscape', 'mf-confirm-cancel']) {
+  'mf_open_pending', 'mfkind', 'showEscape']) {
   assert(user.includes(frag), 'one-button wiring: ' + frag);
 }
 assert(html.includes('one button does everything'), 'sheet one-button copy');
@@ -694,10 +695,8 @@ for (const gone of ['mfRevealDetected', 'mfRevealUnlock', 'MF_REVEAL_FALLBACK_MS
   "swipeDeck && card.flipState !== 'faceup'"]) {
   assert(!user.includes(gone), 'flip gating removed: ' + gone);
 }
-for (const frag of ['mfFlipTarget', 'never flip-locked',
-  'values are read', 'Swipe works face-down too',
-  "card.sellBtn.disabled = !st.enabled || mfBusy || card.state !== 'open';",
-  "card.keepBtn.disabled = mfBusy || card.state !== 'open';"]) {
+for (const frag of ['mfFlipTarget', 'NEVER locked by flip state',
+  'values are read', 'Swipe works face-down too', 'mf-confirming']) {
   assert(user.includes(frag), 'v3.3.0 wiring: ' + frag);
 }
 /* Sell label/pricing available pre-flip from DOM badges */
@@ -706,3 +705,53 @@ assert.strictEqual(U.mfSellButtonState(
 assert.strictEqual(U.mfSellButtonState(null, true, null).enabled, false,
   "can't-sell is the only Sell disable besides busy/decided");
 console.log('test-queue.js: v3.3.0 never-locked assertions passed');
+
+/* ---- v3.4.0: confirm IS the Sell button; processed cards removed ---- */
+/* state machine: sell -> fetching -> confirm -> submitting -> done;
+   cancel / fetch-fail / submit-fail revert to plain Sell */
+let phase = 'idle';
+phase = U.mfSellFlowTransition(phase, 'sell'); assert.strictEqual(phase, 'fetching');
+phase = U.mfSellFlowTransition(phase, 'fetched'); assert.strictEqual(phase, 'confirm');
+phase = U.mfSellFlowTransition(phase, 'cancel'); assert.strictEqual(phase, 'idle',
+  'cancel reverts to Sell');
+phase = U.mfSellFlowTransition(phase, 'sell');
+phase = U.mfSellFlowTransition(phase, 'fetch-failed');
+assert.strictEqual(phase, 'idle', 'fetch failure reverts to Sell');
+phase = U.mfSellFlowTransition(phase, 'sell');
+phase = U.mfSellFlowTransition(phase, 'fetched');
+phase = U.mfSellFlowTransition(phase, 'confirm');
+assert.strictEqual(phase, 'submitting', 'second tap on same button submits');
+phase = U.mfSellFlowTransition(phase, 'submit-failed');
+assert.strictEqual(phase, 'idle', 'rejected submit reverts to Sell');
+phase = U.mfSellFlowTransition(phase, 'sell');
+phase = U.mfSellFlowTransition(phase, 'fetched');
+phase = U.mfSellFlowTransition(phase, 'confirm');
+phase = U.mfSellFlowTransition(phase, 'submitted');
+assert.strictEqual(phase, 'done');
+assert.strictEqual(U.mfSellFlowTransition('done', 'sell'), 'done', 'terminal');
+assert.strictEqual(U.mfSellFlowTransition('idle', 'confirm'), 'idle',
+  'cannot confirm before Sell fetch');
+/* removal/advance: next ready immediately, complete only at the end */
+assert.deepStrictEqual(U.mfProcessedAdvance(['open','open','open'], 0),
+  { nextIndex: 1, remaining: 2, complete: false });
+assert.deepStrictEqual(U.mfProcessedAdvance(['kept','open','open'], 1),
+  { nextIndex: 2, remaining: 1, complete: false });
+assert.deepStrictEqual(U.mfProcessedAdvance(['kept','sold','open'], 2),
+  { nextIndex: -1, remaining: 0, complete: true }, 'summary only after last');
+assert.deepStrictEqual(U.mfProcessedAdvance(['open','kept','open'], 0),
+  { nextIndex: 2, remaining: 1, complete: false }, 'grid out-of-order removal');
+/* wiring: inline confirm pair, row removal, registry for totals */
+for (const frag of ['mfEnterSellConfirm', 'mfCancelSellConfirm',
+  'mfSubmitSellConfirm', 'mfSellFlowTransition', 'mfProcessedAdvance',
+  "'✓ Confirm @ ' + mfFormatPrice(card.confirm.price)",
+  "card.keepBtn.textContent = '✕ Cancel'",
+  'card.row.remove()', 'mfPackCards = cards',
+  'next card ready', 'mf-confirm-note', 'mf-confirming']) {
+  assert(user.includes(frag), 'v3.4.0 wiring: ' + frag);
+}
+for (const gone of ['mfShowSellConfirm', "overlay.id = 'mf-confirm'",
+  'mf-confirm-cancel', 'Confirm (bottom-right)', '✓ Confirm sell @',
+  "card.row.classList.add('mf-card-done')"]) {
+  assert(!user.includes(gone), 'separate confirm/leftover removed: ' + gone);
+}
+console.log('test-queue.js: v3.4.0 inline-confirm/removal assertions passed');
