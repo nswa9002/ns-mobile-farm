@@ -171,3 +171,9 @@ Built to the NationStates script rules:
   gear — it shows the session branch, queue item, and return target,
   with a Copy button for bug reports. The top-left Back to queue is a
   real link, so it navigates even if a script handler fails.
+- **Big bar smaller on issue pages:** dilemma pages use the bare
+  template, which has no viewport meta, so iOS scaled the page (and
+  the bar) down. The userscript now forces a device-width viewport on
+  every active page and locks the bar geometry with `!important`, so
+  Answer is the same physical size as Open pack. The **i** panel
+  reports the bar's measured size and viewport for bug reports.

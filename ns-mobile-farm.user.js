@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NS Mobile Farm
 // @namespace    ns-mobile-farm
-// @version      3.17.2
+// @version      3.17.3
 // @description  Touch companion for the Mobile Farm tap-through sheet: ONE huge fixed right-side button (tap or swipe up) drives everything in inline mode — Next, log in, answer, open pack, back to queue. Pack opening feels like a power-pack app: burst, cards dealt one at a time, highest value first, auto-flipped face-up as shown (toggleable, rarity glow); KEEP or SELL never locked — values read from the card before flipping — sell at the standing bid price only when bid >= MV (bid below MV never sells — gift rules or skip; manual Sell disabled) — the Sell button itself becomes Confirm — + localid, disabled with no MV/bid. Optional inline-sell mode: big bar two-tap sells and one-tap gifts pack cards by per-rarity thresholds (gift when value is over 1.00 by default, legendaries always gift, gift beats sell; bid below MV never sells), results pass back to queue. Only acts on URLs carrying mobilefarm=1. Never auto-clicks a restricted action — every login/answer/open/sell is your gesture (card flips are display-only; auto-flip removes the page's "flipped" class (flipped+ready = back showing; ready alone = face showing) in the DOM, display-only, no clicks or requests).
 // @match        https://www.nationstates.net/*
 // @grant        GM_getValue
@@ -1715,7 +1715,23 @@ function main() {
       if (panel) { panel.remove(); return; }
       let ret = '(none)';
       try { const u = new URL(returnUrl); ret = u.host + u.pathname; } catch (e) {}
-      const text = 'Mobile Farm v3.16.0\nbranch: ' + mfBranch
+      let btnDiag = 'primary button: (none)';
+      try {
+        const pb = document.getElementById('mf-primary');
+        const meta = document.querySelector('meta[name="viewport"]');
+        const vv = window.visualViewport;
+        btnDiag = 'primary button: ' + (pb
+            ? pb.offsetWidth + 'x' + pb.offsetHeight
+              + ' font ' + getComputedStyle(pb).fontSize
+              + '/' + getComputedStyle(pb).lineHeight
+            : '(none)')
+          + '\nviewport: inner ' + window.innerWidth + 'x' + window.innerHeight
+          + (vv ? ' visual ' + Math.round(vv.width) + 'x' + Math.round(vv.height)
+              + ' scale ' + vv.scale : '')
+          + ' dpr ' + window.devicePixelRatio
+          + '\nviewport meta: ' + (meta ? meta.getAttribute('content') : '(missing)');
+      } catch (e) { /* diagnostics only */ }
+      const text = 'Mobile Farm v3.17.3\nbranch: ' + mfBranch
         + '\npage: ' + location.pathname
         + '\nitem: ' + (itemId || '(none)')
         + '\nreturn: ' + ret
@@ -1727,6 +1743,7 @@ function main() {
         + ' (source ' + autoFlipSync.source + ', ts ' + autoFlipTs + ')'
         + '\nultra-light: ' + (ultraLight ? 'ON' : 'off')
         + ' (source ' + ultraSync.source + ', ts ' + ultraLightTs + ')'
+        + '\n' + btnDiag
         + '\npack cards: ' + mfPackCards.length
         + '\nsettings backend: ' + mfStorageBackend()
         + '\nmain set: ' + (loadCreds().main ? 'yes' : 'no')
@@ -3413,6 +3430,22 @@ function main() {
   function disableOtherSubmitsLater() { /* placeholder: login path disables eagerly */ }
 
   function injectStyles() {
+    /* Dilemma pages ride template-overall=none, whose bare template
+       has no viewport meta: iOS then uses a ~980px layout viewport
+       and scales the whole page down, so the same 120px bar renders
+       physically much smaller than on deck pages (which carry a
+       device-width viewport). Force the same viewport everywhere so
+       CSS px mean the same thing in every state. */
+    try {
+      let meta = document.querySelector('meta[name="viewport"]');
+      if (!meta) {
+        meta = document.createElement('meta');
+        meta.setAttribute('name', 'viewport');
+        document.head.appendChild(meta);
+      }
+      meta.setAttribute('content',
+        'width=device-width, initial-scale=1, viewport-fit=cover');
+    } catch (e) { /* geometry !important below still applies */ }
     if (ultraLight) {
       document.documentElement.classList.add('mf-ultralight');
       if (document.body) document.body.classList.add('mf-ultralight');
@@ -3422,12 +3455,20 @@ function main() {
       /* ONE shared geometry for every big-button state — Answer,
          Open pack, Sell, Gift, Back, Log in: full-width, 120px,
          same font/padding, so the button never changes size. */
-      #mf-primary,#mf-pack{position:fixed!important;z-index:99999;height:120px!important;
-        min-height:120px;max-height:120px;box-sizing:border-box;margin:0!important;
+      #mf-primary,#mf-pack{position:fixed!important;z-index:99999!important;
+        height:120px!important;min-height:120px!important;max-height:120px!important;
+        box-sizing:border-box!important;margin:0!important;
         width:calc(100vw - 24px - env(safe-area-inset-left) - env(safe-area-inset-right))!important;
+        min-width:0!important;max-width:none!important;
         left:calc(12px + env(safe-area-inset-left))!important;
         right:calc(12px + env(safe-area-inset-right))!important;
-        font-size:28px;font-weight:700;border:0;border-radius:22px;padding:12px 16px;
+        font-family:-apple-system,system-ui,sans-serif!important;
+        font-size:28px!important;font-weight:700!important;line-height:1.15!important;
+        letter-spacing:normal!important;text-align:center!important;
+        white-space:nowrap!important;overflow:hidden!important;text-overflow:ellipsis!important;
+        -webkit-text-size-adjust:100%!important;text-size-adjust:100%!important;
+        appearance:none!important;-webkit-appearance:none!important;
+        border:0!important;border-radius:22px!important;padding:12px 16px!important;
         box-shadow:0 6px 24px rgba(0,0,0,.5);
         touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;
         will-change:transform}
