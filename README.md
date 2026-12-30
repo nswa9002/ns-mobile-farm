@@ -100,3 +100,7 @@ Built to the NationStates script rules:
   the real open-pack control lives.
 - **Sell/gift/junk errors:** nothing auto-retries. The status line says
   what failed; tap again to re-fetch/re-prepare.
+- **Back to queue does nothing:** tap the small **i** button under the
+  gear — it shows the session branch, queue item, and return target,
+  with a Copy button for bug reports. The top-left Back to queue is a
+  real link, so it navigates even if a script handler fails.

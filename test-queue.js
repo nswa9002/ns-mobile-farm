@@ -383,7 +383,7 @@ for (const frag of ['initPackProcessing', 'mfFaceDownControl', 'mf-pack-panel',
   'mfAssembleSellFields', '🗑 Junk', 'Sell @ ']) {
   assert(user.includes(frag), 'pack processing wiring: ' + frag);
 }
-assert(user.includes('@version      3.9.0'), 'userscript version bumped');
+assert(user.includes('@version      3.9.1'), 'userscript version bumped');
 
 /* bid badge labeling: NO automatic auction fetches (10/min rule).
    .deckcard-card-buyers is the pack-reveal badge community scripts read. */
@@ -460,7 +460,7 @@ console.log('test-queue.js: bid-badge assertions passed');
 console.log('test-queue.js: pack-processing assertions passed');
 
 /* ---- inline pack opening: toggle + literal real-button click ---- */
-assert(user.includes('@version      3.9.0'), 'userscript version bumped');
+assert(user.includes('@version      3.9.1'), 'userscript version bumped');
 /* no fetch-based opening left: no constructed open URL, no form copying,
    no retry ladder */
 for (const gone of ['mfInlineOpenUrl', 'mfPlainDeckUrl', 'mfExtractOpenPackAction',
@@ -966,9 +966,19 @@ console.log('test-queue.js: inline-sell assertions passed');
   assert.strictEqual(H.mfApplyReturn(null, 'i1').applied, false);
   /* wiring: session activation + escape on login/sell-fetch states */
   for (const frag of ['mf_active_at', 'mfBuildReturnUrl(ret, item, results)',
-    "showEscape('⬅ Back to queue', backButton(returnUrl, itemId).fn)"]) {
+    'showBackEscape()', "esc.href = href", 'mf-diag',
+    "localStorage.setItem('mf_active_at'"]) {
     assert(user.includes(frag), 'back-to-queue wiring: ' + frag);
   }
+  /* TDZ regression: state read by button handlers must be declared
+     BEFORE routing branches return, or Back throws after an issue. */
+  const declAt = user.indexOf('let mfSessionResults');
+  const routeAt = user.indexOf("mfBranch = isEnact ? 'enact' : 'loot'");
+  assert(declAt > 0 && routeAt > declAt, 'mfSessionResults declared before routing');
+  assert.strictEqual(user.split('let mfSessionResults').length - 1, 1,
+    'mfSessionResults declared exactly once');
+  assert.strictEqual(user.split('let mfDeckCards').length - 1, 1,
+    'mfDeckCards declared exactly once');
   console.log('test-queue.js: back-to-queue assertions passed');
 }
 

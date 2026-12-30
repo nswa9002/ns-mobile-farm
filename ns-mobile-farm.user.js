@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NS Mobile Farm
 // @namespace    ns-mobile-farm
-// @version      3.9.0
+// @version      3.9.1
 // @description  Touch companion for the Mobile Farm tap-through sheet: ONE huge fixed right-side button (tap or swipe up) drives everything in inline mode — Next, log in, answer, open pack, back to queue. Pack opening feels like a power-pack app: burst, cards dealt face-down one at a time, highest value first, tap to flip (rarity glow); KEEP or SELL never locked — values read from the card before flipping — sell at max(MV, standing bid) — the Sell button itself becomes Confirm — + localid, disabled with no MV/bid. Optional inline-sell mode: big bar two-tap sells/gifts pack cards by per-rarity thresholds (gift >=2x junk value default, gift beats sell), results pass back to queue. Only acts on URLs carrying mobilefarm=1. Never auto-clicks a restricted action — every login/answer/open/sell is your gesture (card flips are display-only).
 // @match        https://www.nationstates.net/*
 // @grant        GM_getValue
@@ -848,8 +848,11 @@ const params = typeof location !== 'undefined'
   ? new URLSearchParams(location.search) : new URLSearchParams();
 let mfActiveAt = 0;
 try { mfActiveAt = Number(sessionStorage.getItem('mf_active_at')) || 0; } catch (e) {}
+try { mfActiveAt = Math.max(mfActiveAt,
+  Number(localStorage.getItem('mf_active_at')) || 0); } catch (e) {}
 if (mfShouldActivate(params.has('mobilefarm'), mfActiveAt, Date.now())) {
   try { sessionStorage.setItem('mf_active_at', String(Date.now())); } catch (e) {}
+  try { localStorage.setItem('mf_active_at', String(Date.now())); } catch (e) {}
   main();
 }
 
@@ -910,6 +913,17 @@ function main() {
   const mfSleep = (ms) => new Promise(r => setTimeout(r, ms));
   let mfLastFetchAt = 0;
   let packProcessingActive = false;
+  /* Declared HERE, before routing: every branch below returns early,
+     so any let declared further down main() is still in its temporal
+     dead zone when a button handler fires. That was the back-to-queue
+     bug: backButton read mfSessionResults (declared near the sell-mode
+     code) and threw ReferenceError after an answered issue, when no
+     pack cards existed to short-circuit the check. */
+  let mfDeckCards = [], mfDeckIdx = 0;
+  let mfSellModeActive = false;
+  let mfSellState = null;
+  let mfSessionResults = null;
+  let mfBranch = 'init';
   /* Queue-item kind from the sheet (pack/deck/issue/…): a pack stop is
      guaranteed a pack, so the one button offers Open immediately. */
   const mfkind = params.get('mfkind') || safeLs('mf_kind') || '';
@@ -949,15 +963,16 @@ function main() {
        URL with no dilemma paper means we're not logged in as that nation. */
     else if (isDilemma && !hasDilemmaPaper && !isEnact) needLogin = true;
   }
-  if (needLogin && targetNation) { showLogin(targetNation); return; }
+  if (needLogin && targetNation) { mfBranch = 'login'; showLogin(targetNation); showDiag(); return; }
 
-  if (isDilemma && hasDilemmaPaper) { compactDilemma(); return; }
+  if (isDilemma && hasDilemmaPaper) { mfBranch = 'dilemma'; compactDilemma(); showDiag(); return; }
 
   /* Deck BEFORE the loot-button branch: the deck page itself carries a
      .lootboxbutton, and routing it into the result-page branch sent the
      left button to "go to deck" from the deck — the first pack never
      triggered. */
   if (isDeck) {
+    mfBranch = 'deck';
     /* INLINE (one button): the fixed RIGHT button is 🎁 Open pack and
        pressing it literally clicks the deck page's OWN open-pack
        button (scrolled into view + outlined so it is visible). The
@@ -980,7 +995,7 @@ function main() {
         revealRealOpenButton(openPack.el);
         showPrimary(mfOneButtonLabel('open-pack'), 'mf-packgold',
           () => clickRealOpenButton(targetNation));
-        showEscape('⬅ Back to queue', backButton(returnUrl, itemId).fn);
+        showBackEscape();
       } else if (packLikely) {
         showNoOpenButton(targetNation);
         showPrimary('⬅ Back to queue', 'mf-back', backButton(returnUrl, itemId).fn);
@@ -998,13 +1013,14 @@ function main() {
     } else {
       showPrimary('⬅ Back to queue', 'mf-back', backButton(returnUrl, itemId).fn);
     }
-    showGear();
+    showGear(); showDiag();
     /* Pack processing only inline; inline OFF opens and moves on. */
     if (mfShouldProcessPack(inlinePacks, sellMode)) initPackProcessing();
     return;
   }
 
   if (isEnact || lootBtn || openPack) {
+    mfBranch = isEnact ? 'enact' : 'loot';
     /* Issue answered. INLINE (one button): if a pack dropped and the
        page has its real open-pack button, the fixed RIGHT button is
        🎁 Open pack and pressing it clicks that real button. If a pack
@@ -1024,7 +1040,7 @@ function main() {
         showPrimary(mfOneButtonLabel('go-to-deck'), 'mf-packgold',
           () => { location.href = deckUrl(targetNation); });
       }
-      showEscape('⬅ Back to queue', backButton(returnUrl, itemId).fn);
+      showBackEscape();
     } else if ((lootBtn || openPack) && targetNation) {
       if (openPack) {
         revealRealOpenButton(openPack.el);
@@ -1037,7 +1053,7 @@ function main() {
       if (inlineEffective) hidePack();
       showPrimary('⬅ Back to queue', 'mf-back', backButton(returnUrl, itemId).fn);
     }
-    showGear();
+    showGear(); showDiag();
     if (mfShouldProcessPack(inlinePacks, sellMode)) initPackProcessing();
     return;
   }
@@ -1046,8 +1062,10 @@ function main() {
      carrying our params, proceed bar across the bottom as always. */
   document.querySelectorAll('a[href*="page=show_dilemma"]').forEach(carryParams);
   if (inlineEffective) hidePack();
+  mfBranch = 'other';
   showPrimary('⬅ Back to queue', 'mf-back', backButton(returnUrl, itemId).fn);
-  showGear();
+  showBackEscape();
+  showGear(); showDiag();
 
   /* ================= helpers ================= */
   function safeLs(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
@@ -1226,7 +1244,7 @@ function main() {
       hidePack();
       showPrimary(mfOneButtonLabel('open-pack'), 'mf-packgold',
         () => clickRealOpenButton(nation));
-      showEscape('⬅ Back to queue', backButton(returnUrl, itemId).fn);
+      showBackEscape();
     } else if (packBtn) {
       packBtn.disabled = false;
       packBtn.textContent = '🎁 Open pack';
@@ -1311,13 +1329,18 @@ function main() {
   }
 
   function backButton(ret, item) {
+    const href = mfBuildReturnUrl(ret, item, null);
     return {
-      label: '⬅ Back to queue', cls: 'mf-back',
+      label: '⬅ Back to queue', cls: 'mf-back', href,
       fn: () => {
-        const results = (mfPackCards.length || mfSessionResults)
-          ? mfCurrentResults() : null;
-        const u = mfBuildReturnUrl(ret, item, results);
+        let u = href;
+        try {
+          const results = (mfPackCards.length || mfSessionResults)
+            ? mfCurrentResults() : null;
+          u = mfBuildReturnUrl(ret, item, results) || href;
+        } catch (e) { /* results are a bonus; never block going back */ }
         try { sessionStorage.removeItem('mf_active_at'); } catch (e) {}
+        try { localStorage.removeItem('mf_active_at'); } catch (e) {}
         if (u) location.href = u;
         else history.back();
       },
@@ -1412,17 +1435,63 @@ function main() {
     document.body.style.paddingBottom = 'calc(156px + env(safe-area-inset-bottom))';
   }
   /* Small top-left secondary (escape / try-open) — never a thumb button. */
-  function showEscape(label, fn) {
+  function showEscape(label, fn, href) {
     let esc = document.getElementById('mf-escape');
+    const wantTag = href ? 'A' : 'BUTTON';
+    if (esc && esc.tagName !== wantTag) { esc.remove(); esc = null; }
     if (!esc) {
-      esc = document.createElement('button');
-      esc.type = 'button'; esc.id = 'mf-escape'; esc.className = 'mf-escape';
+      esc = document.createElement(wantTag.toLowerCase());
+      if (!href) esc.type = 'button';
+      esc.id = 'mf-escape'; esc.className = 'mf-escape';
       document.body.appendChild(esc);
     }
     esc.textContent = label;
     esc.style.display = '';
-    esc.onclick = fn;
+    if (href) {
+      /* Real anchor: even if every JS handler fails, the tap navigates. */
+      esc.href = href;
+      esc.onclick = (e) => { try { fn(); e.preventDefault(); }
+        catch (err) { /* let the anchor do its job */ } };
+    } else {
+      esc.onclick = fn;
+    }
     return esc;
+  }
+  function showBackEscape() {
+    const b = backButton(returnUrl, itemId);
+    return showEscape(b.label, b.fn, b.href);
+  }
+  /* Small diagnostics toggle: session state, copyable, for bug reports. */
+  function showDiag() {
+    if (document.getElementById('mf-diag')) return;
+    const btn = document.createElement('button');
+    btn.type = 'button'; btn.id = 'mf-diag'; btn.className = 'mf-diag';
+    btn.textContent = 'i'; btn.title = 'Mobile Farm diagnostics';
+    btn.addEventListener('click', () => {
+      let panel = document.getElementById('mf-diag-panel');
+      if (panel) { panel.remove(); return; }
+      let ret = '(none)';
+      try { const u = new URL(returnUrl); ret = u.host + u.pathname; } catch (e) {}
+      const text = 'Mobile Farm v3.9.1\nbranch: ' + mfBranch
+        + '\npage: ' + location.pathname
+        + '\nitem: ' + (itemId || '(none)')
+        + '\nreturn: ' + ret
+        + '\nactive: ' + (mfShouldActivate(params.has('mobilefarm'),
+            mfActiveAt, Date.now()) ? 'yes' : 'no')
+        + '\npack cards: ' + mfPackCards.length;
+      panel = document.createElement('div');
+      panel.id = 'mf-diag-panel'; panel.className = 'mf-diag-panel';
+      const pre = document.createElement('pre'); pre.textContent = text;
+      const copy = document.createElement('button');
+      copy.type = 'button'; copy.textContent = 'Copy diagnostics';
+      copy.addEventListener('click', () => {
+        if (navigator.clipboard) navigator.clipboard.writeText(text);
+        copy.textContent = 'Copied';
+      });
+      panel.appendChild(pre); panel.appendChild(copy);
+      document.body.appendChild(panel);
+    });
+    document.body.appendChild(btn);
   }
   function hideEscape() {
     const esc = document.getElementById('mf-escape');
@@ -1476,10 +1545,8 @@ function main() {
     const dismiss = document.querySelector('p.dilemmadismissbox > button');
     if (dismiss) dismiss.classList.add('mf-dismiss');
     /* Small escape hatch top-left, never near the thumb buttons: */
-    const esc = document.createElement('button');
-    esc.type = 'button'; esc.id = 'mf-escape'; esc.className = 'mf-escape'; esc.textContent = 'Skip — back to queue';
-    esc.addEventListener('click', backButton(returnUrl, itemId).fn);
-    document.body.appendChild(esc);
+    const bb = backButton(returnUrl, itemId);
+    showEscape('Skip — back to queue', bb.fn, bb.href);
     showGear();
   }
 
@@ -1764,13 +1831,13 @@ function main() {
       revealRealOpenButton(nextCtrl.el);
       showPrimary(mfOneButtonLabel('open-next-pack'), 'mf-packgold',
         () => clickRealOpenButton(targetNation));
-      showEscape('⬅ Back to queue', backButton(returnUrl, itemId).fn);
+      showBackEscape();
     } else if (!left && inlinePacks && targetNation
       && mfDeckIndicatesPacks(document.body && document.body.textContent)) {
       hidePack();
       showPrimary(mfOneButtonLabel('go-to-deck'), 'mf-packgold',
         () => { location.href = deckUrl(targetNation); });
-      showEscape('⬅ Back to queue', backButton(returnUrl, itemId).fn);
+      showBackEscape();
     } else if (!left && inlinePacks) {
       hidePack(); hideEscape();
       showPrimary('⬅ Back to queue', 'mf-back', backButton(returnUrl, itemId).fn);
@@ -1916,7 +1983,6 @@ function main() {
      next peeking behind. Tap flips it (real flip control + 3D
      animation + rarity glow/particles), then KEEP (← / button) or
      SELL (→ / button, price confirm). */
-  let mfDeckCards = [], mfDeckIdx = 0;
   function mfInitRevealDeck(cards, panel, grid, titleEl, statusEl) {
     mfDeckCards = cards; mfDeckIdx = 0;
     grid.classList.add('mf-swipe-deck');
@@ -2415,9 +2481,6 @@ function main() {
      in labeling (left in deck, counted skipped). Small top-left
      escapes: Skip card / Manual processing. Results pass back in
      the return URL (mfResults). */
-  let mfSellModeActive = false;
-  let mfSellState = null; /* {cards,titleEl,statusEl,panel,idx,phase,pending,decision} */
-  let mfSessionResults = null; /* folded results from earlier packs this stop */
   function mfResultsFromCards(cards) {
     const sum = mfPackTotals(cards || []);
     return { sold: sum.sold, gifted: sum.gifted, kept: sum.kept,
@@ -2499,7 +2562,7 @@ function main() {
         revealRealOpenButton(nextCtrl.el);
         showPrimary(mfOneButtonLabel('open-next-pack'), 'mf-packgold',
           () => clickRealOpenButton(targetNation));
-        showEscape('⬅ Back to queue', backButton(returnUrl, itemId).fn);
+        showBackEscape();
       } else {
         showPrimary('⬅ Back to queue', 'mf-back', backButton(returnUrl, itemId).fn);
       }
@@ -2522,7 +2585,7 @@ function main() {
       const b = showPrimary(st.phase === 'fetching' ? 'Fetching…' : 'Submitting…',
         'mf-packgold', () => {});
       b.disabled = true;
-      showEscape('⬅ Back to queue', backButton(returnUrl, itemId).fn);
+      showBackEscape();
     } else if (d.action === 'gift') {
       const gs = mfGiftButtonState(mainNation, loggedNation || targetNation);
       st.statusEl.textContent = gs.enabled
@@ -2755,7 +2818,7 @@ function main() {
       wrap.appendChild(note);
       document.body.appendChild(wrap);
       showPrimary('⚙ Settings', 'mf-go', showSettings);
-      showEscape('⬅ Back to queue', backButton(returnUrl, itemId).fn);
+      showBackEscape();
       return;
     }
 
@@ -2789,7 +2852,7 @@ function main() {
     form.appendChild(submit);
     wrap.appendChild(form);
     document.body.appendChild(wrap);
-    showEscape('⬅ Back to queue', backButton(returnUrl, itemId).fn);
+    showBackEscape();
     showGear();
   }
 
@@ -2949,6 +3012,11 @@ function main() {
         font-family:-apple-system,system-ui,sans-serif}
       .mf-login-title{font-size:28px;font-weight:700;margin-bottom:20px;text-align:center}
       .mf-auto{display:block;text-align:center;margin:12px;color:#9aa4bd}
+      .mf-diag{position:fixed;top:calc(64px + env(safe-area-inset-top));right:calc(10px + env(safe-area-inset-right));z-index:99999;width:40px;height:40px;border-radius:50%;border:0;background:rgba(20,30,45,.85);color:#fff;font-size:18px;font-style:italic}
+      .mf-diag-panel{position:fixed;top:calc(112px + env(safe-area-inset-top));right:calc(10px + env(safe-area-inset-right));z-index:99999;background:#101826;color:#e8f0fa;border-radius:14px;padding:14px;max-width:86vw;box-shadow:0 6px 24px rgba(0,0,0,.5)}
+      .mf-diag-panel pre{margin:0 0 10px;font-size:14px;white-space:pre-wrap}
+      .mf-diag-panel button{width:100%;min-height:48px;border-radius:10px;border:0;font-size:16px;font-weight:700}
+      a.mf-escape{text-decoration:none}
       .mf-escape{position:fixed;top:calc(10px + env(safe-area-inset-top));left:calc(10px + env(safe-area-inset-left));z-index:99999;
         background:#2a3350;color:#f2f4fa;border:0;border-radius:12px;padding:14px 16px;font-size:16px}
       /* compact dilemma: giant touch options, fluff hidden (CompactorRand, touch-sized) */
