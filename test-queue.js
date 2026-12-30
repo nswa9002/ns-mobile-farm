@@ -383,7 +383,7 @@ for (const frag of ['initPackProcessing', 'mfFaceDownControl', 'mf-pack-panel',
   'mfAssembleSellFields', '🗑 Junk', 'Sell @ ']) {
   assert(user.includes(frag), 'pack processing wiring: ' + frag);
 }
-assert(user.includes('@version      3.18.1'), 'userscript version bumped');
+assert(user.includes('@version      3.19.0'), 'userscript version bumped');
 
 /* bid badge labeling: NO automatic auction fetches (10/min rule).
    .deckcard-card-buyers is the pack-reveal badge community scripts read. */
@@ -483,7 +483,7 @@ console.log('test-queue.js: bid-badge assertions passed');
 console.log('test-queue.js: pack-processing assertions passed');
 
 /* ---- inline pack opening: toggle + literal real-button click ---- */
-assert(user.includes('@version      3.18.1'), 'userscript version bumped');
+assert(user.includes('@version      3.19.0'), 'userscript version bumped');
 /* no fetch-based opening left: no constructed open URL, no form copying,
    no retry ladder */
 for (const gone of ['mfInlineOpenUrl', 'mfPlainDeckUrl', 'mfExtractOpenPackAction',
@@ -1536,4 +1536,65 @@ console.log('test-queue.js: compact settings assertions passed');
   assert(user.includes('mfCardValueLine(card.info.rarity'),
     'rarity-first value line wired');
   console.log('test-queue.js: UI text cleanup assertions passed');
+}
+
+/* ---- captcha page (v3.19.0) ---- */
+{
+  const U9 = require('./ns-mobile-farm.user.js');
+  /* detection: Paperwork Inspection alone, or widget + Proceed */
+  assert.deepStrictEqual(
+    U9.mfCaptchaDetect({ title: 'Paperwork Inspection', text: '',
+      hasWidget: false, hasProceed: false }),
+    { detected: true, reason: 'paperwork-inspection' });
+  assert(U9.mfCaptchaDetect({ title: '', text: '... Paperwork Inspection ...',
+    hasWidget: false, hasProceed: true }).detected);
+  assert.deepStrictEqual(
+    U9.mfCaptchaDetect({ title: 'Deck', text: '', hasWidget: true, hasProceed: true }),
+    { detected: true, reason: 'captcha-widget+proceed' });
+  assert(!U9.mfCaptchaDetect({ title: 'Deck', text: '',
+    hasWidget: true, hasProceed: false }).detected, 'widget alone is not the interstitial');
+  assert(!U9.mfCaptchaDetect({ title: 'Deck', text: '',
+    hasWidget: false, hasProceed: true }).detected, 'Proceed alone is not a captcha');
+  assert(!U9.mfCaptchaDetect({}).detected);
+  /* solved signals: token / checkbox / Proceed disabled->enabled */
+  assert.deepStrictEqual(U9.mfCaptchaSolved({ tokenPresent: true }, {}),
+    { solved: true, via: 'token' });
+  assert.deepStrictEqual(U9.mfCaptchaSolved({ checkboxChecked: true }, {}),
+    { solved: true, via: 'checkbox' });
+  assert.deepStrictEqual(
+    U9.mfCaptchaSolved({ proceedFound: true, proceedDisabled: false },
+      { proceedDisabled: true }),
+    { solved: true, via: 'proceed-enabled' });
+  /* Proceed enabled from load is NOT proof — bar stays locked */
+  assert(!U9.mfCaptchaSolved({ proceedFound: true, proceedDisabled: false },
+    { proceedDisabled: false }).solved);
+  assert(!U9.mfCaptchaSolved({ proceedFound: true, proceedDisabled: true },
+    { proceedDisabled: true }).solved);
+  assert(!U9.mfCaptchaSolved({}, {}).solved);
+  /* Proceed picking: captcha form first, then submit; ours/hidden/forms out */
+  const cands = [
+    { tag: 'INPUT', type: 'submit', value: 'Proceed', text: '' },
+    { tag: 'BUTTON', type: 'button', text: 'Proceed', formHasCaptcha: true },
+    { tag: 'BUTTON', type: 'submit', text: 'Proceed', isOurs: true },
+    { tag: 'FORM', text: 'Proceed' },
+    { tag: 'BUTTON', type: 'submit', text: 'Proceed now', hidden: true },
+    { tag: 'A', text: 'Proceed to deck' },
+  ];
+  assert.strictEqual(U9.mfPickProceed(cands), cands[1], 'captcha-form Proceed wins');
+  assert.strictEqual(U9.mfPickProceed(cands.slice(0, 1)), cands[0]);
+  assert.strictEqual(U9.mfPickProceed([{ tag: 'BUTTON', text: 'Answer' }]), null);
+  assert.strictEqual(U9.mfPickProceed([]), null);
+  /* wiring: branch before login, locked bar, poll+observe, diag */
+  for (const frag of ['function detectCaptchaPage()', 'function showCaptcha(page)',
+    "mfBranch = 'captcha'", '🔒 Complete captcha above', "'mf-locked'",
+    "showPrimary('▶ Proceed', 'mf-go', proceedTap)",
+    'setInterval(check, 400)', 'new MutationObserver(check)',
+    'h-captcha-response', 'g-recaptcha-response',
+    'captcha: ', 'token present: ', 'proceed found: ',
+    'carryParams(ctrl)', 'ctrl.click()']) {
+    assert(user.includes(frag), 'captcha wiring: ' + frag);
+  }
+  assert(user.indexOf("mfBranch = 'captcha'")
+    < user.indexOf("mfBranch = 'login'"), 'captcha branch routes before login');
+  console.log('test-queue.js: captcha assertions passed');
 }

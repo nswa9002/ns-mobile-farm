@@ -141,6 +141,19 @@ swipe up on it.
    sheet's URL parameters across a form submit or redirect, the
    userscript keeps the session active for two hours so the flow
    buttons (including Back to queue) still appear.
+6. **Captcha ("Paperwork Inspection"):** if NationStates interposes
+   a captcha page, the big bar locks as **🔒 Complete captcha
+   above** (greyed, taps do nothing) and the captcha is scrolled
+   into view. Solve it yourself — the tool never solves or bypasses
+   a captcha. Once solved (response token present, captcha checkbox
+   checked, or the page's Proceed button enabling), the bar unlocks
+   as **▶ Proceed**; your tap clicks the page's own Proceed control
+   as-is, markers/session/chain carried across, and the flow resumes
+   at the next stop. The small **⬅ Back to queue** escape stays
+   available while locked. Proceed merely being enabled from page
+   load does not unlock the bar (it may always be enabled, with the
+   captcha checked server-side) — if no completion signal is ever
+   seen, the page's own Proceed button remains tappable directly.
 
 ## Rules compliance
 
@@ -163,6 +176,9 @@ Built to the NationStates script rules:
   still shows backwards, tap **i** and copy the diagnostics: the
   flip section lists the first card's classes/transform before and
   after forcing, which shows what the real markup needs.
+- Captchas are never solved, bypassed, or auto-submitted: the bar
+  locks until you solve one, and Proceed is your tap on the page's
+  own control.
 - Actions are sequential (simultaneity rule): buttons lock while one
   is in flight.
 - Tool-crafted requests identify the tool (`script=` + `userclick=`).
@@ -187,6 +203,11 @@ Built to the NationStates script rules:
   (and kept/junked) cards weren't being marked processed, so the
   pack never completed. After the last card the bar becomes
   Next puppet / Back to queue.
+- **Bar stays locked on a captcha page:** it unlocks on a solved
+  signal (token/checkbox/Proceed enabling). If it never unlocks,
+  tap the page's own Proceed button directly, then tap **i** and
+  copy the diagnostics — the captcha line shows what was detected
+  (token present / Proceed found / solved).
 - **Back to queue does nothing:** tap the small **i** button under the
   gear — it shows the session branch, queue item, and return target,
   with a Copy button for bug reports. The top-left Back to queue is a

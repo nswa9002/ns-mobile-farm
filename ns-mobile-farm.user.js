@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         NS Mobile Farm
 // @namespace    ns-mobile-farm
-// @version      3.18.1
-// @description  Touch companion for the Mobile Farm tap-through sheet: ONE huge fixed right-side button (tap or swipe up) drives everything in inline mode — Next, log in, answer, open pack, back to queue. Pack opening feels like a power-pack app: burst, cards dealt one at a time, highest value first, auto-flipped face-up as shown (toggleable, rarity glow); KEEP or SELL never locked — values read from the card before flipping — sell at the standing bid price only when bid >= MV (bid below MV never sells — gift rules or skip; manual Sell disabled) — the Sell button itself becomes Confirm — + localid, disabled with no MV/bid. Optional inline-sell mode: big bar two-tap sells and one-tap gifts pack cards by per-rarity thresholds (gift when value is over 1.00 by default, legendaries always gift, gift beats sell; bid below MV never sells), results pass back to queue. Skip-queue-between-puppets (default on): after a stop finishes the bar goes straight to the next puppet in the chain, Back to queue stays as the small escape; gift is API c=giftcard prepare+execute in one tap, no page form. Only acts on URLs carrying mobilefarm=1. Never auto-clicks a restricted action — every login/answer/open/sell is your gesture (card flips are display-only; auto-flip removes the page's "flipped" class (flipped+ready = back showing; ready alone = face showing) in the DOM, display-only, no clicks or requests).
+// @version      3.19.0
+// @description  Touch companion for the Mobile Farm tap-through sheet: ONE huge fixed right-side button (tap or swipe up) drives everything in inline mode — Next, log in, answer, open pack, back to queue. Pack opening feels like a power-pack app: burst, cards dealt one at a time, highest value first, auto-flipped face-up as shown (toggleable, rarity glow); KEEP or SELL never locked — values read from the card before flipping — sell at the standing bid price only when bid >= MV (bid below MV never sells — gift rules or skip; manual Sell disabled) — the Sell button itself becomes Confirm — + localid, disabled with no MV/bid. Optional inline-sell mode: big bar two-tap sells and one-tap gifts pack cards by per-rarity thresholds (gift when value is over 1.00 by default, legendaries always gift, gift beats sell; bid below MV never sells), results pass back to queue. Captcha ("Paperwork Inspection") pages lock the big bar until you solve the captcha yourself, then the bar becomes Proceed and clicks the page's own Proceed control — never solved or bypassed for you. Skip-queue-between-puppets (default on): after a stop finishes the bar goes straight to the next puppet in the chain, Back to queue stays as the small escape; gift is API c=giftcard prepare+execute in one tap, no page form. Only acts on URLs carrying mobilefarm=1. Never auto-clicks a restricted action — every login/answer/open/sell is your gesture (card flips are display-only; auto-flip removes the page's "flipped" class (flipped+ready = back showing; ready alone = face showing) in the DOM, display-only, no clicks or requests).
 // @match        https://www.nationstates.net/*
 // @grant        GM_getValue
 // @grant        GM_setValue
@@ -473,6 +473,56 @@ function mfCountDeckCards(html) {
 function mfLooksLikeLogin(html) {
   const s = String(html || '');
   return /id=["']loggedout["']/.test(s) || /name=["']logging_in["']/.test(s);
+}
+
+/* ---- captcha ("Paperwork Inspection") helpers (pure, unit-tested) ----
+   NationStates sometimes interposes a captcha page with a Proceed
+   button. We never solve or bypass it: the big bar locks until the
+   user solves it, then becomes Proceed and clicks the page's own
+   Proceed control. Detection/solved decisions are pure over plain
+   signal descriptors gathered from the DOM. */
+function mfCaptchaDetect(sig) {
+  const o = sig || {};
+  const paperwork = /paperwork\s+inspection/i.test(
+    String(o.title || '') + '\n' + String(o.text || ''));
+  if (paperwork) return { detected: true, reason: 'paperwork-inspection' };
+  if (o.hasWidget && o.hasProceed) {
+    return { detected: true, reason: 'captcha-widget+proceed' };
+  }
+  return { detected: false, reason: '' };
+}
+/* Solved only on a real completion signal: a non-empty captcha
+   response token, a checked captcha checkbox, or the Proceed
+   control transitioning disabled -> enabled. Proceed merely being
+   enabled from page load is NOT proof (it may always be enabled,
+   with the captcha validated server-side) — unlocking on that
+   would defeat the lock. If no signal ever fires, the page's own
+   Proceed stays tappable and Back to queue stays available. */
+function mfCaptchaSolved(sig, initial) {
+  const o = sig || {}, i = initial || {};
+  if (o.tokenPresent) return { solved: true, via: 'token' };
+  if (o.checkboxChecked) return { solved: true, via: 'checkbox' };
+  if (o.proceedFound && !o.proceedDisabled && i.proceedDisabled) {
+    return { solved: true, via: 'proceed-enabled' };
+  }
+  return { solved: false, via: '' };
+}
+/* Pick the page's own Proceed control from plain descriptors
+   (gatherOpenCandidates shape + formHasCaptcha). Disabled controls
+   are eligible — a disabled Proceed is itself a lock signal.
+   Prefers a Proceed inside the captcha form, then a submit. */
+function mfPickProceed(cands) {
+  const label = (c) => String(c.text || '').trim()
+    || String(c.value || '').trim();
+  const list = (cands || []).filter(c => c && !c.isOurs && !c.hidden
+    && c.tag !== 'FORM'
+    && (c.tag !== 'INPUT' || ['submit', 'button', 'image'].includes(
+      String(c.type || 'submit').toLowerCase()))
+    && /^proceed\b/i.test(label(c)));
+  if (!list.length) return null;
+  const rank = (c) => (c.formHasCaptcha ? 0 : 2)
+    + (String(c.type || '').toLowerCase() === 'submit' ? 0 : 1);
+  return list.slice().sort((a, b) => rank(a) - rank(b))[0];
 }
 /* Card value for sorting: the higher of the standing bid (from the
    badge) and market value — what the card is actually worth to
@@ -1148,7 +1198,7 @@ if (typeof module !== 'undefined' && module.exports) {
     mfCanonNationName, mfCountPackCards, mfStripHtmlText,
     mfControlsDiagnostics, mfOneButtonState, mfOneButtonLabel,
     mfResolveInlinePref, mfCountDeckCards,
-    mfLooksLikeLogin,
+    mfLooksLikeLogin, mfCaptchaDetect, mfCaptchaSolved, mfPickProceed,
     mfCardValue, mfSortCardsByValue, mfPickCardName,
     mfRarityTier, mfRarityLabel, mfCardValueLine, mfFlipTransition, mfAutoFlipDecision, mfAutoFlipKey,
     mfFlipClassPlan, mfFlipStylePlan, mfFlipNeedsFix, mfPackSummary, mfSortCardsForReveal,
@@ -1298,7 +1348,8 @@ function main() {
     }
   } catch (e) { /* chain is an optimization; back-to-queue still works */ }
   let mfAutoFlippedIds = new Set(); /* per pack: never re-flip */
-  let mfFlipDiag = ''; /* first card classes/transform before/after DOM flip */
+  let mfFlipDiag = '';
+  let mfCaptchaInfo = null; /* captcha branch state for diagnostics */ /* first card classes/transform before/after DOM flip */
   let mfBranch = 'init';
   /* Queue-item kind from the sheet (pack/deck/issue/…): a pack stop is
      guaranteed a pack, so the one button offers Open immediately. */
@@ -1339,6 +1390,17 @@ function main() {
        URL with no dilemma paper means we're not logged in as that nation. */
     else if (isDilemma && !hasDilemmaPaper && !isEnact) needLogin = true;
   }
+  /* Captcha interstitial ("Paperwork Inspection") wins over every
+     other branch: whatever stop we were heading to, the captcha must
+     be solved by the user first. The bar locks until then. */
+  const captchaPage = detectCaptchaPage();
+  if (captchaPage.detected) {
+    mfBranch = 'captcha';
+    showCaptcha(captchaPage);
+    showGear(); showDiag();
+    return;
+  }
+
   if (needLogin && targetNation) { mfBranch = 'login'; showLogin(targetNation); showDiag(); return; }
 
   if (isDilemma && hasDilemmaPaper) { mfBranch = 'dilemma'; compactDilemma(); showDiag(); return; }
@@ -1953,7 +2015,7 @@ function main() {
           + ' dpr ' + window.devicePixelRatio
           + '\nviewport meta: ' + (meta ? meta.getAttribute('content') : '(missing)');
       } catch (e) { /* diagnostics only */ }
-      const text = 'Mobile Farm v3.18.1\nbranch: ' + mfBranch
+      const text = 'Mobile Farm v3.19.0\nbranch: ' + mfBranch
         + '\npage: ' + location.pathname
         + '\nitem: ' + (itemId || '(none)')
         + '\nreturn: ' + ret
@@ -1970,6 +2032,13 @@ function main() {
         + ' chain ' + mfChainItems.length + ' done-chain '
         + mfDoneChainPrior.length
         + '\n' + btnDiag
+        + '\ncaptcha: ' + (mfCaptchaInfo
+            ? 'detected (' + mfCaptchaInfo.reason + ')'
+              + ' token present: ' + (mfCaptchaInfo.tokenPresent ? 'yes' : 'no')
+              + ' proceed found: ' + (mfCaptchaInfo.proceedFound ? 'yes' : 'no')
+              + ' solved: ' + (mfCaptchaInfo.solved
+                  ? 'yes (' + mfCaptchaInfo.via + ')' : 'no')
+            : 'no')
         + '\npack cards: ' + mfPackCards.length
         + '\nsettings backend: ' + mfStorageBackend()
         + '\nmain set: ' + (loadCreds().main ? 'yes' : 'no')
@@ -2039,6 +2108,174 @@ function main() {
       hidden.type = 'hidden'; hidden.name = 'template'; hidden.value = 'none';
       targetForm.appendChild(hidden);
     }
+  }
+
+
+  /* ---- captcha page ("Paperwork Inspection") ----
+     Detect, lock the big bar, watch for the user solving it, then
+     unlock as Proceed. Never solves/bypasses: no token is read
+     beyond presence, nothing is auto-clicked — Proceed fires only
+     on the user's tap, clicking the page's own control as-is. */
+  function findProceedControl() {
+    const cands = gatherOpenCandidates();
+    cands.forEach(c => {
+      const form = c.el.closest && c.el.closest('form');
+      c.formHasCaptcha = !!(form && form.querySelector(
+        '.h-captcha, .g-recaptcha, [data-sitekey], '
+        + 'textarea[name="h-captcha-response"], '
+        + 'textarea[name="g-recaptcha-response"], '
+        + 'iframe[src*="hcaptcha"], iframe[src*="recaptcha"]'));
+    });
+    const picked = mfPickProceed(cands);
+    return picked ? picked.el : null;
+  }
+  function captchaWidgetEl() {
+    return document.querySelector(
+      '.h-captcha, .g-recaptcha, [data-sitekey], '
+      + 'iframe[src*="hcaptcha"], iframe[src*="recaptcha"], '
+      + 'textarea[name="h-captcha-response"], '
+      + 'textarea[name="g-recaptcha-response"]');
+  }
+  function gatherCaptchaSignals() {
+    const proceedEl = findProceedControl();
+    let tokenPresent = false, tokenFieldPresent = false;
+    document.querySelectorAll(
+      'textarea[name="h-captcha-response"], input[name="h-captcha-response"], '
+      + 'textarea[name="g-recaptcha-response"], input[name="g-recaptcha-response"]'
+    ).forEach(el => {
+      tokenFieldPresent = true;
+      if (String(el.value || '').trim()) tokenPresent = true;
+    });
+    document.querySelectorAll(
+      '[data-hcaptcha-response], [data-recaptcha-response]'
+    ).forEach(el => {
+      tokenFieldPresent = true;
+      const v = el.getAttribute('data-hcaptcha-response')
+        || el.getAttribute('data-recaptcha-response') || '';
+      if (String(v).trim()) tokenPresent = true;
+    });
+    /* Only captcha-ish checkboxes count (an autologin checkbox must
+       never unlock): inside the Proceed form, or captcha/human named. */
+    let checkboxPresent = false, checkboxChecked = false;
+    const proceedForm = proceedEl && proceedEl.closest
+      ? proceedEl.closest('form') : null;
+    document.querySelectorAll(
+      'input[type="checkbox"], [role="checkbox"]').forEach(el => {
+      const attrs = ((el.id || '') + ' ' + (el.getAttribute('name') || '')
+        + ' ' + (typeof el.className === 'string' ? el.className : ''));
+      const inForm = !!(proceedForm && proceedForm.contains(el));
+      if (!inForm && !/(captcha|robot|human)/i.test(attrs)) return;
+      checkboxPresent = true;
+      if (el.checked || el.getAttribute('aria-checked') === 'true') {
+        checkboxChecked = true;
+      }
+    });
+    return {
+      proceedEl,
+      tokenPresent, tokenFieldPresent,
+      checkboxPresent, checkboxChecked,
+      proceedFound: !!proceedEl,
+      proceedDisabled: !!(proceedEl && proceedEl.disabled),
+    };
+  }
+  function detectCaptchaPage() {
+    /* Cheap gate first: no Paperwork text and no widget means no
+       captcha page, without scanning every control on normal pages. */
+    const title = document.title || '';
+    const text = document.body ? document.body.textContent : '';
+    const hasWidget = !!captchaWidgetEl();
+    if (!hasWidget
+        && !/paperwork\s+inspection/i.test(title + '\n' + text)) {
+      return { detected: false, reason: '', signals: null };
+    }
+    const sig = gatherCaptchaSignals();
+    const det = mfCaptchaDetect({
+      title, text, hasWidget, hasProceed: sig.proceedFound,
+    });
+    return { detected: det.detected, reason: det.reason, signals: sig };
+  }
+  function showCaptcha(page) {
+    hidePack();
+    showBackEscape(); /* escape stays available while locked */
+    const initial = page.signals || gatherCaptchaSignals();
+    let unlocked = false, proceeded = false;
+    mfCaptchaInfo = {
+      reason: page.reason,
+      tokenPresent: !!initial.tokenPresent,
+      proceedFound: !!initial.proceedFound,
+      solved: false, via: '',
+    };
+    const lockBar = () => {
+      const b = showPrimary('🔒 Complete captcha above', 'mf-locked', () => {});
+      b.disabled = true;
+      showBackEscape();
+      return b;
+    };
+    lockBar();
+    /* Bring the captcha into view, clear of the fixed bar. */
+    const widget = captchaWidgetEl() || initial.proceedEl;
+    if (widget) {
+      try { widget.scrollIntoView({ block: 'center', inline: 'center' }); }
+      catch (e) { /* optional */ }
+    }
+    const proceedTap = () => {
+      if (proceeded) return;
+      const ctrl = findProceedControl();
+      if (!ctrl || ctrl.disabled) { check(); return; }
+      proceeded = true;
+      const b = showPrimary('▶ Proceeding…', 'mf-go', () => {});
+      b.disabled = true;
+      /* Carry our markers onto the form/link so the landing page
+         stays in the flow (session/chain state also in storage);
+         the captcha token field itself is untouched. */
+      try { carryParams(ctrl); } catch (e) { /* click anyway */ }
+      try {
+        ctrl.click();
+        /* A type=button Proceed whose click does nothing: submit its
+           own form as-is, once, from this same tap. */
+        const form = ctrl.closest && ctrl.closest('form');
+        if (form && String(ctrl.type || '').toLowerCase() === 'button') {
+          if (form.requestSubmit) form.requestSubmit();
+          else form.submit();
+        }
+      } catch (e) {
+        proceeded = false;
+        const b2 = showPrimary('▶ Proceed', 'mf-go', proceedTap);
+        b2.disabled = false;
+        showBackEscape();
+      }
+    };
+    const check = () => {
+      if (unlocked) return;
+      const sig = gatherCaptchaSignals();
+      const res = mfCaptchaSolved(sig, initial);
+      mfCaptchaInfo = {
+        reason: page.reason,
+        tokenPresent: !!sig.tokenPresent,
+        proceedFound: !!sig.proceedFound,
+        solved: res.solved, via: res.via,
+      };
+      if (res.solved && sig.proceedFound) {
+        unlocked = true;
+        clearInterval(timer);
+        if (observer) observer.disconnect();
+        showPrimary('▶ Proceed', 'mf-go', proceedTap);
+        showBackEscape();
+      }
+    };
+    /* Token value changes may fire no DOM mutation (property set by
+       the widget), so poll as well as observe. */
+    const timer = setInterval(check, 400);
+    let observer = null;
+    try {
+      observer = new MutationObserver(check);
+      observer.observe(document.body, {
+        subtree: true, childList: true, attributes: true,
+        attributeFilter: ['disabled', 'class', 'value', 'aria-checked',
+          'data-hcaptcha-response', 'data-recaptcha-response'],
+      });
+    } catch (e) { observer = null; /* interval still watches */ }
+    check(); /* already solved on load (e.g. token carried over) */
   }
 
   function compactDilemma() {
@@ -3705,6 +3942,9 @@ function main() {
       #mf-primary.mf-back{background:#2b8fe0;color:#04182b}
       #mf-primary.mf-go{background:#37c978;color:#06240f}
       #mf-primary.mf-packgold{background:#e0a02b;color:#2b1a02}
+      #mf-primary.mf-locked{background:#4a4f5a;color:#d7dbe3;box-shadow:none;opacity:.92}
+      #mf-primary.mf-locked::after{content:"solve the captcha above — this unlocks"}
+      html.mf-ultralight #mf-primary.mf-locked{background:#333842;color:#d7dbe3}
       .mf-real-open{outline:5px solid #e0a02b!important;outline-offset:3px;
         scroll-margin-top:40vh;scroll-margin-bottom:40vh;position:relative;z-index:1}
       .mf-diag{white-space:pre-wrap;word-break:break-word;background:#0d1119;color:#ffd479;
