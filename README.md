@@ -114,9 +114,13 @@ Two pieces:
      page's own card element exactly as the page renders it — no
      overlay of ours. A tap reaches that element as a normal user
      tap and the page flips it; we watch the element for the reveal
-     (1.5s) before unlocking Keep/Sell. If nothing changes, the
-     status line shows the card's classes before/after for
-     diagnosis — screenshot it) with a 3D flip, holo shine sweep, and a
+     and unlock Keep/Sell on any change — or 900ms after the tap,
+     whichever comes first (v3.2.1: the page's flip can leave the
+     DOM byte-identical, so buttons never stay locked after a flip
+     tap; MV/bid badges are re-read at unlock, and if they still
+     can't be read Keep unlocks anyway, Sell shows can't-sell, and
+     the status line shows the card's classes for diagnosis) with a
+     3D flip, holo shine sweep, and a
      **rarity-colored glow + confetti** on bigger pulls (rare and up;
      legendary/epic get the full celebration). Then exactly **two
      options**:

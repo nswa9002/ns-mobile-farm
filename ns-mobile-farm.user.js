@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NS Mobile Farm
 // @namespace    mobilefarm.9003
-// @version      3.2.0
+// @version      3.2.1
 // @description  Touch companion for the Mobile Farm tap-through sheet: ONE huge fixed right-side button (tap or swipe up) drives everything in inline mode — Next, log in, answer, open pack, back to queue. Pack opening feels like a power-pack app: burst, cards dealt face-down one at a time, tap to flip (rarity glow), then KEEP or SELL — sell at max(MV, standing bid) with price confirm + localid, disabled with no MV/bid. Only acts on URLs carrying mobilefarm=1. Never auto-clicks a restricted action — every login/answer/open/sell is your gesture (card flips are display-only).
 // @match        https://www.nationstates.net/*
 // @grant        GM_getValue
@@ -623,7 +623,26 @@ function mfRevealDetected(before, after) {
   if (before.faceDown && !after.faceDown) return true;
   if (before.classes !== after.classes) return true;
   if (before.text !== after.text) return true;
+  if (!before.readable && after.readable) return true;
   return false;
+}
+/* Unlock decision (v3.2.1): Keep/Sell must NEVER stay locked after a
+   flip tap. The page flips its card with a CSS transform that may
+   leave classes/text/badges byte-identical in the DOM (they were
+   there all along, just face-down), so detection can legitimately
+   see nothing. Unlock on ANY detection signal, or once 900ms have
+   passed since the tap with the card still present — trust the tap.
+   Diagnostic only when nothing was detected AND badges are still
+   unreadable; even then Keep unlocks (Sell shows can't-sell). */
+const MF_REVEAL_FALLBACK_MS = 900;
+function mfRevealUnlock(before, after, elapsedMs) {
+  const detected = mfRevealDetected(before, after);
+  const timedOut = (elapsedMs || 0) >= MF_REVEAL_FALLBACK_MS;
+  return {
+    unlock: detected || timedOut,
+    detected,
+    diagnostic: !detected && timedOut && !(after && after.readable),
+  };
 }
 /* Inline OFF = open the pack and move right on: never process.
    Processing (flip deck / Keep-Sell) only ever runs inline. */
@@ -656,7 +675,8 @@ if (typeof module !== 'undefined' && module.exports) {
     mfLooksLikeLogin,
     mfCardValue, mfSortCardsByValue, mfPickCardName,
     mfRarityTier, mfFlipTransition, mfPackSummary, mfSortCardsForReveal,
-    MF_CARD_SWIPE_PX, mfSwipeDirection, mfSwipeAction, mfIsTap, mfRevealDetected, mfShouldProcessPack,
+    MF_CARD_SWIPE_PX, mfSwipeDirection, mfSwipeAction, mfIsTap, mfRevealDetected,
+    MF_REVEAL_FALLBACK_MS, mfRevealUnlock, mfShouldProcessPack,
     mfDeckNextIndex, mfDeckProgress,
   };
 }
@@ -1685,8 +1705,11 @@ function main() {
      force-reveal surgery. A tap on the card reaches the page exactly
      as a user tap would (we don't capture/intercept it); a tap on
      our stage/bar dispatches a click on the page's flip target.
-     Then we WATCH the container (MutationObserver + poll, 1.5s) for
-     the page to reveal it; only then Keep/Sell unlock. */
+     Then we WATCH the container (MutationObserver + poll) for the
+     page to reveal it — but Keep/Sell unlock on any detection
+     signal OR 900ms after the tap, whichever first (v3.2.1: the
+     page's flip can leave the DOM byte-identical, and buttons must
+     never stay locked after a flip tap). */
   function mfFlipTarget(container) {
     const specific = mfFaceDownControl(container);
     if (specific && specific !== container) return specific;
@@ -1694,10 +1717,14 @@ function main() {
   }
   function mfCardSnapshot(container) {
     const nodes = [container, ...container.querySelectorAll('*')];
+    const info = mfCardInfo(container);
     return {
       classes: nodes.map(n => String(n.className || '')).join('|'),
       text: (container.textContent || '').replace(/\s+/g, ' ').trim(),
       faceDown: !!mfFaceDownControl(container),
+      /* Name/MV/bid readable in the DOM right now. */
+      readable: (info.name && info.name !== 'Card') || info.mvNum != null
+        || (info.badge && (info.badge.kind === 'amount' || info.badge.kind === 'presence')),
     };
   }
   function mfFlipCardUp(card, titleEl, statusEl, naturalTap) {
@@ -1711,23 +1738,16 @@ function main() {
       const target = mfFlipTarget(card.container);
       try { target.click(); } catch (e) { /* page handles it */ }
     }
+    const startedAt = Date.now();
     let done = false;
-    const finish = (revealed) => {
+    const finish = (diagnostic) => {
       if (done) return; done = true;
       observer.disconnect(); clearInterval(poll); clearTimeout(timer);
       card.row.classList.remove('mf-flipping');
-      if (!revealed) {
-        card.flipState = mfFlipTransition(card.flipState, 'reset');
-        const after = mfCardSnapshot(card.container);
-        if (statusEl) statusEl.textContent =
-          'Tap did not flip this card — tap the card itself again. ' +
-          'Classes before: ' + (before.classes.split('|')[0] || '(none)') +
-          ' · after: ' + (after.classes.split('|')[0] || '(none)') +
-          ' — screenshot this if it keeps happening.';
-        if (titleEl) mfUpdatePackTitle(mfDeckCards, titleEl);
-        return;
-      }
+      /* Always unlock: flipState faceup first so Keep renders enabled;
+         Sell re-reads badges and shows can't-sell if unreadable. */
       card.flipState = mfFlipTransition(card.flipState, 'revealed');
+      if (card.flipState !== 'faceup') card.flipState = 'faceup';
       card.row.classList.add('mf-faceup');
       const fresh = mfCardInfo(card.container);
       if (!fresh.name || fresh.name === 'Card') fresh.name = card.info.name;
@@ -1740,7 +1760,15 @@ function main() {
         mfParticles(card.row.querySelector('.mf-card-stage'),
           tier.celebration * 14, tier.color);
       }
-      if (tier.celebration >= 2) {
+      if (diagnostic && statusEl) {
+        const after = mfCardSnapshot(card.container);
+        statusEl.textContent =
+          'Card flipped but its name/MV/bid could not be read — Keep is ' +
+          'unlocked, Sell needs a readable MV/bid. Classes before: ' +
+          (before.classes.split('|')[0] || '(none)') + ' · after: ' +
+          (after.classes.split('|')[0] || '(none)') +
+          ' — screenshot this if Sell should have a price.';
+      } else if (tier.celebration >= 2) {
         mfVibrate(tier.celebration >= 3 ? [60, 50, 60, 50, 140] : [35, 45, 35]);
         if (statusEl) statusEl.textContent =
           (tier.label ? tier.label + '! ' : '') + fresh.name +
@@ -1749,13 +1777,15 @@ function main() {
       if (titleEl) mfUpdatePackTitle(mfDeckCards, titleEl);
     };
     const check = () => {
-      if (mfRevealDetected(before, mfCardSnapshot(card.container))) finish(true);
+      const verdict = mfRevealUnlock(before, mfCardSnapshot(card.container),
+        Date.now() - startedAt);
+      if (verdict.unlock) finish(verdict.diagnostic);
     };
     const observer = new MutationObserver(check);
     observer.observe(card.container,
       { subtree: true, attributes: true, childList: true, characterData: true });
     const poll = setInterval(check, 100);
-    const timer = setTimeout(() => { check(); finish(false); }, 1500);
+    const timer = setTimeout(check, MF_REVEAL_FALLBACK_MS + 50);
     check();
   }
   function mfAttachCardSwipe(card, cards, titleEl, statusEl) {
@@ -1809,10 +1839,11 @@ function main() {
     el.addEventListener('pointerup', async (e) => {
       if (!start || e.pointerId !== start.id) return;
       const dx = e.clientX - start.x, dy = e.clientY - start.y, ms = Date.now() - start.t;
+      const onCard = start.onCard;
       start = null;
       if (mfBusy || card.state !== 'open') { reset(); return; }
       if (card.flipState === 'facedown') {
-        if (mfIsTap(dx, dy, ms)) mfFlipCardUp(card, titleEl, statusEl, start.onCard);
+        if (mfIsTap(dx, dy, ms)) mfFlipCardUp(card, titleEl, statusEl, onCard);
         else reset(); /* a swipe/drag on a face-down card is not a flip tap */
         return;
       }
