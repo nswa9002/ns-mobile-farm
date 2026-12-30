@@ -383,7 +383,7 @@ for (const frag of ['initPackProcessing', 'mfFaceDownControl', 'mf-pack-panel',
   'mfAssembleSellFields', '🗑 Junk', 'Sell @ ']) {
   assert(user.includes(frag), 'pack processing wiring: ' + frag);
 }
-assert(user.includes('@version      3.9.2'), 'userscript version bumped');
+assert(user.includes('@version      3.9.3'), 'userscript version bumped');
 
 /* bid badge labeling: NO automatic auction fetches (10/min rule).
    .deckcard-card-buyers is the pack-reveal badge community scripts read. */
@@ -460,7 +460,7 @@ console.log('test-queue.js: bid-badge assertions passed');
 console.log('test-queue.js: pack-processing assertions passed');
 
 /* ---- inline pack opening: toggle + literal real-button click ---- */
-assert(user.includes('@version      3.9.2'), 'userscript version bumped');
+assert(user.includes('@version      3.9.3'), 'userscript version bumped');
 /* no fetch-based opening left: no constructed open URL, no form copying,
    no retry ladder */
 for (const gone of ['mfInlineOpenUrl', 'mfPlainDeckUrl', 'mfExtractOpenPackAction',
@@ -991,3 +991,42 @@ for (const frag of ['mf-modal-head', 'mf-modal-body', 'mf-modal-foot', 'mf-set-x
 assert(!user.includes('Enter the same password here and in the sheet: the sheet uses'),
   'long settings text removed');
 console.log('test-queue.js: compact settings assertions passed');
+
+/* ---- settings persistence: dual-backend, newest wins, no clobber ---- */
+{
+  const U3 = require(path.join(__dirname, 'ns-mobile-farm.user.js'));
+  /* round-trip both backends with mock storage */
+  const gm = {}, ls = {};
+  const write = (store, k, data, t) => { store[k] = U3.mfWrapStored(data, t); };
+  write(gm, 'mf_creds', { main: 'old_main', shared: 'x', overrides: {} }, 100);
+  write(ls, 'mf_creds', { main: 'new_main', shared: 'y', overrides: {} }, 200);
+  assert.strictEqual(U3.mfPickStored(gm.mf_creds, ls.mf_creds).main, 'new_main',
+    'fresh localStorage beats stale GM (async GM write lost on reload)');
+  write(gm, 'mf_creds', { main: 'gm_newer', shared: 'z', overrides: {} }, 300);
+  assert.strictEqual(U3.mfPickStored(gm.mf_creds, ls.mf_creds).main, 'gm_newer');
+  assert.strictEqual(U3.mfPickStored(null, ls.mf_creds).main, 'new_main');
+  assert.strictEqual(U3.mfPickStored(gm.mf_creds, null).main, 'gm_newer');
+  assert.strictEqual(U3.mfPickStored(null, null), null);
+  assert.strictEqual(U3.mfPickStored('not json', ls.mf_creds).main, 'new_main');
+  /* legacy unwrapped values count as t=0 and lose to any wrapped save */
+  assert.strictEqual(U3.mfPickStored(JSON.stringify({ main: 'legacy' }), ls.mf_creds).main, 'new_main');
+  assert.strictEqual(U3.mfPickStored(JSON.stringify({ main: 'legacy' }), null).main, 'legacy');
+  /* empty sheet params must not clobber: strip removes sync params only */
+  const stripped = U3.mfStripSyncParams(
+    'https://www.nationstates.net/page=deck/nation=a/?mobilefarm=1&mfInline=1&mfSwipe=0&mfSellMode=1&mfSellCfg=abc&mfmain=old&mfitem=i1&mfreturn=https%3A%2F%2Fexample.com%2F');
+  const q = new URL(stripped).searchParams;
+  for (const k of ['mfInline', 'mfSwipe', 'mfSellMode', 'mfSellCfg', 'mfmain']) {
+    assert.strictEqual(q.has(k), false, 'stripped ' + k);
+  }
+  assert.strictEqual(q.get('mobilefarm'), '1');
+  assert.strictEqual(q.get('mfitem'), 'i1');
+  assert.strictEqual(q.get('mfreturn'), 'https://example.com/');
+  assert.strictEqual(U3.mfStripSyncParams('not a url'), 'not a url');
+  /* wiring: verified save, feedback, backend diag (booleans only) */
+  for (const frag of ['mfStoreBoth', 'Saved \\u2713', 'Save failed',
+    'mfStripSyncParams(location.href)', 'settings backend: ',
+    'password set: ', 'saved \\u2713']) {
+    assert(user.includes(frag), 'settings persistence wiring: ' + frag);
+  }
+  console.log('test-queue.js: settings persistence assertions passed');
+}

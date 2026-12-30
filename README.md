@@ -30,7 +30,12 @@ swipe up on it.
    Enter the same password in the userscript's ⚙ settings: the sheet
    uses its copy for the API queue, the userscript uses its copy for
    login switching and API junk/gift. Each copy is stored only on your
-   phone and sent only to nationstates.net.
+   phone and sent only to nationstates.net. ⚙ settings save to both
+   GM storage and localStorage (newest copy wins) and the Save button
+   confirms with "Saved ✓"; reopening ⚙ shows "saved ✓" next to the
+   main nation/password when they're stored. Sheet toggles re-sync on
+   each queue link, so change modes in the sheet for them to stick
+   across stops.
 4. Set your own main nation before sharing/forking: requests identify
    the tool as `MobileFarm__usedBy_<main nation>` with a `userclick`
    timestamp, per the NationStates script rules. If you redistribute a

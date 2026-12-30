@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NS Mobile Farm
 // @namespace    ns-mobile-farm
-// @version      3.9.2
+// @version      3.9.3
 // @description  Touch companion for the Mobile Farm tap-through sheet: ONE huge fixed right-side button (tap or swipe up) drives everything in inline mode — Next, log in, answer, open pack, back to queue. Pack opening feels like a power-pack app: burst, cards dealt face-down one at a time, highest value first, tap to flip (rarity glow); KEEP or SELL never locked — values read from the card before flipping — sell at max(MV, standing bid) — the Sell button itself becomes Confirm — + localid, disabled with no MV/bid. Optional inline-sell mode: big bar two-tap sells/gifts pack cards by per-rarity thresholds (gift >=2x junk value default, gift beats sell), results pass back to queue. Only acts on URLs carrying mobilefarm=1. Never auto-clicks a restricted action — every login/answer/open/sell is your gesture (card flips are display-only).
 // @match        https://www.nationstates.net/*
 // @grant        GM_getValue
@@ -818,6 +818,46 @@ function mfShouldActivate(hasParam, activeAt, now) {
   return t > 0 && (now - t) >= 0 && (now - t) <= MF_ACTIVE_WINDOW_MS;
 }
 
+
+/* ---- settings storage (pure; unit-tested) ----
+   Settings are written to BOTH GM storage (when the manager supports
+   it) and localStorage. GM writes can be async in some managers
+   (iOS Userscripts included) and lost if the page reloads right
+   after saving, while a stale GM copy would then shadow the fresh
+   localStorage copy on read. So every save is timestamp-wrapped and
+   reads pick the NEWER copy; legacy unwrapped values count as t=0. */
+function mfWrapStored(data, now) {
+  return JSON.stringify({ mfv: 1, t: Number(now) || 0, data });
+}
+function mfUnwrapStored(raw) {
+  if (!raw || typeof raw !== 'string') return null;
+  try {
+    const v = JSON.parse(raw);
+    if (v && v.mfv === 1 && 'data' in v) return { t: Number(v.t) || 0, data: v.data };
+    return { t: 0, data: v }; /* legacy plain object */
+  } catch (e) { return null; }
+}
+function mfPickStored(gmRaw, lsRaw) {
+  const gm = mfUnwrapStored(gmRaw);
+  const ls = mfUnwrapStored(lsRaw);
+  if (!gm) return ls ? ls.data : null;
+  if (!ls) return gm.data;
+  return (ls.t >= gm.t ? ls : gm).data; /* tie: localStorage is sync */
+}
+/* Sheet sync params (mfInline/mfSwipe/mfSellMode/mfSellCfg/mfmain)
+   win and re-save prefs on every page load. After a settings save we
+   reload to apply, so strip them from the URL first or the reload
+   would immediately revert the toggles/main the user just saved. */
+function mfStripSyncParams(href) {
+  try {
+    const u = new URL(href);
+    for (const k of ['mfInline', 'mfSwipe', 'mfSellMode', 'mfSellCfg', 'mfmain']) {
+      u.searchParams.delete(k);
+    }
+    return u.toString();
+  } catch (e) { return href; }
+}
+
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     mfPickOpenPack, mfDeckIndicatesPacks, mfWithMarkers,
@@ -840,6 +880,7 @@ if (typeof module !== 'undefined' && module.exports) {
     mfNormalizeSellCfg, mfEncodeSellCfg, mfDecodeSellCfg,
     mfInlineSellDecision, mfEncodeResults, mfDecodeResults,
     mfBuildReturnUrl, mfShouldActivate, MF_ACTIVE_WINDOW_MS,
+    mfWrapStored, mfUnwrapStored, mfPickStored, mfStripSyncParams,
   };
 }
 
@@ -877,21 +918,21 @@ function main() {
      the userscript setting; otherwise ⚙ setting; default ON. */
   const inlinePacks = mfResolveInlinePref(params.get('mfInline'),
     loadPrefs().inlinePacks);
-  if (params.has('mfInline')) savePrefs({ inlinePacks });
+  if (['0','1','true','false'].includes(params.get('mfInline'))) savePrefs({ inlinePacks });
   /* Power-pack reveal preference: sheet mfSwipe param wins + syncs,
      else ⚙ setting, default ON (off = Keep/Sell grid). */
   const swipeDeck = mfResolveInlinePref(params.get('mfSwipe'),
     loadPrefs().swipeDeck);
-  if (params.has('mfSwipe')) savePrefs({ swipeDeck });
+  if (['0','1','true','false'].includes(params.get('mfSwipe'))) savePrefs({ swipeDeck });
   /* Inline-sell mode : own toggle, sheet mfSellMode wins +
      syncs, else ⚙, default OFF. Threshold cfg rides mfSellCfg
      (base64url JSON); sheet wins + syncs, else stored, else defaults
      (sell any bid; gift >= 2x JV, gift beats sell).
      Precedence: inline-sell > inline process > open-and-move-on. */
-  const sellMode = params.has('mfSellMode')
+  const sellMode = ['0','1','true','false'].includes(params.get('mfSellMode'))
     ? mfResolveInlinePref(params.get('mfSellMode'), null)
     : loadPrefs().sellMode === true;
-  if (params.has('mfSellMode')) savePrefs({ sellMode });
+  if (['0','1','true','false'].includes(params.get('mfSellMode'))) savePrefs({ sellMode });
   let sellCfg = mfDefaultSellCfg();
   if (params.get('mfSellCfg')) {
     sellCfg = mfDecodeSellCfg(params.get('mfSellCfg'));
@@ -1472,13 +1513,16 @@ function main() {
       if (panel) { panel.remove(); return; }
       let ret = '(none)';
       try { const u = new URL(returnUrl); ret = u.host + u.pathname; } catch (e) {}
-      const text = 'Mobile Farm v3.9.1\nbranch: ' + mfBranch
+      const text = 'Mobile Farm v3.9.3\nbranch: ' + mfBranch
         + '\npage: ' + location.pathname
         + '\nitem: ' + (itemId || '(none)')
         + '\nreturn: ' + ret
         + '\nactive: ' + (mfShouldActivate(params.has('mobilefarm'),
             mfActiveAt, Date.now()) ? 'yes' : 'no')
-        + '\npack cards: ' + mfPackCards.length;
+        + '\npack cards: ' + mfPackCards.length
+        + '\nsettings backend: ' + mfStorageBackend()
+        + '\nmain set: ' + (loadCreds().main ? 'yes' : 'no')
+        + '\npassword set: ' + (loadCreds().shared ? 'yes' : 'no');
       panel = document.createElement('div');
       panel.id = 'mf-diag-panel'; panel.className = 'mf-diag-panel';
       const pre = document.createElement('pre'); pre.textContent = text;
@@ -2877,30 +2921,40 @@ function main() {
       }
     } catch (e) { /* localStorage copy still saved */ }
   }
+  function mfStorageBackend() {
+    const gm = typeof GM_getValue === 'function' && typeof GM_setValue === 'function';
+    let ls = false;
+    try { localStorage.setItem('mf_probe', '1'); localStorage.removeItem('mf_probe'); ls = true; }
+    catch (e) { /* blocked */ }
+    return (gm ? 'GM+localStorage' : 'localStorage') + (ls ? '' : ' (localStorage BLOCKED)');
+  }
+  /* Write BOTH backends, timestamp-wrapped; return true only if the
+     localStorage copy reads back identical (GM may flush async). */
+  function mfStoreBoth(key, data) {
+    const raw = mfWrapStored(data, Date.now());
+    gmSet(key, raw);
+    try {
+      localStorage.setItem(key, raw);
+      return localStorage.getItem(key) === raw;
+    } catch (e) { return false; }
+  }
   function loadCreds() {
-    let raw = gmGet('mf_creds') || safeLs('mf_creds');
     let c = { main: '', shared: '', overrides: {} };
-    try { if (raw) c = Object.assign(c, JSON.parse(raw)); } catch (e) { /* keep defaults */ }
+    const data = mfPickStored(gmGet('mf_creds'), safeLs('mf_creds'));
+    if (data && typeof data === 'object') c = Object.assign(c, data);
+    if (!c.overrides || typeof c.overrides !== 'object') c.overrides = {};
     return c;
   }
-  function saveCreds(c) {
-    const raw = JSON.stringify(c);
-    gmSet('mf_creds', raw);
-    try { localStorage.setItem('mf_creds', raw); } catch (e) { /* ignore */ }
-  }
+  function saveCreds(c) { return mfStoreBoth('mf_creds', c); }
 
   function loadPrefs() {
     let p = { inlinePacks: true, swipeDeck: true, sellMode: false, sellCfg: null };
-    try {
-      const raw = gmGet('mf_prefs') || safeLs('mf_prefs');
-      if (raw) p = Object.assign(p, JSON.parse(raw));
-    } catch (e) { /* defaults */ }
+    const data = mfPickStored(gmGet('mf_prefs'), safeLs('mf_prefs'));
+    if (data && typeof data === 'object') p = Object.assign(p, data);
     return p;
   }
   function savePrefs(p) {
-    const raw = JSON.stringify(Object.assign(loadPrefs(), p));
-    gmSet('mf_prefs', raw);
-    try { localStorage.setItem('mf_prefs', raw); } catch (e) { /* ignore */ }
+    return mfStoreBoth('mf_prefs', Object.assign(loadPrefs(), p));
   }
 
   function showSettings() {
@@ -2915,8 +2969,10 @@ function main() {
       '<div class="mf-modal-head"><h2>Settings</h2>' +
       '<button type="button" id="mf-set-x" aria-label="Close">\u2715</button></div>' +
       '<div class="mf-modal-body">' +
-      '<label>Main nation<input id="mf-set-main" autocapitalize="none"></label>' +
-      '<label>Shared puppet password<input id="mf-set-shared" type="password"></label>' +
+      '<label>Main nation' + (creds.main ? ' \u2014 saved \u2713' : '') +
+      '<input id="mf-set-main" autocapitalize="none"></label>' +
+      '<label>Shared puppet password' + (creds.shared ? ' \u2014 saved \u2713' : '') +
+      '<input id="mf-set-shared" type="password"></label>' +
       '<label>Overrides (nation,password per line)' +
       '<textarea id="mf-set-over" rows="3" autocapitalize="none"></textarea></label>' +
       '<label class="mf-check"><input type="checkbox" id="mf-set-inline"> Open packs inline & process</label>' +
@@ -2939,21 +2995,32 @@ function main() {
     overlay.querySelector('#mf-set-close').addEventListener('click', () => overlay.remove());
     overlay.querySelector('#mf-set-x').addEventListener('click', () => overlay.remove());
     overlay.querySelector('#mf-set-save').addEventListener('click', () => {
-      const overrides = {};
-      overlay.querySelector('#mf-set-over').value.split(/\r?\n/).forEach(line => {
-        const i = line.indexOf(',');
-        if (i > 0) overrides[line.slice(0, i).trim().toLowerCase().replace(/\s+/g, '_')] = line.slice(i + 1).trim();
-      });
-      savePrefs({ inlinePacks: overlay.querySelector('#mf-set-inline').checked,
-        swipeDeck: overlay.querySelector('#mf-set-swipe').checked,
-        sellMode: overlay.querySelector('#mf-set-sellmode').checked });
-      saveCreds({
-        main: overlay.querySelector('#mf-set-main').value.trim(),
-        shared: overlay.querySelector('#mf-set-shared').value,
-        overrides,
-      });
-      overlay.remove();
-      location.reload(); /* re-render with the new credentials; no action fired */
+      const saveBtn = overlay.querySelector('#mf-set-save');
+      try {
+        const overrides = {};
+        overlay.querySelector('#mf-set-over').value.split(/\r?\n/).forEach(line => {
+          const i = line.indexOf(',');
+          if (i > 0) overrides[line.slice(0, i).trim().toLowerCase().replace(/\s+/g, '_')] = line.slice(i + 1).trim();
+        });
+        const okPrefs = savePrefs({ inlinePacks: overlay.querySelector('#mf-set-inline').checked,
+          swipeDeck: overlay.querySelector('#mf-set-swipe').checked,
+          sellMode: overlay.querySelector('#mf-set-sellmode').checked });
+        const okCreds = saveCreds({
+          main: overlay.querySelector('#mf-set-main').value.trim(),
+          shared: overlay.querySelector('#mf-set-shared').value,
+          overrides,
+        });
+        if (!okPrefs || !okCreds) throw new Error('storage read-back failed');
+        saveBtn.textContent = 'Saved \u2713';
+        saveBtn.disabled = true;
+        /* Strip sheet sync params so the reload cannot revert what was
+           just saved; the next queue link re-syncs from the sheet. */
+        try { history.replaceState(null, '', mfStripSyncParams(location.href)); } catch (e) {}
+        setTimeout(() => { overlay.remove(); location.reload(); }, 700);
+      } catch (e) {
+        saveBtn.textContent = 'Save failed \u2014 tap i for diagnostics';
+        saveBtn.style.background = '#e05252';
+      }
     });
   }
 
