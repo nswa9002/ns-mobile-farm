@@ -378,12 +378,12 @@ assert.strictEqual(U.mfNextCardState('kept', 'sell'), 'kept');
 
 /* wiring markers: power-pack reveal, confirm flow */
 for (const frag of ['initPackProcessing', 'mfFaceDownControl', 'mf-pack-panel',
-  '.deckcard-container', 'mfPackBurst', 'mfFlipTarget',
+  '.deckcard-container', 'mfPackBurst', 'mfForceFaceUp',
   'mfHighestBidFromHtml', 'mfExtractSellForm', '✓ Confirm @ ',
   'mfAssembleSellFields', '🗑 Junk', 'Sell @ ']) {
   assert(user.includes(frag), 'pack processing wiring: ' + frag);
 }
-assert(user.includes('@version      3.12.0'), 'userscript version bumped');
+assert(user.includes('@version      3.13.0'), 'userscript version bumped');
 
 /* bid badge labeling: NO automatic auction fetches (10/min rule).
    .deckcard-card-buyers is the pack-reveal badge community scripts read. */
@@ -466,7 +466,7 @@ console.log('test-queue.js: bid-badge assertions passed');
 console.log('test-queue.js: pack-processing assertions passed');
 
 /* ---- inline pack opening: toggle + literal real-button click ---- */
-assert(user.includes('@version      3.12.0'), 'userscript version bumped');
+assert(user.includes('@version      3.13.0'), 'userscript version bumped');
 /* no fetch-based opening left: no constructed open URL, no form copying,
    no retry ladder */
 for (const gone of ['mfInlineOpenUrl', 'mfPlainDeckUrl', 'mfExtractOpenPackAction',
@@ -707,13 +707,13 @@ console.log('test-queue.js: flip/inline-off assertions passed');
 
 /* ---- Keep/Sell NEVER locked; values read before flip ---- */
 for (const gone of ['mfRevealDetected', 'mfRevealUnlock', 'MF_REVEAL_FALLBACK_MS',
-  'mfCardSnapshot', '_preFlipSnapshot', 'MutationObserver',
+  '_preFlipSnapshot', 'mfFlipTarget',
   'Mystery card', 'Tap to reveal',
   "swipeDeck && c.flipState !== 'faceup'",
   "swipeDeck && card.flipState !== 'faceup'"]) {
   assert(!user.includes(gone), 'flip gating removed: ' + gone);
 }
-for (const frag of ['mfFlipTarget', 'NEVER locked by flip state',
+for (const frag of ['mfForceFaceUp', 'mfApplyDomFlip', 'NEVER locked by flip state',
   'values are read', 'Swipe works face-down too', 'mf-confirming']) {
   assert(user.includes(frag), 'wiring: ' + frag);
 }
@@ -1147,13 +1147,47 @@ console.log('test-queue.js: compact settings assertions passed');
   assert.deepStrictEqual(U5.mfAutoFlipDecision(
     { enabled: true, state: 'open', flipState: 'facedown', attempted: false, faceDown: true }),
     { flip: true, reason: 'face-down' });
-  /* already face-up: no signal, or flipState faceup -> never click */
+  /* DOM forcing is idempotent: no face-down signal (markup miss) or
+     flipState already faceup still forces face-up — it cannot flip
+     a card back down the way a synthetic click could */
+  assert.deepStrictEqual(U5.mfAutoFlipDecision(
+    { enabled: true, state: 'open', flipState: 'facedown', attempted: false, faceDown: false }),
+    { flip: true, reason: 'force-face-up' });
   assert.strictEqual(U5.mfAutoFlipDecision(
-    { enabled: true, state: 'open', flipState: 'facedown', attempted: false, faceDown: false }).flip,
-    false, 'already face-up not flipped');
-  assert.strictEqual(U5.mfAutoFlipDecision(
-    { enabled: true, state: 'open', flipState: 'faceup', attempted: false, faceDown: true }).reason,
-    'already-face-up');
+    { enabled: true, state: 'open', flipState: 'faceup', attempted: false, faceDown: true }).flip,
+    true, 'faceup state still DOM-forced once');
+  /* DOM flip plan: strip face-down classes, add flipped/face-up */
+  assert.deepStrictEqual(U5.mfFlipClassPlan('deckcard-container facedown'),
+    { remove: ['facedown'], add: ['flipped', 'face-up'],
+      isBack: false, isFront: false, isFlipper: false });
+  assert.strictEqual(U5.mfFlipClassPlan('deckcard-card-back').isBack, true);
+  assert.strictEqual(U5.mfFlipClassPlan('deckcard-card-front').isFront, true);
+  assert.strictEqual(U5.mfFlipClassPlan('deckcard').isFlipper, true);
+  /* back face hidden, front revealed, turned flipper un-rotated */
+  const backPlan = U5.mfFlipStylePlan({ tag: 'DIV', className: 'deckcard-card-back' });
+  assert.strictEqual(backPlan.style.display, 'none', 'back face hidden');
+  const frontPlan = U5.mfFlipStylePlan({ tag: 'DIV',
+    className: 'deckcard-card-front', transform: 'rotateY(180deg)' });
+  assert.strictEqual(frontPlan.style.transform, 'rotateY(0deg)');
+  assert.strictEqual(frontPlan.style.visibility, 'visible');
+  assert.strictEqual(frontPlan.style.opacity, '1');
+  const flipPlan = U5.mfFlipStylePlan({ tag: 'DIV', className: 'deckcard',
+    transform: 'matrix3d(-1, 0, 0, 0, 0, 1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1)' });
+  assert.strictEqual(flipPlan.style.transform, 'rotateY(0deg)',
+    'computed matrix3d 180deg un-rotated');
+  /* lone back image kept (nothing to reveal); with a front image, hidden */
+  assert.strictEqual(U5.mfFlipStylePlan({ tag: 'IMG', className: '',
+    src: '/images/cardback.png', hasOtherImg: false }).style.display,
+    undefined, 'lone back image not blanked');
+  assert.strictEqual(U5.mfFlipStylePlan({ tag: 'IMG', className: '',
+    src: '/images/cardback.png', hasOtherImg: true }).style.display,
+    'none', 'back image hidden when front image exists');
+  /* container forced visible; unrelated element untouched */
+  assert.strictEqual(U5.mfFlipStylePlan({ tag: 'DIV',
+    className: 'deckcard-container', isContainer: true }).style.visibility,
+    'visible');
+  assert.deepStrictEqual(U5.mfFlipStylePlan({ tag: 'SPAN',
+    className: 'deckcard-card-mv' }).style, {}, 'info spans untouched');
   /* flipped back by hand / attempted before -> never re-flip */
   assert.strictEqual(U5.mfAutoFlipDecision(
     { enabled: true, state: 'open', flipState: 'facedown', attempted: true, faceDown: true }).reason,
@@ -1189,8 +1223,8 @@ console.log('test-queue.js: compact settings assertions passed');
   }
   assert(H.itemUrl(apiItems[2], 'main_nation', 'https://example.com/farm/')
     .includes('mfAutoFlip=1'), 'auto-flip default ON in links');
-  /* wiring: sheet toggle auto-saves; userscript flips current/shown
-     cards in sell mode + deck, staggered in grid, gear toggle syncs */
+  /* wiring: sheet toggle auto-saves; userscript DOM-flips current/shown
+     cards in sell mode + deck + grid, gear toggle syncs, no flip clicks */
   for (const frag of ['id="autoFlip"', 'Auto-flip cards as shown',
     "$('autoFlip').addEventListener('change'", 'autoFlipTs:flipChanged?Date.now()',
     'mfAutoFlip=']) {
@@ -1198,6 +1232,8 @@ console.log('test-queue.js: compact settings assertions passed');
   }
   for (const frag of ['mfAutoFlipDecision', 'mfScheduleAutoFlip', 'mfAutoFlipCards',
     'mfAutoFlippedIds', 'mf-set-autoflip', 'mfResolveAutoFlipSync',
+    'mfApplyDomFlip', 'mfForceFaceUp', 'mf-dom-faceup', 'MutationObserver',
+    'flip diag (first card)',
     "'&mfAutoFlip=' + (autoFlip ? '1' : '0')", 'mfAutoFlipTs: String(autoFlipTs)',
     'auto-flip: ']) {
     assert(user.includes(frag), 'userscript auto-flip wiring: ' + frag);

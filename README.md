@@ -63,7 +63,7 @@ swipe up on it.
    own open-pack button/form. Then, depending on mode:
    - **Inline process (default):** cards dealt one at a time, highest
      value first, auto-flipped face-up as shown (tap flips too; grid
-     mode auto-flips all shown cards, staggered). Buttons above the
+     mode auto-flips all shown cards). Buttons above the
      card: Keep, Gift to
      main, and Sell — or Junk when the card has no bid. Sell is at
      the standing bid price; tapping Sell fetches the current
@@ -114,12 +114,15 @@ Built to the NationStates script rules:
   gift) is initiated by your own tap — nothing auto-clicks, queues, or
   delays an action. Two taps per sale/gift in inline sell mode. The
   one display-only exception is auto-flip (toggleable, default on):
-  it clicks each shown card's own flip control exactly once,
-  sequentially/staggered — if a flip fires a page request, flips
-  still happen one at a time and wait for any in-flight action.
-  Already-face-up cards and cards you flipped back are never
+  it forces each shown card face-up directly in the DOM/CSS
+  (face-down classes removed, back face hidden, front un-rotated) —
+  no clicks and no requests, so it cannot flip a card back down or
+  fire anything. A card you flipped back by hand is never
   re-flipped, and Keep/Sell/Gift buttons are never locked by flip
-  state (values are read from the card before flipping).
+  state (values are read from the card before flipping). If a card
+  still shows backwards, tap **i** and copy the diagnostics: the
+  flip section lists the first card's classes/transform before and
+  after forcing, which shows what the real markup needs.
 - Actions are sequential (simultaneity rule): buttons lock while one
   is in flight.
 - Tool-crafted requests identify the tool (`script=` + `userclick=`).

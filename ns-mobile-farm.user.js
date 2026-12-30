@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         NS Mobile Farm
 // @namespace    ns-mobile-farm
-// @version      3.12.0
-// @description  Touch companion for the Mobile Farm tap-through sheet: ONE huge fixed right-side button (tap or swipe up) drives everything in inline mode — Next, log in, answer, open pack, back to queue. Pack opening feels like a power-pack app: burst, cards dealt one at a time, highest value first, auto-flipped face-up as shown (toggleable, rarity glow); KEEP or SELL never locked — values read from the card before flipping — sell at the standing bid price — the Sell button itself becomes Confirm — + localid, disabled with no MV/bid. Optional inline-sell mode: big bar two-tap sells/gifts pack cards by per-rarity thresholds (gift when value is over 1.00 by default, legendaries always gift, gift beats sell), results pass back to queue. Only acts on URLs carrying mobilefarm=1. Never auto-clicks a restricted action — every login/answer/open/sell is your gesture (card flips are display-only; auto-flip clicks each shown card's own flip control once, sequentially).
+// @version      3.13.0
+// @description  Touch companion for the Mobile Farm tap-through sheet: ONE huge fixed right-side button (tap or swipe up) drives everything in inline mode — Next, log in, answer, open pack, back to queue. Pack opening feels like a power-pack app: burst, cards dealt one at a time, highest value first, auto-flipped face-up as shown (toggleable, rarity glow); KEEP or SELL never locked — values read from the card before flipping — sell at the standing bid price — the Sell button itself becomes Confirm — + localid, disabled with no MV/bid. Optional inline-sell mode: big bar two-tap sells/gifts pack cards by per-rarity thresholds (gift when value is over 1.00 by default, legendaries always gift, gift beats sell), results pass back to queue. Only acts on URLs carrying mobilefarm=1. Never auto-clicks a restricted action — every login/answer/open/sell is your gesture (card flips are display-only; auto-flip forces each shown card face-up in the DOM/CSS, display-only, no clicks or requests).
 // @match        https://www.nationstates.net/*
 // @grant        GM_getValue
 // @grant        GM_setValue
@@ -556,19 +556,71 @@ function mfFlipTransition(state, action) {
   if (action === 'reset' && cur === 'flipping') return 'facedown';
   return cur;
 }
-/* Auto-flip decision (pure): flip a shown card face-up exactly once.
-   Already face-up (no face-down signal), already attempted (incl. a
-   card the user flipped back by hand), decided, or toggle off: never
-   click — clicking a face-up card could flip it back down. */
+/* Auto-flip decision (pure): force a shown card face-up exactly once.
+   DOM/CSS forcing is idempotent — unlike a synthetic click it cannot
+   flip a face-up card back down — so it runs even when no face-down
+   signal is detected (the real markup may not match our guesses;
+   that miss left cards backwards). Attempted before (incl. a card
+   the user flipped back by hand), decided, or toggle off: leave it. */
 function mfAutoFlipDecision(o) {
   const c = o || {};
   if (!c.enabled) return { flip: false, reason: 'disabled' };
   if (c.state && c.state !== 'open') return { flip: false, reason: 'decided' };
   if (c.attempted) return { flip: false, reason: 'already-attempted' };
-  if (c.flipState === 'faceup' || c.flipState === 'decided')
-    return { flip: false, reason: 'already-face-up' };
-  if (!c.faceDown) return { flip: false, reason: 'already-face-up' };
-  return { flip: true, reason: 'face-down' };
+  if (c.flipState === 'decided') return { flip: false, reason: 'decided' };
+  return { flip: true, reason: c.faceDown ? 'face-down' : 'force-face-up' };
+}
+/* DOM flip plan (pure): classify one element inside a card container
+   and say how to force it face-up without clicking anything.
+   Descriptor: {tag, className, id, src, alt, transform, isContainer,
+   hasOtherImg}. Returns {remove:[classes], add:[classes],
+   style:{prop:value}, isBack, isFront, isFlipper}. */
+const MF_FACE_DOWN_CLASS = /(facedown|face-down|unflipped|cardback|card-back|backwards|back-facing)/;
+function mfFlipClassPlan(className) {
+  const tokens = String(className || '').toLowerCase().split(/\s+/).filter(Boolean);
+  const joined = tokens.join(' ');
+  const isBack = /(cardback|card-back|back-face|face-back|backside|deckcard-back|card-reverse|reverse-face)/.test(joined);
+  const isFront = !isBack && /(cardfront|card-front|front-face|face-front|deckcard-front|card-face|faceup|face-up)/.test(joined);
+  const isFlipper = /(flipper|flip-inner|card-inner|deckcard-inner|flip-container|flip-card|card-flip|deckcard-flip)/.test(joined)
+    || tokens.includes('deckcard');
+  const remove = tokens.filter(t => MF_FACE_DOWN_CLASS.test(t));
+  const add = [];
+  if (remove.length || isFlipper || isFront) add.push('flipped', 'face-up');
+  return { remove, add, isBack, isFront, isFlipper };
+}
+function mfFlipStylePlan(d) {
+  const c = d || {};
+  const plan = mfFlipClassPlan(c.className);
+  const style = {};
+  const backImg = String(c.tag || '').toUpperCase() === 'IMG'
+    && /(cardback|card-back|facedown|face-down)/i.test((c.src || '') + ' ' + (c.alt || ''));
+  const isBack = plan.isBack || backImg;
+  /* Hide the back face — unless it is a lone back image with no other
+     image to reveal (hiding it would leave a blank card). */
+  if (isBack && !(backImg && !c.hasOtherImg)) {
+    style.display = 'none'; style.visibility = 'hidden';
+    style.opacity = '0'; style['pointer-events'] = 'none';
+  }
+  const t = String(c.transform || '');
+  const turned = (/rotateY\(/.test(t) && !/rotateY\(\s*-?(0|360)(\.0+)?deg\s*\)/.test(t))
+    || /scaleX\(\s*-/.test(t) || /scale\(\s*-1/.test(t)
+    || /matrix3d\(\s*-1/.test(t);
+  if (turned || ((plan.isFlipper || plan.isFront || c.isContainer)
+      && /rotateY\(/.test(t))) {
+    style.transform = 'rotateY(0deg)';
+    style.animation = 'none';
+  }
+  if (plan.isFront || c.isContainer) {
+    style.visibility = 'visible'; style.opacity = '1';
+    style['backface-visibility'] = 'visible';
+    style['-webkit-backface-visibility'] = 'visible';
+  }
+  if (plan.isFlipper) {
+    style['backface-visibility'] = 'visible';
+    style['-webkit-backface-visibility'] = 'visible';
+  }
+  return { remove: plan.remove, add: plan.add, style,
+    isBack, isFront: plan.isFront, isFlipper: plan.isFlipper };
 }
 function mfAutoFlipKey(info, index) {
   const i = info || {};
@@ -923,7 +975,8 @@ if (typeof module !== 'undefined' && module.exports) {
     mfResolveInlinePref, mfCountDeckCards,
     mfLooksLikeLogin,
     mfCardValue, mfSortCardsByValue, mfPickCardName,
-    mfRarityTier, mfFlipTransition, mfAutoFlipDecision, mfAutoFlipKey, mfPackSummary, mfSortCardsForReveal,
+    mfRarityTier, mfFlipTransition, mfAutoFlipDecision, mfAutoFlipKey,
+    mfFlipClassPlan, mfFlipStylePlan, mfPackSummary, mfSortCardsForReveal,
     MF_CARD_SWIPE_PX, mfSwipeDirection, mfSwipeAction, mfIsTap,
     mfShouldProcessPack,
     mfDeckNextIndex, mfDeckProgress,
@@ -1027,6 +1080,7 @@ function main() {
   let mfSellState = null;
   let mfSessionResults = null;
   let mfAutoFlippedIds = new Set(); /* per pack: never re-flip */
+  let mfFlipDiag = ''; /* first card classes/transform before/after DOM flip */
   let mfBranch = 'init';
   /* Queue-item kind from the sheet (pack/deck/issue/…): a pack stop is
      guaranteed a pack, so the one button offers Open immediately. */
@@ -1586,7 +1640,7 @@ function main() {
       if (panel) { panel.remove(); return; }
       let ret = '(none)';
       try { const u = new URL(returnUrl); ret = u.host + u.pathname; } catch (e) {}
-      const text = 'Mobile Farm v3.12.0\nbranch: ' + mfBranch
+      const text = 'Mobile Farm v3.13.0\nbranch: ' + mfBranch
         + '\npage: ' + location.pathname
         + '\nitem: ' + (itemId || '(none)')
         + '\nreturn: ' + ret
@@ -1599,7 +1653,8 @@ function main() {
         + '\npack cards: ' + mfPackCards.length
         + '\nsettings backend: ' + mfStorageBackend()
         + '\nmain set: ' + (loadCreds().main ? 'yes' : 'no')
-        + '\npassword set: ' + (loadCreds().shared ? 'yes' : 'no');
+        + '\npassword set: ' + (loadCreds().shared ? 'yes' : 'no')
+        + (mfFlipDiag ? '\nflip diag (first card):\n' + mfFlipDiag : '');
       panel = document.createElement('div');
       panel.id = 'mf-diag-panel'; panel.className = 'mf-diag-panel';
       const pre = document.createElement('pre'); pre.textContent = text;
@@ -1677,8 +1732,7 @@ function main() {
   /* ================= pack processing (power-pack overhaul) =====
      After a pack opens: burst, then cards dealt one at a time
      (highest value first) and auto-flipped face-up as shown
-     (toggleable; real flip control, display only, once per card,
-     sequential) with rarity glow; then two options —
+     (toggleable; DOM/CSS forced face-up, display only, no clicks) with rarity glow; then two options —
      KEEP or SELL at the standing bid price; NO bid badge -> the
      button is 🗑 Junk (page ajax junk, one tap). Bid/MV labels read
      from DOM badges (no automatic
@@ -1790,8 +1844,7 @@ function main() {
     } else {
       titleEl.textContent = '🎁 Pack — keep or sell each card';
       mfUpdatePackTitle(cards, titleEl);
-      /* Grid: every card is shown, so auto-flip them all, staggered
-         sequentially (a flip may fire a page request per card). */
+      /* Grid: every card is shown, so DOM-flip them all face-up. */
       if (autoFlip) mfAutoFlipCards(cards, titleEl, statusEl);
       else statusEl.textContent = 'Auto-flip off — tap a card to flip it.';
       if (cards.length && cards.every(c => !mfSellPricing(c.info.mvNum, c.badge).hasBid)) {
@@ -1961,6 +2014,7 @@ function main() {
   }
   function mfMarkCard(card, cards, titleEl, state, note) {
     if (card.autoFlipTimer) { clearTimeout(card.autoFlipTimer); card.autoFlipTimer = null; }
+    if (card.flipObserver) { card.flipObserver.disconnect(); card.flipObserver = null; }
     card.state = mfNextCardState(card.state, state === 'sold' ? 'sell' : state);
     card.flipState = mfFlipTransition(card.flipState, 'decide');
     if (card.flipState !== 'decided') card.flipState = 'decided';
@@ -2034,7 +2088,7 @@ function main() {
       else mfSellTap(card, mfAllCards(), titleEl, statusEl);
     });
     /* Manual tap-to-flip where the deck swipe handler is not attached
-       (grid, inline-sell, manual exit): page's own element flips it. */
+       (grid, inline-sell, manual exit): DOM-forced face-up. */
     wrap.addEventListener('click', (e) => {
       if (card.deckAttached) return;
       if (e.target.closest('.mf-card-actions button')) return;
@@ -2108,9 +2162,9 @@ function main() {
 
   /* ===== power-pack reveal deck =====
      One card at a time (highest value first), next peeking behind.
-     Auto-flip (default) flips the current card face-up as shown;
-     tap flips it too (real flip control + 3D
-     animation + rarity glow/particles), then KEEP (← / button) or
+     Auto-flip (default) DOM-flips the current card face-up as shown;
+     tap flips it too (3D animation + rarity glow/particles),
+     then KEEP (← / button) or
      SELL (→ / button, price confirm). */
   function mfInitRevealDeck(cards, panel, grid, titleEl, statusEl) {
     mfDeckCards = cards; mfDeckIdx = 0;
@@ -2149,26 +2203,88 @@ function main() {
     mfDeckIdx = next >= 0 ? next : cards.length;
     mfSwipeShow(titleEl);
   }
-  /* Flip : page's own card element, tap flips visually.
-     Keep/Sell never gated by flip state. */
-  function mfFlipTarget(container) {
-    const specific = mfFaceDownControl(container);
-    if (specific && specific !== container) return specific;
-    return container.querySelector('.deckcard') || container;
+  /* Flip: force the page's own card element face-up in the DOM/CSS.
+     No synthetic clicks (they did not flip the real cards) and no
+     requests — display only. Keep/Sell never gated by flip state. */
+  function mfCardSnapshot(container) {
+    const els = [container].concat(Array.from(container.querySelectorAll('*'))
+      .filter(el => /(deckcard|flip|front|back|face)/i.test(
+        (el.className || '') + ' ' + (el.id || ''))).slice(0, 10));
+    return els.map(el => {
+      let cs = {};
+      try { cs = getComputedStyle(el); } catch (e) {}
+      const cls = String(el.className || '').trim().replace(/\s+/g, '.');
+      return el.tagName.toLowerCase() + (cls ? '.' + cls : '')
+        + ' transform=' + (cs.transform || 'none')
+        + ' display=' + (cs.display || '?')
+        + ' visibility=' + (cs.visibility || '?');
+    }).join('\n');
   }
-  /* Flip is visual only : Keep/Sell are enabled from the
-     moment the card is dealt, values already read from the DOM.
-     Tap clicks the page's own flip target so the page reveals it;
-     we just animate/glow. No reveal detection, no gating. */
+  /* Apply the DOM flip plan to the container and everything inside:
+     strip face-down classes, add flipped/face-up, un-rotate turned
+     elements, hide back faces, reveal front faces — inline
+     !important so page CSS cannot win. Idempotent. */
+  function mfApplyDomFlip(container) {
+    if (!container) return;
+    const imgs = container.querySelectorAll('img');
+    const els = [container].concat(
+      Array.from(container.querySelectorAll('*')).slice(0, 120));
+    for (const el of els) {
+      let transform = '';
+      try { transform = getComputedStyle(el).transform || ''; } catch (e) {}
+      if (transform === 'none') transform = el.style.transform || '';
+      const plan = mfFlipStylePlan({ tag: el.tagName,
+        className: el.className, id: el.id,
+        src: el.src || '', alt: el.alt || '', transform,
+        isContainer: el === container, hasOtherImg: imgs.length > 1 });
+      for (const c of plan.remove) el.classList.remove(c);
+      for (const c of plan.add) el.classList.add(c);
+      for (const prop of Object.keys(plan.style)) {
+        try { el.style.setProperty(prop, plan.style[prop], 'important'); }
+        catch (e) {}
+      }
+    }
+    container.classList.add('mf-dom-faceup');
+    if (container.dataset) container.dataset.mfDomFaceup = '1';
+  }
+  /* Force face-up and hold it: if page JS re-renders or re-adds
+     face-down classes, re-apply. Observer ignores our own writes by
+     only reacting when a face-down signal reappears. */
+  function mfForceFaceUp(card) {
+    const first = !mfFlipDiag;
+    const before = first ? mfCardSnapshot(card.container) : '';
+    mfApplyDomFlip(card.container);
+    card.row.classList.add('mf-faceup', 'mf-dom-faceup');
+    if (first) {
+      mfFlipDiag = 'before:\n' + before + '\nafter:\n'
+        + mfCardSnapshot(card.container);
+    }
+    if (!card.flipObserver && typeof MutationObserver !== 'undefined') {
+      card.flipObserver = new MutationObserver(() => {
+        if (card.state !== 'open') return;
+        const reverted = mfFaceDownControl(card.container)
+          || !card.container.classList.contains('mf-dom-faceup');
+        if (reverted) mfApplyDomFlip(card.container);
+      });
+      try {
+        card.flipObserver.observe(card.container,
+          { attributes: true, attributeFilter: ['class', 'style'],
+            subtree: true, childList: true });
+      } catch (e) { card.flipObserver = null; }
+    }
+  }
+  /* Flip is visual only: Keep/Sell are enabled from the moment the
+     card is dealt, values already read from the DOM. Auto-flip and
+     tap-to-flip both force the DOM face-up; nothing is clicked. */
   function mfFlipCardUp(card, titleEl, statusEl, naturalTap, opts) {
-    if (card.flipState !== 'facedown' || mfBusy) return false;
+    if (card.flipState === 'decided' || card.state !== 'open') return false;
+    if (card.flipState === 'faceup' && card.container.classList
+        && card.container.classList.contains('mf-dom-faceup')) return false;
     card.flipState = 'faceup';
     mfAutoFlippedIds.add(card.autoFlipKey); /* never auto re-flip */
     card.row.classList.add('mf-flipping', 'mf-faceup');
     if (!opts || !opts.quiet) mfVibrate(20);
-    if (!naturalTap) {
-      try { mfFlipTarget(card.container).click(); } catch (e) { /* page handles it */ }
-    }
+    mfForceFaceUp(card);
     const fresh = mfCardInfo(card.container);
     if (fresh.name && fresh.name !== 'Card') { card.info = fresh; card.badge = fresh.badge; }
     mfRefreshCardFace(card);
@@ -2189,44 +2305,27 @@ function main() {
     if (titleEl && mfDeckCards.includes(card)) mfUpdatePackTitle(mfDeckCards, titleEl);
     return true;
   }
-  /* Auto-flip one shown card: only if still face-down, never attempted
-     before in this pack, toggle on. Waits (without clicking) while a
-     restricted action is in flight, so flips stay sequential with
-     everything else; a flip may fire a page request, so grid flips
-     are staggered one at a time. Buttons are never locked by this. */
+  /* Auto-flip one shown card: toggle on, never attempted before in
+     this pack. DOM forcing fires no request, so no busy-wait or
+     stagger is needed; a short delay just lets the deal animation
+     land. Buttons are never locked by this. */
   function mfScheduleAutoFlip(card, titleEl, statusEl, delay) {
     if (!autoFlip || !card || card.state !== 'open') return;
     if (card.autoFlipTimer) return;
-    let waits = 0;
-    const attempt = () => {
+    card.autoFlipTimer = setTimeout(() => {
       card.autoFlipTimer = null;
       if (card.state !== 'open') return;
-      if (mfBusy && waits++ < 20) {
-        card.autoFlipTimer = setTimeout(attempt, 300); return;
-      }
       const d = mfAutoFlipDecision({ enabled: autoFlip, state: card.state,
         flipState: card.flipState,
         attempted: mfAutoFlippedIds.has(card.autoFlipKey),
         faceDown: !!mfFaceDownControl(card.container) });
-      if (!d.flip) {
-        if (d.reason === 'already-face-up' && card.flipState === 'facedown') {
-          card.flipState = 'faceup';
-          card.row.classList.add('mf-faceup');
-          mfAutoFlippedIds.add(card.autoFlipKey);
-          mfRefreshCardFace(card); mfRenderSellButton(card);
-        }
-        return;
-      }
-      mfAutoFlippedIds.add(card.autoFlipKey);
+      if (!d.flip) return;
       mfFlipCardUp(card, titleEl, statusEl, false, { quiet: true });
-    };
-    card.autoFlipTimer = setTimeout(attempt, delay == null ? 200 : delay);
+    }, delay == null ? 120 : delay);
   }
-  async function mfAutoFlipCards(cards, titleEl, statusEl) {
+  function mfAutoFlipCards(cards, titleEl, statusEl) {
     for (const card of cards) {
-      if (card.state !== 'open') continue;
-      mfScheduleAutoFlip(card, titleEl, statusEl, 0);
-      await mfSleep(220); /* stagger: sequential, rate-respecting */
+      if (card.state === 'open') mfScheduleAutoFlip(card, titleEl, statusEl, 0);
     }
   }
   function mfAttachCardSwipe(card, cards, titleEl, statusEl) {
@@ -2266,8 +2365,8 @@ function main() {
       if (e.target.closest('.mf-card-actions button')) return;
       start = { id: e.pointerId, x: e.clientX, y: e.clientY, t: Date.now(),
         onCard: !!e.target.closest('.deckcard-container') };
-      /* No pointer capture: a tap must reach the page's own card
-         element exactly as a user tap would (flip). */
+      /* No pointer capture: swipe tracking stays simple; flip is
+         DOM-forced on tap, nothing needs the page's handler. */
     });
     el.addEventListener('pointermove', (e) => {
       if (!start || e.pointerId !== start.id) return;
@@ -3306,6 +3405,20 @@ function main() {
       .mf-glow .mf-card-slot{box-shadow:0 0 34px 6px var(--mf-rarity),
         0 0 90px 18px color-mix(in srgb,var(--mf-rarity) 45%,transparent)}
       .mf-flipping .mf-card-slot{animation:mf-flip .38s ease}
+      /* DOM-forced face-up: backstop against page CSS re-hiding the
+         front or re-showing the back (inline !important does most) */
+      .mf-dom-faceup .deckcard-container{transform:rotateY(0deg)!important}
+      .mf-dom-faceup .deckcard-container [class*="card-back"],
+      .mf-dom-faceup .deckcard-container [class*="cardback"],
+      .mf-dom-faceup .deckcard-container [class*="back-face"],
+      .mf-dom-faceup .deckcard-container [class*="face-back"]{display:none!important}
+      .mf-dom-faceup .deckcard-container [class*="card-front"],
+      .mf-dom-faceup .deckcard-container [class*="cardfront"],
+      .mf-dom-faceup .deckcard-container [class*="front-face"],
+      .mf-dom-faceup .deckcard-container [class*="face-front"]{
+        visibility:visible!important;opacity:1!important;
+        transform:rotateY(0deg)!important;
+        backface-visibility:visible!important}
       @keyframes mf-flip{0%{transform:rotateY(90deg) scale(.94)}100%{transform:rotateY(0) scale(1)}}
       /* holo shine sweep on reveal */
       .mf-card-shine{position:absolute;inset:0;z-index:3;pointer-events:none;opacity:0;
