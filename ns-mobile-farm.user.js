@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         NS Mobile Farm
 // @namespace    ns-mobile-farm
-// @version      3.17.3
-// @description  Touch companion for the Mobile Farm tap-through sheet: ONE huge fixed right-side button (tap or swipe up) drives everything in inline mode — Next, log in, answer, open pack, back to queue. Pack opening feels like a power-pack app: burst, cards dealt one at a time, highest value first, auto-flipped face-up as shown (toggleable, rarity glow); KEEP or SELL never locked — values read from the card before flipping — sell at the standing bid price only when bid >= MV (bid below MV never sells — gift rules or skip; manual Sell disabled) — the Sell button itself becomes Confirm — + localid, disabled with no MV/bid. Optional inline-sell mode: big bar two-tap sells and one-tap gifts pack cards by per-rarity thresholds (gift when value is over 1.00 by default, legendaries always gift, gift beats sell; bid below MV never sells), results pass back to queue. Only acts on URLs carrying mobilefarm=1. Never auto-clicks a restricted action — every login/answer/open/sell is your gesture (card flips are display-only; auto-flip removes the page's "flipped" class (flipped+ready = back showing; ready alone = face showing) in the DOM, display-only, no clicks or requests).
+// @version      3.18.0
+// @description  Touch companion for the Mobile Farm tap-through sheet: ONE huge fixed right-side button (tap or swipe up) drives everything in inline mode — Next, log in, answer, open pack, back to queue. Pack opening feels like a power-pack app: burst, cards dealt one at a time, highest value first, auto-flipped face-up as shown (toggleable, rarity glow); KEEP or SELL never locked — values read from the card before flipping — sell at the standing bid price only when bid >= MV (bid below MV never sells — gift rules or skip; manual Sell disabled) — the Sell button itself becomes Confirm — + localid, disabled with no MV/bid. Optional inline-sell mode: big bar two-tap sells and one-tap gifts pack cards by per-rarity thresholds (gift when value is over 1.00 by default, legendaries always gift, gift beats sell; bid below MV never sells), results pass back to queue. Skip-queue-between-puppets (default on): after a stop finishes the bar goes straight to the next puppet in the chain, Back to queue stays as the small escape; gift is API c=giftcard prepare+execute in one tap, no page form. Only acts on URLs carrying mobilefarm=1. Never auto-clicks a restricted action — every login/answer/open/sell is your gesture (card flips are display-only; auto-flip removes the page's "flipped" class (flipped+ready = back showing; ready alone = face showing) in the DOM, display-only, no clicks or requests).
 // @match        https://www.nationstates.net/*
 // @grant        GM_getValue
 // @grant        GM_setValue
@@ -347,10 +347,10 @@ function mfNextCardState(current, action) {
   if (['sold', 'kept', 'junked', 'gifted', 'skipped'].includes(current)) return current;
   if (action === 'sell') return 'sold';
   if (action === 'placed') return 'placed';
-  if (action === 'keep') return 'kept';
-  if (action === 'junk') return 'junked';
-  if (action === 'gift') return 'gifted';
-  if (action === 'skip') return 'skipped';
+  if (action === 'keep' || action === 'kept') return 'kept';
+  if (action === 'junk' || action === 'junked') return 'junked';
+  if (action === 'gift' || action === 'gifted') return 'gifted';
+  if (action === 'skip' || action === 'skipped') return 'skipped';
   if (action === 'pending') return 'pending';
   return current || 'open';
 }
@@ -907,18 +907,128 @@ function mfDecodeResults(str){
     else if(m[1]==='t')out.soldTotal=v/100;});
   return out;}
 
+
+/* ---- skip-queue-between-puppets chain (pure; unit-tested) ----
+   The sheet sends the next ~5 stops in mfChain so the bar can go
+   puppet-to-puppet without returning to the queue. Navigation only:
+   login/answer/open/sell/gift at the next stop are still own taps.
+   Chain item: {id, nation, type, dilemma?}. Encoded base64url JSON
+   of compact [id, nation, type, dilemma] rows, capped at 5. */
+const MF_CHAIN_MAX = 5;
+const MF_CHAIN_TYPES = ['issue', 'pack', 'issues-page', 'deck'];
+function mfEncodeChain(items) {
+  const rows = (items || []).slice(0, MF_CHAIN_MAX)
+    .filter(it => it && it.id && it.nation && MF_CHAIN_TYPES.includes(it.type))
+    .map(it => [String(it.id), mfCanonNationName(it.nation), it.type,
+      it.dilemma != null ? String(it.dilemma) : '']);
+  if (!rows.length) return '';
+  const json = JSON.stringify({ v: 1, items: rows });
+  const b64 = (typeof btoa !== 'undefined') ? btoa(json)
+    : Buffer.from(json, 'utf8').toString('base64');
+  return b64.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+function mfDecodeChain(str) {
+  if (!str) return [];
+  try {
+    let b64 = String(str).replace(/-/g, '+').replace(/_/g, '/');
+    while (b64.length % 4) b64 += '=';
+    const json = (typeof atob !== 'undefined') ? atob(b64)
+      : Buffer.from(b64, 'base64').toString('utf8');
+    const parsed = JSON.parse(json);
+    const rows = Array.isArray(parsed) ? parsed : (parsed.items || []);
+    return rows.slice(0, MF_CHAIN_MAX)
+      .filter(r => Array.isArray(r) && r[0] && r[1]
+        && MF_CHAIN_TYPES.includes(r[2]))
+      .map(r => ({ id: String(r[0]), nation: mfCanonNationName(r[1]),
+        type: r[2], ...(r[3] ? { dilemma: String(r[3]) } : {}) }));
+  } catch (e) { return []; }
+}
+/* Done ids accumulated across a chain, comma-joined for the return
+   URL (mfDoneChain) so the sheet applies every stop once. */
+function mfEncodeDoneChain(ids) {
+  return Array.from(new Set((ids || []).map(x => String(x || '').trim())
+    .filter(x => /^[A-Za-z0-9_-]+$/.test(x)))).join(',');
+}
+function mfDecodeDoneChain(str) {
+  if (!str) return [];
+  return Array.from(new Set(String(str).split(',')
+    .map(x => x.trim()).filter(x => /^[A-Za-z0-9_-]+$/.test(x))));
+}
+function mfNextStopLabel(item) {
+  if (!item) return '⬅ Back to queue';
+  const kind = { issue: 'Issue', pack: 'Pack',
+    'issues-page': 'Issues', deck: 'Deck / packs' }[item.type] || 'Stop';
+  return 'Next: ' + String(item.nation || '').replace(/_/g, ' ')
+    + ' ' + kind + ' ▶';
+}
+/* Build the URL for a chain stop, carrying every sync param plus the
+   remaining chain, accumulated done ids and accumulated results.
+   Same base-URL shapes as the sheet's itemUrl. */
+function mfBuildChainItemUrl(item, opts) {
+  const o = opts || {};
+  const n = encodeURIComponent(mfCanonNationName(item.nation));
+  let base;
+  if (item.type === 'issue')
+    base = 'https://www.nationstates.net/nation=' + n
+      + '/page=show_dilemma/dilemma=' + encodeURIComponent(item.dilemma || '')
+      + '/template-overall=none/';
+  else if (item.type === 'issues-page')
+    base = 'https://www.nationstates.net/nation=' + n
+      + '/page=dilemmas/template-overall=none/';
+  else
+    base = 'https://www.nationstates.net/page=deck/nation=' + n + '/'
+      + (o.ultraLight ? 'template-overall=none/' : '');
+  let u = base + '?mobilefarm=1&mfkind=' + encodeURIComponent(item.type)
+    + '&mfitem=' + encodeURIComponent(item.id)
+    + '&mfreturn=' + encodeURIComponent(o.returnUrl || '')
+    + '&mfInline=' + (o.inlinePacks === false ? '0' : '1')
+    + '&mfSwipe=' + (o.swipeDeck === false ? '0' : '1')
+    + '&mfmain=' + encodeURIComponent(mfCanonNationName(o.main))
+    + '&mfSellMode=' + (o.sellMode ? '1' : '0')
+    + '&mfSellCfg=' + encodeURIComponent(mfEncodeSellCfg(o.sellCfg))
+    + '&mfSellTs=' + (o.sellTs || 0)
+    + '&mfAutoFlip=' + (o.autoFlip === false ? '0' : '1')
+    + '&mfAutoFlipTs=' + (o.autoFlipTs || 0)
+    + '&mfUltraLight=' + (o.ultraLight ? '1' : '0')
+    + '&mfUltraLightTs=' + (o.ultraLightTs || 0)
+    + (o.ultraLight ? '&template=none' : '')
+    + '&mfSkipQueue=' + (o.skipQueue === false ? '0' : '1')
+    + '&mfSkipTs=' + (o.skipTs || 0);
+  const chain = mfEncodeChain(o.chain);
+  if (chain) u += '&mfChain=' + encodeURIComponent(chain);
+  const done = mfEncodeDoneChain(o.doneChain);
+  if (done) u += '&mfDoneChain=' + encodeURIComponent(done);
+  if (o.results) u += '&mfResults='
+    + encodeURIComponent(mfEncodeResults(o.results));
+  u += '&script=' + encodeURIComponent('MobileFarm__usedBy_'
+    + (mfCanonNationName(o.main) || 'unknown'))
+    + '&userclick=' + Date.now();
+  return u;
+}
+/* Skip-queue toggle: global, default ON, newest sheet/⚙ change wins
+   (same sync as auto-flip). Stored undefined counts as ON. */
+function mfResolveSkipSync(param, paramTs, stored, storedTs) {
+  const pTs = Number(paramTs) || 0, sTs = Number(storedTs) || 0;
+  const valid = ['0','1','true','false'].includes(param);
+  if (valid && pTs >= sTs)
+    return { skipQueue: mfResolveInlinePref(param, null), ts: pTs, source: 'sheet' };
+  return { skipQueue: stored !== false, ts: sTs, source: 'stored' };
+}
+
 /* Build the Back-to-queue URL. Strips any stale done/mfResults already
    on the return URL so params never duplicate, and rejects non-http(s)
    return URLs (caller falls back to history). */
-function mfBuildReturnUrl(ret, item, results) {
+function mfBuildReturnUrl(ret, item, results, doneChain) {
   if (!ret || !/^https?:\/\//i.test(ret)) return null;
   const hashAt = ret.indexOf('#');
   const hash = hashAt >= 0 ? ret.slice(hashAt) : '';
   let base = hashAt >= 0 ? ret.slice(0, hashAt) : ret;
-  base = base.replace(/([?&])(done|mfResults)=[^&]*/g, '$1')
+  base = base.replace(/([?&])(done|mfResults|mfDoneChain)=[^&]*/g, '$1')
     .replace(/[?]&+/, '?').replace(/[?&]$/, '');
   let u = base + (base.includes('?') ? '&' : '?')
     + 'done=' + encodeURIComponent(item || '');
+  const done = mfEncodeDoneChain(doneChain);
+  if (done) u += '&mfDoneChain=' + encodeURIComponent(done);
   if (results) u += '&mfResults=' + encodeURIComponent(mfEncodeResults(results));
   return u + hash;
 }
@@ -1010,7 +1120,7 @@ function mfApplyTemplateNone(href) {
 function mfStripSyncParams(href) {
   try {
     const u = new URL(href);
-    for (const k of ['mfInline', 'mfSwipe', 'mfSellMode', 'mfSellCfg', 'mfSellTs', 'mfAutoFlip', 'mfAutoFlipTs', 'mfUltraLight', 'mfUltraLightTs', 'mfmain']) {
+    for (const k of ['mfInline', 'mfSwipe', 'mfSellMode', 'mfSellCfg', 'mfSellTs', 'mfAutoFlip', 'mfAutoFlipTs', 'mfUltraLight', 'mfUltraLightTs', 'mfSkipQueue', 'mfSkipTs', 'mfmain']) {
       u.searchParams.delete(k);
     }
     return u.toString();
@@ -1043,6 +1153,8 @@ if (typeof module !== 'undefined' && module.exports) {
     mfBuildReturnUrl, mfShouldActivate, MF_ACTIVE_WINDOW_MS,
     mfWrapStored, mfUnwrapStored, mfPickStored, mfStripSyncParams, mfResolveSellSync, mfResolveAutoFlipSync,
     mfResolveUltraLightSync, mfApplyTemplateNone,
+    MF_CHAIN_MAX, mfEncodeChain, mfDecodeChain, mfEncodeDoneChain,
+    mfDecodeDoneChain, mfNextStopLabel, mfBuildChainItemUrl, mfResolveSkipSync,
   };
 }
 
@@ -1118,6 +1230,14 @@ function main() {
   const ultraLight = ultraSync.ultraLight;
   const ultraLightTs = ultraSync.ts;
   savePrefs({ ultraLight, ultraLightTs });
+  /* Skip queue between puppets: default ON, global, newest wins.
+     The sheet sends the next stops in mfChain; finishing a stop
+     makes the bar go straight to the next puppet (navigation only). */
+  const skipSync = mfResolveSkipSync(params.get('mfSkipQueue'),
+    params.get('mfSkipTs'), loadPrefs().skipQueue, loadPrefs().skipTs);
+  const skipQueue = skipSync.skipQueue;
+  const skipTs = skipSync.ts;
+  savePrefs({ skipQueue, skipTs });
   const inlineEffective = inlinePacks || sellMode;
   /* Main nation for gift-to-main: sheet mfmain param wins (stored),
      else the ⚙ main nation. */
@@ -1142,6 +1262,30 @@ function main() {
   let mfSellModeActive = false;
   let mfSellState = null;
   let mfSessionResults = null;
+  /* Chain state: upcoming stops + accumulated done ids/results from
+     earlier stops in this chain. A link carrying mfitem is a fresh
+     sheet/chain entry — its params replace stored state (clearing
+     stale accumulators); param-dropping hops fall back to storage. */
+  let mfChainItems = [], mfDoneChainPrior = [], mfResultsPrior = null;
+  try {
+    if (params.has('mfitem')) {
+      localStorage.setItem('mf_chain', params.get('mfChain') || '');
+      localStorage.setItem('mf_done_chain', params.get('mfDoneChain') || '');
+      localStorage.setItem('mf_results_prior', params.get('mfResults') || '');
+    }
+    mfChainItems = mfDecodeChain(params.get('mfChain')
+      || safeLs('mf_chain') || '');
+    mfDoneChainPrior = mfDecodeDoneChain(params.get('mfDoneChain')
+      || safeLs('mf_done_chain') || '');
+    const priorRaw = params.get('mfResults') || safeLs('mf_results_prior') || '';
+    if (priorRaw) {
+      const prior = mfDecodeResults(priorRaw);
+      if (Object.values(prior).some(v => v > 0)) {
+        mfResultsPrior = prior;
+        mfSessionResults = Object.assign({}, prior);
+      }
+    }
+  } catch (e) { /* chain is an optimization; back-to-queue still works */ }
   let mfAutoFlippedIds = new Set(); /* per pack: never re-flip */
   let mfFlipDiag = ''; /* first card classes/transform before/after DOM flip */
   let mfBranch = 'init';
@@ -1222,7 +1366,7 @@ function main() {
         showPrimary('⬅ Back to queue', 'mf-back', backButton(returnUrl, itemId).fn);
         showEscape('↻ Reload deck', () => { location.href = deckUrl(targetNation); });
       } else {
-        showPrimary('⬅ Back to queue', 'mf-back', backButton(returnUrl, itemId).fn);
+        showNextOrBack(); /* no packs here: stop finished */
       }
     } else if (openPack) {
       revealRealOpenButton(openPack.el);
@@ -1232,7 +1376,7 @@ function main() {
       showNoOpenButton(targetNation);
       showPrimary('⬅ Back to queue', 'mf-back', backButton(returnUrl, itemId).fn);
     } else {
-      showPrimary('⬅ Back to queue', 'mf-back', backButton(returnUrl, itemId).fn);
+      showNextOrBack(); /* no packs here: stop finished */
     }
     showGear(); showDiag();
     /* Pack processing only inline; inline OFF opens and moves on. */
@@ -1272,7 +1416,7 @@ function main() {
       showPrimary('⬅ Back to queue', 'mf-back', backButton(returnUrl, itemId).fn);
     } else {
       if (inlineEffective) hidePack();
-      showPrimary('⬅ Back to queue', 'mf-back', backButton(returnUrl, itemId).fn);
+      showNextOrBack(); /* issue answered, no pack: stop finished */
     }
     showGear(); showDiag();
     if (mfShouldProcessPack(inlinePacks, sellMode)) initPackProcessing();
@@ -1309,6 +1453,14 @@ function main() {
       + '&mfUltraLight=' + (ultraLight ? '1' : '0')
       + '&mfUltraLightTs=' + ultraLightTs
       + (ultraLight ? '&template=none' : '')
+      + '&mfSkipQueue=' + (skipQueue ? '1' : '0')
+      + '&mfSkipTs=' + skipTs
+      + (mfEncodeChain(mfChainItems)
+        ? '&mfChain=' + encodeURIComponent(mfEncodeChain(mfChainItems)) : '')
+      + (mfEncodeDoneChain(mfDoneChainPrior)
+        ? '&mfDoneChain=' + encodeURIComponent(mfEncodeDoneChain(mfDoneChainPrior)) : '')
+      + (mfResultsPrior
+        ? '&mfResults=' + encodeURIComponent(mfEncodeResults(mfResultsPrior)) : '')
       + '&mfmain=' + encodeURIComponent(mainNation || '')
       + '&script=MobileFarm__usedBy_' + encodeURIComponent(loadCreds().main || 'unknown')
       + '&userclick=' + Date.now();
@@ -1488,8 +1640,8 @@ function main() {
     panel.querySelector('.mf-pack-title').textContent = '🎁 Pack opened';
     panel.querySelector('.mf-pack-status').textContent =
       'Inline packs are off, so no processing — cards are in the deck. ' +
-      'Hit ⬅ Back to queue (bottom bar) to move right on.';
-    showPrimary('⬅ Back to queue', 'mf-back', backButton(returnUrl, itemId).fn);
+      'Hit the bottom bar to move right on.';
+    showNextOrBack();
   }
 
   /* No real open-pack button on this page: plain message + the list of
@@ -1545,6 +1697,11 @@ function main() {
       mfAutoFlip: autoFlip ? '1' : '0', mfAutoFlipTs: String(autoFlipTs),
       mfUltraLight: ultraLight ? '1' : '0', mfUltraLightTs: String(ultraLightTs),
       ...(ultraLight ? { template: 'none' } : {}),
+      mfSkipQueue: skipQueue ? '1' : '0', mfSkipTs: String(skipTs),
+      ...(mfEncodeChain(mfChainItems) ? { mfChain: mfEncodeChain(mfChainItems) } : {}),
+      ...(mfEncodeDoneChain(mfDoneChainPrior)
+        ? { mfDoneChain: mfEncodeDoneChain(mfDoneChainPrior) } : {}),
+      ...(mfResultsPrior ? { mfResults: mfEncodeResults(mfResultsPrior) } : {}),
       mfmain: mainNation || '',
       mfkind: mfkind || 'pack',
       script: 'MobileFarm__usedBy_' + (loadCreds().main || 'unknown'),
@@ -1560,7 +1717,8 @@ function main() {
   }
 
   function backButton(ret, item) {
-    const href = mfBuildReturnUrl(ret, item, null);
+    const doneChain = mfDoneChainPrior.concat(item ? [item] : []);
+    const href = mfBuildReturnUrl(ret, item, null, doneChain);
     return {
       label: '⬅ Back to queue', cls: 'mf-back', href,
       fn: () => {
@@ -1568,14 +1726,67 @@ function main() {
         try {
           const results = (mfPackCards.length || mfSessionResults)
             ? mfCurrentResults() : null;
-          u = mfBuildReturnUrl(ret, item, results) || href;
+          u = mfBuildReturnUrl(ret, item, results, doneChain) || href;
         } catch (e) { /* results are a bonus; never block going back */ }
         try { sessionStorage.removeItem('mf_active_at'); } catch (e) {}
-        try { localStorage.removeItem('mf_active_at'); } catch (e) {}
+        try {
+          localStorage.removeItem('mf_active_at');
+          localStorage.removeItem('mf_chain');
+          localStorage.removeItem('mf_done_chain');
+          localStorage.removeItem('mf_results_prior');
+        } catch (e) {}
         if (u) location.href = u;
         else history.back();
       },
     };
+  }
+  /* Skip-queue: finishing a stop, the bar goes straight to the next
+     chain stop (navigation only — its login/answer/open/sell/gift
+     are still own taps there), carrying accumulated done ids +
+     results. Chain exhausted or toggle off: Back to queue, and the
+     sheet refills the chain on the next Next. */
+  function nextStopButton() {
+    if (!skipQueue || !mfChainItems.length) return null;
+    const nxt = mfChainItems[0];
+    return {
+      label: mfNextStopLabel(nxt), cls: 'mf-go',
+      fn: () => {
+        let results = null;
+        try {
+          results = (mfPackCards.length || mfSessionResults)
+            ? mfCurrentResults() : mfResultsPrior;
+        } catch (e) { results = mfResultsPrior; }
+        const doneChain = mfDoneChainPrior.concat(itemId ? [itemId] : []);
+        const remaining = mfChainItems.slice(1);
+        try {
+          localStorage.setItem('mf_chain', mfEncodeChain(remaining));
+          localStorage.setItem('mf_done_chain', mfEncodeDoneChain(doneChain));
+          localStorage.setItem('mf_results_prior',
+            results ? mfEncodeResults(results) : '');
+          localStorage.setItem('mf_active_at', String(Date.now()));
+        } catch (e) { /* link params carry it anyway */ }
+        location.href = mfBuildChainItemUrl(nxt, {
+          main: mainNation || loadCreds().main || '',
+          returnUrl, inlinePacks, swipeDeck,
+          sellMode, sellCfg, sellTs: sellModeTs,
+          autoFlip, autoFlipTs, ultraLight, ultraLightTs,
+          skipQueue, skipTs, chain: remaining, doneChain, results,
+        });
+      },
+    };
+  }
+  /* Primary bar at a finished stop: Next puppet when chained, else
+     Back to queue. Small top-left escape is always Back to queue. */
+  function showNextOrBack() {
+    const nxt = nextStopButton();
+    if (nxt) {
+      hidePack();
+      showPrimary(nxt.label, nxt.cls, nxt.fn);
+      showBackEscape();
+    } else {
+      showPrimary('⬅ Back to queue', 'mf-back',
+        backButton(returnUrl, itemId).fn);
+    }
   }
 
   /* ==== SHARED BUTTON GEOMETRY — mirrored exactly in index.html ====
@@ -1731,7 +1942,7 @@ function main() {
           + ' dpr ' + window.devicePixelRatio
           + '\nviewport meta: ' + (meta ? meta.getAttribute('content') : '(missing)');
       } catch (e) { /* diagnostics only */ }
-      const text = 'Mobile Farm v3.17.3\nbranch: ' + mfBranch
+      const text = 'Mobile Farm v3.18.0\nbranch: ' + mfBranch
         + '\npage: ' + location.pathname
         + '\nitem: ' + (itemId || '(none)')
         + '\nreturn: ' + ret
@@ -1743,6 +1954,10 @@ function main() {
         + ' (source ' + autoFlipSync.source + ', ts ' + autoFlipTs + ')'
         + '\nultra-light: ' + (ultraLight ? 'ON' : 'off')
         + ' (source ' + ultraSync.source + ', ts ' + ultraLightTs + ')'
+        + '\nskip queue: ' + (skipQueue ? 'ON' : 'off')
+        + ' (source ' + skipSync.source + ', ts ' + skipTs + ')'
+        + ' chain ' + mfChainItems.length + ' done-chain '
+        + mfDoneChainPrior.length
         + '\n' + btnDiag
         + '\npack cards: ' + mfPackCards.length
         + '\nsettings backend: ' + mfStorageBackend()
@@ -1789,6 +2004,14 @@ function main() {
       + '&mfUltraLight=' + (ultraLight ? '1' : '0')
       + '&mfUltraLightTs=' + ultraLightTs
       + (ultraLight ? '&template=none' : '')
+      + '&mfSkipQueue=' + (skipQueue ? '1' : '0')
+      + '&mfSkipTs=' + skipTs
+      + (mfEncodeChain(mfChainItems)
+        ? '&mfChain=' + encodeURIComponent(mfEncodeChain(mfChainItems)) : '')
+      + (mfEncodeDoneChain(mfDoneChainPrior)
+        ? '&mfDoneChain=' + encodeURIComponent(mfEncodeDoneChain(mfDoneChainPrior)) : '')
+      + (mfResultsPrior
+        ? '&mfResults=' + encodeURIComponent(mfEncodeResults(mfResultsPrior)) : '')
       + '&mfmain=' + encodeURIComponent(mainNation || '')
       + '&mfkind=' + encodeURIComponent(mfkind || '');
     const add = (u) => u + (u.includes('?') ? '&' : '?') + extra;
@@ -2102,7 +2325,7 @@ function main() {
     } else {
       titleEl.textContent = left
         ? '🎁 Pack — ' + left + ' card' + (left === 1 ? '' : 's') + ' to process'
-        : '🎁 Pack done — ⬅ Back to queue (bottom bar)';
+        : '🎁 Pack done — bottom bar moves on';
     }
     if (mfSellModeActive) return; /* sell-mode render owns the big bar */
     const nextCtrl = !left && targetNation && !openingBusy
@@ -2119,9 +2342,9 @@ function main() {
       showPrimary(mfOneButtonLabel('go-to-deck'), 'mf-packgold',
         () => { location.href = deckUrl(targetNation); });
       showBackEscape();
-    } else if (!left && inlinePacks) {
+    } else if (!left) {
       hidePack(); hideEscape();
-      showPrimary('⬅ Back to queue', 'mf-back', backButton(returnUrl, itemId).fn);
+      showNextOrBack(); /* last card processed (incl. gifted) */
     }
   }
   function mfMarkCard(card, cards, titleEl, state, note) {
@@ -2985,7 +3208,7 @@ function main() {
       const sum = mfPackTotals(st.cards);
       st.titleEl.textContent = '🎉 Inline sell done';
       st.statusEl.textContent = sum.label
-        + ' — results pass back to the queue in the return URL.';
+        + ' — results ride along to the next stop / queue.';
       const nextCtrl = targetNation && !openingBusy ? findOpenPackControl() : null;
       if (nextCtrl) {
         revealRealOpenButton(nextCtrl.el);
@@ -2993,7 +3216,7 @@ function main() {
           () => clickRealOpenButton(targetNation));
         showBackEscape();
       } else {
-        showPrimary('⬅ Back to queue', 'mf-back', backButton(returnUrl, itemId).fn);
+        showNextOrBack(); /* last actionable card done (incl. gifted) */
       }
       return;
     }
@@ -3334,7 +3557,7 @@ function main() {
   function saveCreds(c) { return mfStoreBoth('mf_creds', c); }
 
   function loadPrefs() {
-    let p = { inlinePacks: true, swipeDeck: true, sellMode: false, sellCfg: null, autoFlip: true, autoFlipTs: 0, ultraLight: false, ultraLightTs: 0 };
+    let p = { inlinePacks: true, swipeDeck: true, sellMode: false, sellCfg: null, autoFlip: true, autoFlipTs: 0, ultraLight: false, ultraLightTs: 0, skipQueue: true, skipTs: 0 };
     const data = mfPickStored(gmGet('mf_prefs'), safeLs('mf_prefs'));
     if (data && typeof data === 'object') p = Object.assign(p, data);
     return p;
@@ -3366,6 +3589,7 @@ function main() {
       '<label class="mf-check"><input type="checkbox" id="mf-set-sellmode"> Inline sell mode — all puppets (big bar sells/gifts)</label>' +
       '<label class="mf-check"><input type="checkbox" id="mf-set-autoflip"> Auto-flip cards as shown — all puppets</label>' +
       '<label class="mf-check"><input type="checkbox" id="mf-set-ultralight"> Template none / ultra-light — all puppets (no images)</label>' +
+      '<label class="mf-check"><input type="checkbox" id="mf-set-skipqueue"> Skip queue between puppets — bar goes straight to next</label>' +
       '<p class="mf-note">Same password in sheet + here. Stored on this phone only. ' +
       'Thresholds: sheet Setup. Priority: inline-sell &gt; inline process &gt; open-and-move-on.</p>' +
       '</div>' +
@@ -3382,6 +3606,7 @@ function main() {
     overlay.querySelector('#mf-set-sellmode').checked = sellMode;
     overlay.querySelector('#mf-set-autoflip').checked = autoFlip;
     overlay.querySelector('#mf-set-ultralight').checked = ultraLight;
+    overlay.querySelector('#mf-set-skipqueue').checked = skipQueue;
     overlay.querySelector('#mf-set-close').addEventListener('click', () => overlay.remove());
     overlay.querySelector('#mf-set-x').addEventListener('click', () => overlay.remove());
     overlay.querySelector('#mf-set-save').addEventListener('click', () => {
@@ -3394,6 +3619,7 @@ function main() {
         });
         const autoFlipNext = overlay.querySelector('#mf-set-autoflip').checked;
         const ultraNext = overlay.querySelector('#mf-set-ultralight').checked;
+        const skipNext = overlay.querySelector('#mf-set-skipqueue').checked;
         const okPrefs = savePrefs({ inlinePacks: overlay.querySelector('#mf-set-inline').checked,
           swipeDeck: overlay.querySelector('#mf-set-swipe').checked,
           sellMode: overlay.querySelector('#mf-set-sellmode').checked,
@@ -3401,7 +3627,9 @@ function main() {
           autoFlip: autoFlipNext,
           autoFlipTs: autoFlipNext !== autoFlip ? Date.now() : autoFlipTs,
           ultraLight: ultraNext,
-          ultraLightTs: ultraNext !== ultraLight ? Date.now() : ultraLightTs });
+          ultraLightTs: ultraNext !== ultraLight ? Date.now() : ultraLightTs,
+          skipQueue: skipNext,
+          skipTs: skipNext !== skipQueue ? Date.now() : skipTs });
         const okCreds = saveCreds({
           main: overlay.querySelector('#mf-set-main').value.trim(),
           shared: overlay.querySelector('#mf-set-shared').value,

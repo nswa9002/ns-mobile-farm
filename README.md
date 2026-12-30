@@ -6,7 +6,7 @@ packs into a queue (via the NationStates API), plus a companion
 userscript that turns NationStates pages into giant touch buttons.
 
 One full-width bar across the bottom drives everything — Next, log in,
-answer, open pack, back to queue — always in the same spot. Tap it or
+answer, open pack, next puppet — always in the same spot. Tap it or
 swipe up on it.
 
 ## Files
@@ -51,7 +51,10 @@ swipe up on it.
    deck page's open-pack control; if no open-pack button is found, turn
    ultra-light off for pack stops. Form submits we carry get a hidden
    `template=none` field, but NationStates redirects can still drop it
-   — the session/buttons survive either way.
+   — the session/buttons survive either way. **Skip queue between
+   puppets** (default on) is the same kind of global setting: queue
+   links carry the next few stops, so finishing a stop makes the bar
+   go straight to the next puppet instead of back to the sheet.
 4. Set your own main nation before sharing/forking: requests identify
    the tool as `MobileFarm__usedBy_<main nation>` with a `userclick`
    timestamp, per the NationStates script rules. If you redistribute a
@@ -84,7 +87,9 @@ swipe up on it.
      bid and `localid`, the same button becomes Confirm at that price,
      and only the Confirm tap submits. Junk and gift use the API
      (prepare/execute), with the page's junk button as fallback.
-     Processed cards leave the list immediately.
+     Processed cards leave the list immediately. Gift is API-only:
+     `api.cgi` `c=giftcard` prepare (`X-Password`) then execute
+     (token + `X-Pin`), one tap, no page form and no confirm.
    - **Inline sell mode (all puppets):** each offered card auto-flips
      face-up as shown, so you see what you're selling right away; the
      bottom bar offers each actionable card
@@ -97,8 +102,9 @@ swipe up on it.
      aborts, nothing submits, and the card is re-evaluated for
      gift/skip. A sale is two taps: tap 1 fetches `localid`, tap 2
      submits. A gift is **one tap**: the pulled card is shown
-     face-up with its value, and one tap gifts it via the API
-     (`c=giftcard` prepare+execute), no confirm step.
+     face-up with its value, and one tap gifts it via the API only —
+     `api.cgi` `c=giftcard` prepare (`X-Password`) then execute
+     (token + `X-Pin`) — no page form, no confirm step.
 
      Default gift knobs (value = max of market value and bid):
 
@@ -118,10 +124,20 @@ swipe up on it.
      set to exactly its old default looks untouched, so it migrates
      too — just set it again if you wanted that value.)
    - **Inline off:** the pack opens and that's it — no processing,
-     bottom bar goes straight back to the queue.
-5. **Back to queue** returns to the sheet with the finished item and
-   pack results in the URL; the sheet marks it done, shows a last-pack
-   summary, and advances to the next stop. If NationStates drops the
+     bottom bar moves right on.
+5. **Next puppet / Back to queue:** with skip-queue on (default),
+   finishing a stop — issue answered with no pack, last card
+   processed/gifted/sold, inline-off pack opened, or a deck with no
+   packs — makes the bar **Next: <nation> ▶**, straight to the next
+   stop in the chain the sheet sent (`mfChain`, next ~5 stops).
+   Login switching is still the first tap at the new puppet; every
+   restricted action there is still its own tap. The small top-left
+   **⬅ Back to queue** escape is always present. When the chain runs
+   out (or skip-queue is off), the bar returns to the sheet, which
+   refills the chain on the next Next. Finished stop ids and pack
+   results accumulate along the chain (`mfDoneChain` + `mfResults`)
+   and the sheet applies each stop and the results exactly once,
+   shows the summary, and advances past them. If NationStates drops the
    sheet's URL parameters across a form submit or redirect, the
    userscript keeps the session active for two hours so the flow
    buttons (including Back to queue) still appear.
@@ -167,6 +183,10 @@ Built to the NationStates script rules:
 - **Sell/gift/junk errors:** nothing auto-retries. The status line
   shows the API's own error text when it sends one; tap again to
   re-fetch (sell) or re-gift.
+- **Bar doesn't move on after a gift:** fixed in v3.18.0 — gifted
+  (and kept/junked) cards weren't being marked processed, so the
+  pack never completed. After the last card the bar becomes
+  Next puppet / Back to queue.
 - **Back to queue does nothing:** tap the small **i** button under the
   gear — it shows the session branch, queue item, and return target,
   with a Copy button for bug reports. The top-left Back to queue is a

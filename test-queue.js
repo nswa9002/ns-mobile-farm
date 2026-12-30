@@ -383,7 +383,7 @@ for (const frag of ['initPackProcessing', 'mfFaceDownControl', 'mf-pack-panel',
   'mfAssembleSellFields', '🗑 Junk', 'Sell @ ']) {
   assert(user.includes(frag), 'pack processing wiring: ' + frag);
 }
-assert(user.includes('@version      3.17.3'), 'userscript version bumped');
+assert(user.includes('@version      3.18.0'), 'userscript version bumped');
 
 /* bid badge labeling: NO automatic auction fetches (10/min rule).
    .deckcard-card-buyers is the pack-reveal badge community scripts read. */
@@ -483,7 +483,7 @@ console.log('test-queue.js: bid-badge assertions passed');
 console.log('test-queue.js: pack-processing assertions passed');
 
 /* ---- inline pack opening: toggle + literal real-button click ---- */
-assert(user.includes('@version      3.17.3'), 'userscript version bumped');
+assert(user.includes('@version      3.18.0'), 'userscript version bumped');
 /* no fetch-based opening left: no constructed open URL, no form copying,
    no retry ladder */
 for (const gone of ['mfInlineOpenUrl', 'mfPlainDeckUrl', 'mfExtractOpenPackAction',
@@ -1119,7 +1119,7 @@ console.log('test-queue.js: inline-sell assertions passed');
   assert(again.applied && !again.wasTodo && queue3.idx === 2);
   assert.strictEqual(H.mfApplyReturn(null, 'i1').applied, false);
   /* wiring: session activation + escape on login/sell-fetch states */
-  for (const frag of ['mf_active_at', 'mfBuildReturnUrl(ret, item, results)',
+  for (const frag of ['mf_active_at', 'mfBuildReturnUrl(ret, item, results, doneChain)',
     'showBackEscape()', "esc.href = href", 'mf-diag',
     "localStorage.setItem('mf_active_at'"]) {
     assert(user.includes(frag), 'back-to-queue wiring: ' + frag);
@@ -1395,4 +1395,129 @@ console.log('test-queue.js: compact settings assertions passed');
     assert(user.includes(frag), 'userscript ultra wiring: ' + frag);
   }
   console.log('test-queue.js: ultra-light assertions passed');
+}
+
+/* ---- skip-queue-between-puppets chain + post-gift bar (v3.18.0) ---- */
+{
+  const U7 = require('./ns-mobile-farm.user.js');
+  /* post-gift bug: past-tense states must actually mark the card.
+     'gifted'/'kept'/'junked' used to stay 'open', so the pack never
+     completed and the bar never became Back/Next after a gift. */
+  assert.strictEqual(U7.mfNextCardState('open', 'gifted'), 'gifted');
+  assert.strictEqual(U7.mfNextCardState('open', 'gift'), 'gifted');
+  assert.strictEqual(U7.mfNextCardState('open', 'kept'), 'kept');
+  assert.strictEqual(U7.mfNextCardState('open', 'junked'), 'junked');
+  assert.strictEqual(U7.mfNextCardState('open', 'skipped'), 'skipped');
+  assert.strictEqual(U7.mfPackSummary([
+    { state: U7.mfNextCardState('open', 'gifted'), name: 'A', value: 2 },
+  ]).gifted, 1, 'gifted card counts in summary');
+  /* chain encode/decode round-trip, both copies agree, capped at 5 */
+  const chainItems = [
+    { id: 'i2', nation: 'Puppet Two', type: 'issue', dilemma: '42' },
+    { id: 'i3', nation: 'puppet_three', type: 'pack' },
+    { id: 'i4', nation: 'puppet_four', type: 'issues-page' },
+    { id: 'i5', nation: 'puppet_five', type: 'deck' },
+    { id: 'i6', nation: 'puppet_six', type: 'pack' },
+    { id: 'i7', nation: 'puppet_seven', type: 'pack' },
+  ];
+  const enc = H.mfEncodeChain(chainItems);
+  assert.strictEqual(enc, U7.mfEncodeChain(chainItems), 'sheet/userscript chain agree');
+  const dec = U7.mfDecodeChain(enc);
+  assert.strictEqual(dec.length, 5, 'chain capped at 5');
+  assert.deepStrictEqual(dec[0],
+    { id: 'i2', nation: 'puppet_two', type: 'issue', dilemma: '42' });
+  assert.deepStrictEqual(dec[1], { id: 'i3', nation: 'puppet_three', type: 'pack' });
+  assert.deepStrictEqual(U7.mfDecodeChain('junk!!'), []);
+  assert.deepStrictEqual(H.mfDecodeChain(''), []);
+  assert.strictEqual(H.mfEncodeChain([]), '');
+  /* done-chain encode/decode: dedupe + sanitize */
+  assert.strictEqual(U7.mfEncodeDoneChain(['i1', 'i2', 'i1', 'bad id', '']),
+    'i1,i2');
+  assert.deepStrictEqual(H.mfDecodeDoneChain('i1,i2,i1'), ['i1', 'i2']);
+  /* next-stop label */
+  assert.strictEqual(U7.mfNextStopLabel(dec[0]), 'Next: puppet two Issue ▶');
+  assert.strictEqual(U7.mfNextStopLabel(dec[1]), 'Next: puppet three Pack ▶');
+  /* next-link carries all sync params + remaining chain/done/results */
+  const nextUrl = U7.mfBuildChainItemUrl(dec[0], {
+    main: 'main_nation', returnUrl: 'https://example.com/farm/',
+    inlinePacks: true, swipeDeck: false, sellMode: true,
+    sellCfg: U7.mfDefaultSellCfg(), sellTs: 111,
+    autoFlip: true, autoFlipTs: 222, ultraLight: true, ultraLightTs: 333,
+    skipQueue: true, skipTs: 444, chain: dec.slice(1),
+    doneChain: ['i1'], results: { sold: 1, gifted: 2, soldTotal: 0.5 },
+  });
+  const nq = new URL(nextUrl).searchParams;
+  assert(nextUrl.includes('/nation=puppet_two/page=show_dilemma/dilemma=42/'));
+  assert.strictEqual(nq.get('mfitem'), 'i2');
+  assert.strictEqual(nq.get('mfkind'), 'issue');
+  assert.strictEqual(nq.get('mfSellMode'), '1');
+  assert.strictEqual(nq.get('mfSellTs'), '111');
+  assert.strictEqual(nq.get('mfAutoFlipTs'), '222');
+  assert.strictEqual(nq.get('mfUltraLight'), '1');
+  assert.strictEqual(nq.get('template'), 'none');
+  assert.strictEqual(nq.get('mfSkipQueue'), '1');
+  assert.strictEqual(nq.get('mfSkipTs'), '444');
+  assert.strictEqual(U7.mfDecodeChain(nq.get('mfChain')).length, 4,
+    'remaining chain rides along');
+  assert.strictEqual(nq.get('mfDoneChain'), 'i1');
+  assert.deepStrictEqual(U7.mfDecodeResults(nq.get('mfResults')),
+    { sold: 1, gifted: 2, kept: 0, junked: 0, placed: 0, skipped: 0, soldTotal: 0.5 });
+  assert(nq.get('script').includes('MobileFarm__usedBy_main_nation'));
+  /* pack chain stop = plain deck (bare only ultra), login is its own tap there */
+  const packUrl = U7.mfBuildChainItemUrl(dec[1],
+    { main: 'main_nation', returnUrl: 'https://example.com/farm/' });
+  assert(packUrl.includes('/page=deck/nation=puppet_three/?'));
+  assert(!packUrl.includes('template-overall'));
+  /* toggle sync: default ON, newest wins */
+  assert.deepStrictEqual(U7.mfResolveSkipSync(null, null, undefined, 0),
+    { skipQueue: true, ts: 0, source: 'stored' }, 'skip default ON');
+  assert.strictEqual(U7.mfResolveSkipSync('1', 0, false, 200).skipQueue, false,
+    'gear OFF survives older sheet link');
+  assert.strictEqual(U7.mfResolveSkipSync('0', 300, true, 200).skipQueue, false,
+    'later sheet OFF wins');
+  assert.strictEqual(U7.mfResolveSkipSync(null, null, false, 200).skipQueue, false,
+    'dropped params keep stored OFF');
+  /* sheet links carry skip + chain; off = no chain */
+  const sheetUrl = H.itemUrl(apiItems[0], 'main_nation',
+    'https://example.com/farm/', true, true,
+    { skipQueue: true, skipTs: 999, chain: chainItems });
+  assert(sheetUrl.includes('mfSkipQueue=1') && sheetUrl.includes('mfSkipTs=999'));
+  assert.strictEqual(H.mfDecodeChain(
+    new URL(sheetUrl).searchParams.get('mfChain')).length, 5);
+  assert(H.itemUrl(apiItems[0], 'main_nation', 'https://example.com/farm/')
+    .includes('mfSkipQueue=1'), 'skip on by default in links');
+  /* return URL carries accumulated done ids; sheet applies all once */
+  const ret = U7.mfBuildReturnUrl('https://example.com/farm/', 'i3',
+    { gifted: 1 }, ['i1', 'i2', 'i3']);
+  const rq = new URL(ret).searchParams;
+  assert.strictEqual(rq.get('mfDoneChain'), 'i1,i2,i3');
+  const cq = { idx: 0, pendingId: 'i1', items: [
+    { id: 'i1', type: 'issue', status: 'todo' },
+    { id: 'i2', type: 'pack', status: 'todo' },
+    { id: 'i3', type: 'issue', status: 'todo' },
+    { id: 'i4', type: 'pack', status: 'todo' } ] };
+  const capplied = H.mfApplyReturn(cq, rq.get('done'), rq.get('mfDoneChain'));
+  assert(capplied.applied && capplied.newlyDone === 3);
+  assert.strictEqual(cq.idx, 3, 'advances past whole chain');
+  assert.strictEqual(cq.pendingId, null);
+  assert(cq.items.slice(0, 3).every(x => x.status === 'done'));
+  /* revisited return: nothing newly done (results must not recount) */
+  const againChain = H.mfApplyReturn(cq, 'i3', 'i1,i2,i3');
+  assert(againChain.applied && againChain.newlyDone === 0);
+  assert.strictEqual(cq.idx, 3, 'index never moves backwards');
+  /* chain exhaustion / toggle off falls back to Back (wiring) */
+  for (const frag of ['function nextStopButton()', 'function showNextOrBack()',
+    'if (!skipQueue || !mfChainItems.length) return null',
+    'mfBuildChainItemUrl(nxt', 'showBackEscape()',
+    "localStorage.removeItem('mf_chain')",
+    'mf-set-skipqueue', 'skip queue: ',
+    "mfApiCardCommand('giftcard'", 'c=giftcard']) {
+    assert(user.includes(frag), 'skip-queue userscript wiring: ' + frag);
+  }
+  for (const frag of ['id="skipQueue"', 'Skip queue between puppets',
+    "$('skipQueue').addEventListener('change'", 'mfChain', 'mfDoneChain',
+    'applied.newlyDone>0', '⏭ Skip queue ON']) {
+    assert(html.includes(frag), 'skip-queue sheet wiring: ' + frag);
+  }
+  console.log('test-queue.js: skip-queue chain assertions passed');
 }

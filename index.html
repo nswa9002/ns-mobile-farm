@@ -79,7 +79,8 @@
 <div class="sub">Tap-through card farming. The huge bottom bar is always “proceed” — same spot on
 every screen, here and on NationStates. <b>Tap it, or swipe up on it</b> — either fires it.
 In inline mode that one button does everything in sequence — Next, log in, answer,
-<b>🎁 Open pack</b> when a pack is available, then back to queue. No second button to hunt for.
+<b>🎁 Open pack</b> when a pack is available, then straight to the next
+puppet (skip-queue, default on) or back to queue. No second button to hunt for.
 Every issue, pack and login is your own gesture — nothing fires on its own.</div>
 
 <section id="setup" class="card">
@@ -138,6 +139,22 @@ Every issue, pack and login is your own gesture — nothing fires on its own.</d
   (<code>mfUltraLight</code>); the userscript ⚙ has the same toggle;
   whichever you changed most recently wins and applies to <b>all
   puppets</b>. Toggling here auto-saves.</p>
+  <label style="display:flex;gap:10px;align-items:center;font-size:16px;color:var(--ink)">
+    <input type="checkbox" id="skipQueue" checked style="width:26px;height:26px">
+    Skip queue between puppets — bar goes straight to next</label>
+  <p class="small">On (default): every queue link carries the next few
+  stops (<code>mfChain</code>), so when a stop finishes the big bar
+  becomes <b>Next: &lt;nation&gt; ▶</b> and goes puppet-to-puppet
+  without returning here — saving the Back + Next taps. The small
+  top-left <b>⬅ Back to queue</b> escape is always there; when the
+  chain runs out the bar returns here and the next Next refills it.
+  Finished stops and pack results ride along
+  (<code>mfDoneChain</code> + <code>mfResults</code>) and are applied
+  here once. Navigation only: login, answer, open pack, sell and
+  gift at each stop are still your own taps. Sent with every queue
+  link (<code>mfSkipQueue</code>); the userscript ⚙ has the same
+  toggle; whichever you changed most recently wins. Toggling here
+  auto-saves.</p>
   <label style="display:flex;gap:10px;align-items:center;font-size:16px;color:var(--ink)">
     <input type="checkbox" id="sellMode" style="width:26px;height:26px">
     Inline sell mode — big bar sells/gifts pack cards</label>
@@ -202,7 +219,7 @@ Every issue, pack and login is your own gesture — nothing fires on its own.</d
   <p class="small">Links stream in as puppets are queried — start tapping right away; loading
   resumes automatically whenever you return to this page. The big bottom bar opens the
   item in this same tab. On NationStates the
-  companion userscript puts login / answer / 🎁 Open pack / back-to-queue in that exact same
+  companion userscript puts login / answer / 🎁 Open pack / next puppet in that exact same
   spot — one button, in sequence (inline mode). Queue progress is saved on this phone, so
   leaving and coming back resumes.</p>
 </section>
@@ -275,6 +292,10 @@ function itemUrl(item, main, returnUrl, inlinePacks, swipeDeck, opts){
     +'&mfUltraLight='+((opts&&opts.ultraLight)?'1':'0')
     +'&mfUltraLightTs='+((opts&&opts.ultraLightTs)||0)
     +((opts&&opts.ultraLight)?'&template=none':'')
+    +'&mfSkipQueue='+((opts&&opts.skipQueue===false)?'0':'1')
+    +'&mfSkipTs='+((opts&&opts.skipTs)||0)
+    +((opts&&opts.chain&&mfEncodeChain(opts.chain))
+      ?'&mfChain='+encodeURIComponent(mfEncodeChain(opts.chain)):'')
     +'&script='+encodeURIComponent(scriptId(main))+'&userclick='+Date.now();
 }
 /* Streaming queue building (like Hare): items for ONE puppet at a time,
@@ -470,24 +491,82 @@ function mfDecodeResults(str){
     else if(m[1]==='t')out.soldTotal=v/100;});
   return out;}
 
+/* ---- skip-queue chain (mirrored in the userscript) ----
+   Queue links carry the next ~5 stops in mfChain; the userscript
+   navigates puppet-to-puppet and returns accumulated done ids in
+   mfDoneChain + results in mfResults. */
+var MF_CHAIN_MAX=5;
+var MF_CHAIN_TYPES=['issue','pack','issues-page','deck'];
+function mfEncodeChain(items){
+  var rows=(items||[]).slice(0,MF_CHAIN_MAX)
+    .filter(function(it){return it&&it.id&&it.nation
+      &&MF_CHAIN_TYPES.indexOf(it.type)>=0;})
+    .map(function(it){return [String(it.id),canonNation(it.nation),it.type,
+      it.dilemma!=null?String(it.dilemma):''];});
+  if(!rows.length)return '';
+  var json=JSON.stringify({v:1,items:rows});
+  var b64=(typeof btoa!=='undefined')?btoa(json)
+    :Buffer.from(json,'utf8').toString('base64');
+  return b64.replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');}
+function mfDecodeChain(str){
+  if(!str)return [];
+  try{var b64=String(str).replace(/-/g,'+').replace(/_/g,'/');
+    while(b64.length%4)b64+='=';
+    var json=(typeof atob!=='undefined')?atob(b64)
+      :Buffer.from(b64,'base64').toString('utf8');
+    var parsed=JSON.parse(json);
+    var rows=Array.isArray(parsed)?parsed:(parsed.items||[]);
+    return rows.slice(0,MF_CHAIN_MAX)
+      .filter(function(r){return Array.isArray(r)&&r[0]&&r[1]
+        &&MF_CHAIN_TYPES.indexOf(r[2])>=0;})
+      .map(function(r){var o={id:String(r[0]),nation:canonNation(r[1]),type:r[2]};
+        if(r[3])o.dilemma=String(r[3]);return o;});
+  }catch(e){return [];}}
+function mfEncodeDoneChain(ids){
+  var seen={},out=[];
+  (ids||[]).forEach(function(x){x=String(x||'').trim();
+    if(/^[A-Za-z0-9_-]+$/.test(x)&&!seen[x]){seen[x]=1;out.push(x);}});
+  return out.join(',');}
+function mfDecodeDoneChain(str){
+  if(!str)return [];
+  var seen={},out=[];
+  String(str).split(',').forEach(function(x){x=x.trim();
+    if(/^[A-Za-z0-9_-]+$/.test(x)&&!seen[x]){seen[x]=1;out.push(x);}});
+  return out;}
+
 /* Apply a Back-to-queue return (?done=<id>) to the persisted queue.
    Falls back to the pending item when the id is missing/unknown (params
    can be dropped by redirects), never moves the index backwards, and
    clears pending so the sheet lands ready on the next stop. Pure. */
-function mfApplyReturn(queue,doneId){
-  if(!queue||!queue.items)return {applied:false,reason:'no-queue'};
-  var id=doneId||queue.pendingId;
-  var i=queue.items.findIndex(function(x){return x.id===id;});
-  if(i<0&&queue.pendingId&&queue.pendingId!==id){
-    id=queue.pendingId;
-    i=queue.items.findIndex(function(x){return x.id===id;});
+function mfApplyReturn(queue,doneId,doneChain){
+  if(!queue||!queue.items)return {applied:false,reason:'no-queue',items:[]};
+  /* Chain return: every accumulated id, plus the final done id.
+     Each todo item is marked done exactly once (wasTodo per item),
+     so stats/results never double-count a revisited return URL. */
+  var ids=mfDecodeDoneChain(Array.isArray(doneChain)
+    ?doneChain.join(','):doneChain);
+  if(doneId&&ids.indexOf(doneId)<0)ids.push(doneId);
+  if(!ids.length&&queue.pendingId)ids=[queue.pendingId];
+  var appliedItems=[],maxI=-1;
+  ids.forEach(function(id){
+    var i=queue.items.findIndex(function(x){return x.id===id;});
+    if(i<0)return;
+    var it=queue.items[i], wasTodo=it.status==='todo';
+    if(wasTodo)it.status='done';
+    if(i>maxI)maxI=i;
+    appliedItems.push({item:it,wasTodo:wasTodo});
+  });
+  if(!appliedItems.length){
+    /* missing/unknown ids fall back to the pending item */
+    if(queue.pendingId&&ids.indexOf(queue.pendingId)<0)
+      return mfApplyReturn(queue,queue.pendingId,[]);
+    return {applied:false,reason:'unknown-item',items:[]};
   }
-  if(i<0)return {applied:false,reason:'unknown-item'};
-  var it=queue.items[i], wasTodo=it.status==='todo';
-  if(wasTodo)it.status='done';
-  if(queue.idx<=i)queue.idx=i+1;
+  if(queue.idx<=maxI)queue.idx=maxI+1;
   queue.pendingId=null;
-  return {applied:true,item:it,wasTodo:wasTodo};
+  var last=appliedItems[appliedItems.length-1];
+  return {applied:true,item:last.item,wasTodo:last.wasTodo,items:appliedItems,
+    newlyDone:appliedItems.filter(function(a){return a.wasTodo;}).length};
 }
 
 if(typeof module!=='undefined'&&module.exports){
@@ -501,6 +580,8 @@ if(typeof module!=='undefined'&&module.exports){
     mfDefaultSellCfg:mfDefaultSellCfg,mfNormalizeSellCfg:mfNormalizeSellCfg,
     mfEncodeSellCfg:mfEncodeSellCfg,mfDecodeSellCfg:mfDecodeSellCfg,
     mfInlineSellDecision:mfInlineSellDecision,mfEncodeResults:mfEncodeResults,mfDecodeResults:mfDecodeResults,mfApplyReturn:mfApplyReturn,
+    MF_CHAIN_MAX:MF_CHAIN_MAX,mfEncodeChain:mfEncodeChain,mfDecodeChain:mfDecodeChain,
+    mfEncodeDoneChain:mfEncodeDoneChain,mfDecodeDoneChain:mfDecodeDoneChain,
     MF_SWIPE_MIN_PX:MF_SWIPE_MIN_PX};
 }
 
@@ -510,7 +591,7 @@ var $=function(id){return document.getElementById(id);};
 var LS={setup:'mf_setup',queue:'mf_queue',stats:'mf_stats'};
 function lsGet(k,d){try{var v=localStorage.getItem(k);return v?JSON.parse(v):d;}catch(e){return d;}}
 function lsSet(k,v){try{localStorage.setItem(k,JSON.stringify(v));}catch(e){}}
-var setup=lsGet(LS.setup,{main:'',shared:'',puppets:'',inlinePacks:true,swipeDeck:true,sellMode:false,sellCfg:null,sellTs:0,autoFlip:true,autoFlipTs:0,ultraLight:false,ultraLightTs:0});
+var setup=lsGet(LS.setup,{main:'',shared:'',puppets:'',inlinePacks:true,swipeDeck:true,sellMode:false,sellCfg:null,sellTs:0,autoFlip:true,autoFlipTs:0,ultraLight:false,ultraLightTs:0,skipQueue:true,skipTs:0});
 setup.sellCfg=mfNormalizeSellCfg(setup.sellCfg);
 var queue=lsGet(LS.queue,null); /* {items:[],idx:0,pendingId:null,builtAt} */
 var stats=lsGet(LS.stats,{issues:0,packs:0,startedAt:null,sold:0,gifted:0,sellTotal:0,lastPack:null});
@@ -539,7 +620,7 @@ function readSellCfg(){
   return mfNormalizeSellCfg({rarities:r});
 }
 function applyUltraLight(){document.body.classList.toggle('mf-ultralight',!!setup.ultraLight);}
-function fillSetup(){$('main').value=setup.main||'';$('shared').value=setup.shared||'';$('puppets').value=setup.puppets||'';$('inlinePacks').checked=setup.inlinePacks!==false;$('swipeDeck').checked=setup.swipeDeck!==false;$('sellMode').checked=!!setup.sellMode;$('autoFlip').checked=setup.autoFlip!==false;$('ultraLight').checked=!!setup.ultraLight;applyUltraLight();renderSellCfg();}
+function fillSetup(){$('main').value=setup.main||'';$('shared').value=setup.shared||'';$('puppets').value=setup.puppets||'';$('inlinePacks').checked=setup.inlinePacks!==false;$('swipeDeck').checked=setup.swipeDeck!==false;$('sellMode').checked=!!setup.sellMode;$('autoFlip').checked=setup.autoFlip!==false;$('ultraLight').checked=!!setup.ultraLight;$('skipQueue').checked=setup.skipQueue!==false;applyUltraLight();renderSellCfg();}
 function readSetup(){
   var prev=setup, cfg=readSellCfg();
   /* sellTs = when inline-sell (toggle or knobs) last CHANGED here. It rides
@@ -552,6 +633,7 @@ function readSetup(){
      without autoFlip counts as ON, the default, so first read is no change). */
   var flipChanged=(prev.autoFlip!==false)!==$('autoFlip').checked;
   var ultraChanged=!!prev.ultraLight!==$('ultraLight').checked;
+  var skipChanged=(prev.skipQueue!==false)!==$('skipQueue').checked;
   setup={main:$('main').value.trim(),shared:$('shared').value,
     puppets:$('puppets').value.trim(),inlinePacks:$('inlinePacks').checked,swipeDeck:$('swipeDeck').checked,
     sellMode:$('sellMode').checked,sellCfg:cfg,
@@ -559,7 +641,9 @@ function readSetup(){
     autoFlip:$('autoFlip').checked,
     autoFlipTs:flipChanged?Date.now():(prev.autoFlipTs||0),
     ultraLight:$('ultraLight').checked,
-    ultraLightTs:ultraChanged?Date.now():(prev.ultraLightTs||0)};
+    ultraLightTs:ultraChanged?Date.now():(prev.ultraLightTs||0),
+    skipQueue:$('skipQueue').checked,
+    skipTs:skipChanged?Date.now():(prev.skipTs||0)};
   applyUltraLight();
   lsSet(LS.setup,setup);return setup;
 }
@@ -806,7 +890,8 @@ function render(){
   }
   $('setup').classList.add('hidden');$('queue').classList.remove('hidden');
   $('sellModeBadge').textContent=(setup.sellMode?'💰 Inline sell ON — all puppets ':'')
-    +(setup.ultraLight?'⚡ Template none / ultra-light ON':'');
+    +(setup.ultraLight?'⚡ Template none / ultra-light ON ':'')
+    +(setup.skipQueue!==false?'⏭ Skip queue ON':'');
   var total=queue.items.length, done=queue.items.filter(function(x){return x.status==='done';}).length;
   var skipped=queue.items.filter(function(x){return x.status==='skipped';}).length;
   var issuesLeft=queue.items.slice(queue.idx).filter(function(x){return x.type==='issue'||x.type==='issues-page';}).length;
@@ -891,34 +976,43 @@ async function openCurrent(){
   readSetup();
   queue.pendingId=cur.id;lsSet(LS.queue,queue);
   await pauseBuild(); /* pause + abort in-flight fetch BEFORE navigating */
-  location.href=itemUrl(cur,setup.main,returnUrl(),setup.inlinePacks,setup.swipeDeck,{sellMode:setup.sellMode,sellCfg:setup.sellCfg,sellTs:setup.sellTs,autoFlip:setup.autoFlip,autoFlipTs:setup.autoFlipTs,ultraLight:setup.ultraLight,ultraLightTs:setup.ultraLightTs});
+  var chain=setup.skipQueue!==false
+    ?queue.items.slice(queue.idx+1)
+      .filter(function(x){return x.status==='todo';}).slice(0,MF_CHAIN_MAX)
+    :[];
+  location.href=itemUrl(cur,setup.main,returnUrl(),setup.inlinePacks,setup.swipeDeck,{sellMode:setup.sellMode,sellCfg:setup.sellCfg,sellTs:setup.sellTs,autoFlip:setup.autoFlip,autoFlipTs:setup.autoFlipTs,ultraLight:setup.ultraLight,ultraLightTs:setup.ultraLightTs,skipQueue:setup.skipQueue,skipTs:setup.skipTs,chain:chain});
 }
 
 /* return flow: userscript links back with ?done=<itemid> */
 (function handleReturn(){
   var q=new URLSearchParams(location.search), doneId=q.get('done');
-  if(q.get('mfResults')){
+  var doneChain=q.get('mfDoneChain');
+  var applied=null;
+  if((doneId||doneChain||queue&&queue.pendingId)&&queue){
+    applied=mfApplyReturn(queue,doneId,doneChain);
+    if(applied.applied){
+      view='queue';
+      applied.items.forEach(function(a){
+        if(!a.wasTodo)return;
+        if(a.item.type==='issue'||a.item.type==='issues-page')stats.issues++;
+        if(a.item.type==='pack'||a.item.type==='deck')stats.packs++;
+      });
+      lsSet(LS.stats,stats);
+      lsSet(LS.queue,queue);
+    }
+  }
+  /* Accumulated chain results count ONCE: only when this return
+     newly finished at least one stop (a revisited URL whose stops
+     are all already done adds nothing). */
+  if(q.get('mfResults')&&(!applied||applied.newlyDone>0)){
     var res=mfDecodeResults(q.get('mfResults'));
     stats.lastPack=res;stats.sold=(stats.sold||0)+res.sold;
     stats.gifted=(stats.gifted||0)+res.gifted;
     stats.sellTotal=(stats.sellTotal||0)+res.soldTotal;
     lsSet(LS.stats,stats);
   }
-  if((doneId||queue&&queue.pendingId)&&queue){
-    var applied=mfApplyReturn(queue,doneId);
-    if(applied.applied){
-      view='queue';
-      if(applied.wasTodo){
-        if(applied.item.type==='issue'||applied.item.type==='issues-page')stats.issues++;
-        if(applied.item.type==='pack'||applied.item.type==='deck')stats.packs++;
-        lsSet(LS.stats,stats);
-      }
-      lsSet(LS.queue,queue);
-    }
+  if(doneId||doneChain||q.get('mfResults'))
     history.replaceState(null,'',returnUrl());
-  }else if(q.get('mfResults')){
-    history.replaceState(null,'',returnUrl());
-  }
 })();
 /* Back-button return: bfcache restore re-renders and shows the pending prompt. */
 window.addEventListener('pageshow',function(){
@@ -938,6 +1032,8 @@ $('autoFlip').addEventListener('change',function(){readSetup();
   log('Auto-flip '+(setup.autoFlip?'ON':'OFF')+' — saved for all puppets.');});
 $('ultraLight').addEventListener('change',function(){readSetup();
   log('Template none / ultra-light '+(setup.ultraLight?'ON':'OFF')+' — saved for all puppets.');render();});
+$('skipQueue').addEventListener('change',function(){readSetup();
+  log('Skip queue between puppets '+(setup.skipQueue?'ON':'OFF')+' — saved.');render();});
 $('sellCfgBox').addEventListener('change',function(){readSetup();
   log('Inline-sell thresholds saved for all puppets.');});
 $('save').onclick=function(){readSetup();log('Saved on this phone.');};
@@ -946,7 +1042,7 @@ $('clear').onclick=function(){
   if(!confirm('Delete setup, queue and stats from this phone?'))return;
   pauseBuildNow(); /* cancel any pending build */
   Object.values(LS).forEach(function(k){localStorage.removeItem(k);});
-  setup={main:'',shared:'',puppets:'',inlinePacks:true,swipeDeck:true,sellMode:false,sellCfg:mfDefaultSellCfg(),sellTs:0,autoFlip:true,autoFlipTs:0,ultraLight:false,ultraLightTs:0};queue=null;stats={issues:0,packs:0,startedAt:null,sold:0,gifted:0,sellTotal:0,lastPack:null};
+  setup={main:'',shared:'',puppets:'',inlinePacks:true,swipeDeck:true,sellMode:false,sellCfg:mfDefaultSellCfg(),sellTs:0,autoFlip:true,autoFlipTs:0,ultraLight:false,ultraLightTs:0,skipQueue:true,skipTs:0};queue=null;stats={issues:0,packs:0,startedAt:null,sold:0,gifted:0,sellTotal:0,lastPack:null};
   view='setup';fillSetup();$('log').textContent='Cleared.';render();
 };
 $('editSetup').onclick=function(){pauseBuildNow();view='setup';fillSetup();render();};
