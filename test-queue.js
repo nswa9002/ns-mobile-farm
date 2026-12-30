@@ -383,7 +383,7 @@ for (const frag of ['initPackProcessing', 'mfFaceDownControl', 'mf-pack-panel',
   'mfAssembleSellFields', 'Junk', 'Sell @ ']) {
   assert(user.includes(frag), 'pack processing wiring: ' + frag);
 }
-assert(user.includes('@version      3.23.0'), 'userscript version bumped');
+assert(user.includes('@version      3.24.0'), 'userscript version bumped');
 
 /* bid badge labeling: NO automatic auction fetches (10/min rule).
    .deckcard-card-buyers is the pack-reveal badge community scripts read. */
@@ -483,7 +483,7 @@ console.log('test-queue.js: bid-badge assertions passed');
 console.log('test-queue.js: pack-processing assertions passed');
 
 /* ---- inline pack opening: toggle + literal real-button click ---- */
-assert(user.includes('@version      3.23.0'), 'userscript version bumped');
+assert(user.includes('@version      3.24.0'), 'userscript version bumped');
 /* no fetch-based opening left: no constructed open URL, no form copying,
    no retry ladder */
 for (const gone of ['mfInlineOpenUrl', 'mfPlainDeckUrl', 'mfExtractOpenPackAction',
@@ -1119,7 +1119,7 @@ console.log('test-queue.js: inline-sell assertions passed');
   assert(again.applied && !again.wasTodo && queue3.idx === 2);
   assert.strictEqual(H.mfApplyReturn(null, 'i1').applied, false);
   /* wiring: session activation + escape on login/sell-fetch states */
-  for (const frag of ['mf_active_at', 'mfBuildReturnUrl(ret, item, results, doneChain, tapState)',
+  for (const frag of ['mf_active_at', 'mfBuildReturnUrl(ret, item, results, doneChain, tapState, bankState)',
     'showBackEscape()', "esc.href = href", 'mf-diag',
     "localStorage.setItem('mf_active_at'"]) {
     assert(user.includes(frag), 'back-to-queue wiring: ' + frag);
@@ -1602,8 +1602,8 @@ console.log('test-queue.js: compact settings assertions passed');
 /* ---- tap stats session + overall (v3.20.0) ---- */
 {
   const U10 = require(path.join(__dirname, 'ns-mobile-farm.user.js'));
-  assert(user.includes('@version      3.23.0'), 'userscript version bumped');
-  assert(html.includes('sheet v3.23.0'), 'sheet version bumped');
+  assert(user.includes('@version      3.24.0'), 'userscript version bumped');
+  assert(html.includes('sheet v3.24.0'), 'sheet version bumped');
   assert.deepStrictEqual(H.MF_TAP_ACTIONS, U10.MF_TAP_ACTIONS);
   assert.deepStrictEqual(H.MF_TAP_ACTIONS,
     ['login','answer','openPack','sellFetch','sellConfirm','gift','junk',
@@ -1813,10 +1813,10 @@ console.log('test-queue.js: compact settings assertions passed');
 }
 
 
-/* ---- dark mode + minimal pack view (v3.23.0) ---- */
+/* ---- dark mode + minimal pack view (v3.24.0) ---- */
 {
   for (const frag of ['--bg:#0e1626','--card:#16233c','--ink:#f2e9d0','--gold-soft:#c9a227',
-    'color-scheme:dark',"font-family:Georgia,'Times New Roman',serif",'sheet v3.23.0'])
+    'color-scheme:dark',"font-family:Georgia,'Times New Roman',serif",'sheet v3.24.0'])
     assert(html.includes(frag), 'sheet dark theme: ' + frag);
   for (const frag of ['background:#24365e;color:#f2e9d0','border:2px solid #c9a227!important',
     "font-family:Georgia,'Times New Roman',serif",'height:120px!important',
@@ -1839,7 +1839,7 @@ console.log('test-queue.js: compact settings assertions passed');
     'flat design, no gradients');
 }
 
-/* ---- rarity card glow restored (v3.23.0) ---- */
+/* ---- rarity card glow restored (v3.24.0) ---- */
 {
   const colors={common:'#9aa4bd',uncommon:'#3fae5a',rare:'#3b82f6','ultra-rare':'#a855f7',epic:'#f59e0b',legendary:'#ffd23e'};
   for(const [r,c] of Object.entries(colors)){
@@ -1854,4 +1854,66 @@ console.log('test-queue.js: compact settings assertions passed');
   assert(!user.includes('html.mf-ultralight .mf-glow .mf-card-slot{box-shadow:0 0 0 3px'),
     'ultra-light has no glow ring');
   console.log('test-queue.js: rarity glow assertions passed');
+}
+
+
+/* ---- bank + deck capacity, zero extra taps (v3.24.0) ---- */
+{
+  const info = U.mfParseDeckInfo('<CARDS><INFO><BANK>162.73</BANK>'
+    + '<DECK_VALUE>6751.89</DECK_VALUE><NUM_CARDS>336</NUM_CARDS>'
+    + '</INFO></CARDS>');
+  assert.deepStrictEqual(info, {bankCents:16273, numCards:336, capacity:null},
+    'API INFO bank + num_cards parse');
+  assert.strictEqual(U.mfParseDeckInfo('<NATION></NATION>'), null, 'no bank fields -> null');
+  const dom = U.mfParseDeckDom('Your deck: 1,240 / 1,500 cards. Bank: 12.34');
+  assert.deepStrictEqual(dom, {bankCents:1234, numCards:1240, capacity:1500},
+    'DOM bank + count/capacity parse');
+  assert.strictEqual(H.mfParseDeckDom('Deck Capacity: 500').capacity, 500,
+    'sheet DOM capacity parse');
+  let st = U.mfRecordBank(null, 'Puppet One', info, 1000, 's1');
+  assert.strictEqual(st.puppets.puppet_one.bank, 16273, 'bank recorded');
+  assert.strictEqual(st.puppets.puppet_one.base, 16273, 'first read is session base');
+  st = U.mfRecordBank(st, 'puppet_one',
+    {bankCents:16300, numCards:340, capacity:500}, 2000, 's1');
+  assert.strictEqual(st.puppets.puppet_one.prev, 16273, 'prev bank kept');
+  assert.strictEqual(U.mfBankLine(st.puppets.puppet_one),
+    'Bank 163.00 (+0.27 session) · 340 / 500 cards (68%)', 'bank line');
+  /* capacity persists when a later API read lacks it */
+  st = U.mfRecordBank(st, 'puppet_one',
+    {bankCents:16310, numCards:341, capacity:null}, 3000, 's1');
+  assert.strictEqual(st.puppets.puppet_one.capacity, 500, 'capacity persists');
+  /* new session rebases delta */
+  st = U.mfRecordBank(st, 'puppet_one',
+    {bankCents:16400, numCards:342, capacity:null}, 4000, 's2');
+  assert.strictEqual(st.puppets.puppet_one.base, 16310, 'new session base = last bank');
+  /* near-full warning */
+  assert(U.mfBankLine({bank:100, base:100, cards:460, capacity:500})
+    .includes('near full'), 'near-full warning at 92%');
+  assert(U.mfBankLine({bank:100, base:100, cards:500, capacity:500})
+    .includes('deck full'), 'deck full at 100%');
+  /* encode/decode + merge newest-wins, no double count */
+  const enc = U.mfEncodeBank(st);
+  const dec = H.mfDecodeBank(enc);
+  assert.strictEqual(dec.puppets.puppet_one.bank, 16400, 'mfBank round-trip');
+  let merged = H.mfMergeBankState(dec, dec);
+  assert.strictEqual(merged.puppets.puppet_one.bank, 16400, 'revisited snapshot no change');
+  const stale = U.mfRecordBank(null, 'puppet_one',
+    {bankCents:1, numCards:1, capacity:null}, 500, 's1');
+  merged = H.mfMergeBankState(merged, stale);
+  assert.strictEqual(merged.puppets.puppet_one.bank, 16400, 'stale snapshot ignored');
+  assert.strictEqual(merged.puppets.puppet_one.capacity, 500, 'merge keeps capacity');
+  const totals = U.mfBankTotals(st, ['puppet_one', 'missing']);
+  assert.strictEqual(totals.bankCents, 16400, 'totals bank');
+  assert.strictEqual(totals.deltaCents, 90, 'totals session delta');
+  /* wiring: automatic after pack, zero taps, pass-back everywhere */
+  for (const frag of ['q=cards+info', 'mfRefreshBank(); /* pack done',
+    'mfNoLock: true', 'mfBank=', "safeLs('mf_bank_stats')",
+    'mf-bank-tag', 'bank: '])
+    assert(user.includes(frag), 'userscript bank wiring: ' + frag);
+  for (const frag of ['bankStatsQueue', 'bankStatsSetup', 'mfBankTotals',
+    "q.get('mfBank')", 'bank:bankStats', 'Bank + deck capacity'])
+    assert(html.includes(frag), 'sheet bank wiring: ' + frag);
+  assert(user.includes('@version      3.24.0'), 'userscript version bumped');
+  assert(html.includes('sheet v3.24.0'), 'sheet version bumped');
+  console.log('test-queue.js: bank + deck capacity assertions passed');
 }

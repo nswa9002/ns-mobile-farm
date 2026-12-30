@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         NS Mobile Farm
 // @namespace    ns-mobile-farm
-// @version      3.23.0
-// @description  Touch companion for the Mobile Farm tap-through sheet: ONE huge fixed right-side button (tap or swipe up) drives everything in inline mode — Next, log in, answer, open pack, back to queue. Pack opening feels like a power-pack app: burst, cards dealt one at a time, highest value first, auto-flipped face-up as shown (toggleable, rarity glow); KEEP or SELL never locked — values read from the card before flipping — sell at the standing bid price only when bid >= MV (bid below MV never sells — gift rules or skip; manual Sell disabled) — the Sell button itself becomes Confirm — + localid, disabled with no MV/bid. Optional inline-sell mode: big bar two-tap sells and one-tap gifts pack cards by per-rarity thresholds (gift when value is over 1.00 by default, legendaries always gift, gift beats sell; bid below MV never sells), results pass back to queue. Captcha ("Paperwork Inspection") pages lock the big bar until you solve the captcha yourself, then the bar becomes Proceed and clicks the page's own Proceed control — never solved or bypassed for you. Tap stats count every action tap by type per session and overall (sheet panel + diagnostics). The big bar does NOT lock on tap or on page arrival/navigation; it locks only once a request has actually been dispatched (fetch sent, form submit fired, page ajax clicked) and unlocks immediately when that response returns or errors, with a 15s watchdog auto-release if a dispatched request never returns (captcha lock exempt); per-action spent flags prevent double-taps/double submits without a grey lockout. Skip-queue-between-puppets (default on): after a stop finishes the bar goes straight to the next puppet in the chain, Back to queue stays as the small escape; gift is API c=giftcard prepare+execute in one tap, no page form. Only acts on URLs carrying mobilefarm=1. Never auto-clicks a restricted action — every login/answer/open/sell is your gesture (card flips are display-only; auto-flip removes the page's "flipped" class (flipped+ready = back showing; ready alone = face showing) in the DOM, display-only, no clicks or requests).
+// @version      3.24.0
+// @description  Touch companion for the Mobile Farm tap-through sheet: ONE huge fixed right-side button (tap or swipe up) drives everything in inline mode — Next, log in, answer, open pack, back to queue. Pack opening feels like a power-pack app: burst, cards dealt one at a time, highest value first, auto-flipped face-up as shown (toggleable, rarity glow); KEEP or SELL never locked — values read from the card before flipping — sell at the standing bid price only when bid >= MV (bid below MV never sells — gift rules or skip; manual Sell disabled) — the Sell button itself becomes Confirm — + localid, disabled with no MV/bid. Optional inline-sell mode: big bar two-tap sells and one-tap gifts pack cards by per-rarity thresholds (gift when value is over 1.00 by default, legendaries always gift, gift beats sell; bid below MV never sells), results pass back to queue. Captcha ("Paperwork Inspection") pages lock the big bar until you solve the captcha yourself, then the bar becomes Proceed and clicks the page's own Proceed control — never solved or bypassed for you. Bank + card count/deck capacity per puppet tracked automatically after each pack (zero extra taps). Tap stats count every action tap by type per session and overall (sheet panel + diagnostics). The big bar does NOT lock on tap or on page arrival/navigation; it locks only once a request has actually been dispatched (fetch sent, form submit fired, page ajax clicked) and unlocks immediately when that response returns or errors, with a 15s watchdog auto-release if a dispatched request never returns (captcha lock exempt); per-action spent flags prevent double-taps/double submits without a grey lockout. Skip-queue-between-puppets (default on): after a stop finishes the bar goes straight to the next puppet in the chain, Back to queue stays as the small escape; gift is API c=giftcard prepare+execute in one tap, no page form. Only acts on URLs carrying mobilefarm=1. Never auto-clicks a restricted action — every login/answer/open/sell is your gesture (card flips are display-only; auto-flip removes the page's "flipped" class (flipped+ready = back showing; ready alone = face showing) in the DOM, display-only, no clicks or requests).
 // @match        https://www.nationstates.net/*
 // @grant        GM_getValue
 // @grant        GM_setValue
@@ -1162,6 +1162,169 @@ function mfMergeTapStats(local,snapshot){
 }
 
 
+/* ---- bank + deck capacity (mirrored in sheet + userscript) ----
+   Per puppet: bank balance, card count vs deck capacity, session
+   delta. Read automatically after a pack is processed (zero extra
+   taps): one identified API read (q=cards+info -> INFO BANK /
+   NUM_CARDS) with deck-page DOM text as fallback (capacity is only
+   on the page, so last known capacity persists). Snapshot passes
+   back in mfBank like mfTaps; merge is per-puppet newest-wins, so a
+   revisited return URL never double-counts. Asks placed but not yet
+   settled are NOT in bank until the market settles them. */
+function mfBankNum(v){var n=Math.floor(Number(v)||0);return n>0?n:0;}
+function mfBankCents(v){
+  if(v==null)return null;
+  var n=parseFloat(String(v).replace(/,/g,''));
+  return isFinite(n)?Math.round(n*100):null;}
+function mfParseDeckInfo(xml){
+  var s=String(xml||''), out={bankCents:null,numCards:null,capacity:null};
+  var m=s.match(/<BANK>([\d.,]+)<\/BANK>/i);
+  if(m)out.bankCents=mfBankCents(m[1]);
+  m=s.match(/<NUM_CARDS>([\d,]+)<\/NUM_CARDS>/i);
+  if(m)out.numCards=parseInt(m[1].replace(/,/g,''),10);
+  m=s.match(/<(?:DECK_)?CAPACITY>([\d,]+)<\/(?:DECK_)?CAPACITY>/i)
+    ||s.match(/<MAX_CARDS>([\d,]+)<\/MAX_CARDS>/i);
+  if(m)out.capacity=parseInt(m[1].replace(/,/g,''),10);
+  return (out.bankCents!=null||out.numCards!=null||out.capacity!=null)?out:null;}
+function mfParseDeckDom(text){
+  var s=String(text||'').replace(/\s+/g,' ');
+  var out={bankCents:null,numCards:null,capacity:null}, m;
+  m=s.match(/bank[^0-9]{0,24}([\d,]+\.\d{2})/i);
+  if(m)out.bankCents=mfBankCents(m[1]);
+  m=s.match(/([\d,]+)\s*(?:\/|of)\s*([\d,]+)\s*cards/i)
+    ||s.match(/cards[^0-9]{0,16}([\d,]+)\s*(?:\/|of)\s*([\d,]+)/i);
+  if(m){out.numCards=parseInt(m[1].replace(/,/g,''),10);
+    out.capacity=parseInt(m[2].replace(/,/g,''),10);}
+  if(out.capacity==null){
+    m=s.match(/deck (?:capacity|space)[^0-9]{0,24}([\d,]+)/i);
+    if(m)out.capacity=parseInt(m[1].replace(/,/g,''),10);}
+  if(out.numCards==null){
+    m=s.match(/([\d,]+)\s*cards?\b/i);
+    if(m)out.numCards=parseInt(m[1].replace(/,/g,''),10);}
+  return (out.bankCents!=null||out.numCards!=null||out.capacity!=null)?out:null;}
+function mfCanonBankNation(s){
+  return String(s||'').trim().toLowerCase().replace(/\s+/g,'_');}
+function mfNormalizeBankEntry(raw){
+  raw=(raw&&typeof raw==='object')?raw:{};
+  var bank=(raw.bank==null?null:Math.round(Number(raw.bank)||0));
+  return {bank:bank,
+    base:(raw.base==null?bank:Math.round(Number(raw.base)||0)),
+    prev:(raw.prev==null?null:Math.round(Number(raw.prev)||0)),
+    cards:(raw.cards==null?null:mfBankNum(raw.cards)),
+    capacity:(raw.capacity==null?null:mfBankNum(raw.capacity)),
+    ts:mfBankNum(raw.ts)};}
+function mfNormalizeBankState(raw){
+  raw=(raw&&typeof raw==='object')?raw:{};
+  var puppets={}, src=(raw.puppets&&typeof raw.puppets==='object')?raw.puppets:{};
+  Object.keys(src).slice(0,300).forEach(function(n){
+    var name=mfCanonBankNation(n);
+    if(name)puppets[name]=mfNormalizeBankEntry(src[n]);});
+  return {v:1,sessionId:String(raw.sessionId||'')
+    .replace(/[^A-Za-z0-9_-]/g,'').slice(0,64),puppets:puppets};}
+/* New farming session: session delta restarts from last known bank. */
+function mfRebaseBankSession(state,sessionId){
+  var out=mfNormalizeBankState(state);
+  out.sessionId=String(sessionId||'').replace(/[^A-Za-z0-9_-]/g,'').slice(0,64);
+  Object.keys(out.puppets).forEach(function(n){
+    var e=out.puppets[n];e.base=e.bank;e.prev=null;});
+  return out;}
+function mfRecordBank(state,nation,info,now,sessionId){
+  var out=mfNormalizeBankState(state);
+  var name=mfCanonBankNation(nation);
+  if(!name||!info)return out;
+  if(sessionId&&sessionId!==out.sessionId)
+    out=mfRebaseBankSession(out,sessionId);
+  var e=out.puppets[name]||mfNormalizeBankEntry(null);
+  if(info.bankCents!=null){
+    if(e.bank!=null&&e.bank!==info.bankCents)e.prev=e.bank;
+    if(e.base==null)e.base=(e.prev!=null?e.prev:info.bankCents);
+    e.bank=info.bankCents;}
+  if(info.numCards!=null)e.cards=mfBankNum(info.numCards);
+  if(info.capacity!=null&&info.capacity>0)e.capacity=mfBankNum(info.capacity);
+  e.ts=mfBankNum(now)||Date.now();
+  out.puppets[name]=e;
+  return out;}
+function mfMergeBankState(local,snapshot){
+  var out=mfNormalizeBankState(local);
+  if(!snapshot)return out;
+  var snap=mfNormalizeBankState(snapshot);
+  Object.keys(snap.puppets).forEach(function(n){
+    var cur=out.puppets[n], inc=snap.puppets[n];
+    if(!cur||inc.ts>=cur.ts){
+      /* keep a known capacity if the newer read lacked one */
+      if(cur&&inc.capacity==null)inc.capacity=cur.capacity;
+      out.puppets[n]=inc;}
+    else if(cur.capacity==null&&inc.capacity!=null)cur.capacity=inc.capacity;});
+  var snapMax=Object.keys(snap.puppets).reduce(function(a,n){
+    return Math.max(a,snap.puppets[n].ts||0);},0);
+  var outMax=Object.keys(out.puppets).reduce(function(a,n){
+    return Math.max(a,out.puppets[n].ts||0);},0);
+  if(snap.sessionId&&snapMax>=outMax)out.sessionId=snap.sessionId;
+  return out;}
+function mfEncodeBank(state){
+  var s=mfNormalizeBankState(state);
+  var rows=Object.keys(s.puppets).sort().map(function(n){var e=s.puppets[n];
+    return [n,e.bank,e.base,e.prev,e.cards,e.capacity,e.ts];});
+  if(!rows.length)return '';
+  var json=JSON.stringify({v:1,s:s.sessionId,p:rows});
+  var b64=(typeof btoa!=='undefined')?btoa(json)
+    :Buffer.from(json,'utf8').toString('base64');
+  return b64.replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');}
+function mfDecodeBank(str){
+  if(!str)return null;
+  try{var b64=String(str).replace(/-/g,'+').replace(/_/g,'/');
+    while(b64.length%4)b64+='=';
+    var json=(typeof atob!=='undefined')?atob(b64)
+      :Buffer.from(b64,'base64').toString('utf8');
+    var parsed=JSON.parse(json);
+    if(!parsed||parsed.v!==1)return null;
+    var puppets={};
+    (parsed.p||[]).forEach(function(r){
+      if(!Array.isArray(r)||!r[0])return;
+      puppets[r[0]]={bank:r[1],base:r[2],prev:r[3],cards:r[4],
+        capacity:r[5],ts:r[6]};});
+    return mfNormalizeBankState({sessionId:parsed.s,puppets:puppets});
+  }catch(e){return null;}}
+function mfBankTotals(state,nations){
+  var s=mfNormalizeBankState(state);
+  var names=nations&&nations.length
+    ?nations.map(mfCanonBankNation).filter(function(n){return s.puppets[n];})
+    :Object.keys(s.puppets);
+  var out={bankCents:0,deltaCents:0,cards:0,capacity:0,count:0,known:0};
+  names.forEach(function(n){var e=s.puppets[n];if(!e)return;
+    out.count++;
+    if(e.bank!=null){out.known++;out.bankCents+=e.bank;
+      if(e.base!=null)out.deltaCents+=e.bank-e.base;}
+    if(e.cards!=null)out.cards+=e.cards;
+    if(e.capacity!=null)out.capacity+=e.capacity;});
+  return out;}
+function mfFmtBankCents(c){
+  if(c==null)return '—';
+  var sign=c<0?'-':'', a=Math.abs(c);
+  return sign+Math.floor(a/100)+'.'+('0'+(a%100)).slice(-2);}
+function mfFmtSignedCents(c){
+  if(c==null)return '';
+  return (c>0?'+':'')+mfFmtBankCents(c);}
+function mfCapacityPct(e){
+  if(!e||e.cards==null||!e.capacity)return null;
+  return Math.round(100*e.cards/e.capacity);}
+function mfBankLine(e){
+  if(!e||(e.bank==null&&e.cards==null))return '';
+  var parts=[];
+  if(e.bank!=null){
+    var d=(e.base!=null)?e.bank-e.base:null;
+    parts.push('Bank '+mfFmtBankCents(e.bank)
+      +(d?' ('+mfFmtSignedCents(d)+' session)':''));}
+  if(e.cards!=null){
+    var pct=mfCapacityPct(e);
+    parts.push(e.cards.toLocaleString('en-US')
+      +(e.capacity?' / '+e.capacity.toLocaleString('en-US'):'')
+      +' cards'+(pct!=null?' ('+pct+'%)':'')
+      +(pct!=null&&pct>=100?' — deck full'
+        :pct!=null&&pct>=90?' — near full':''));}
+  return parts.join(' · ');}
+
+
 /* ---- skip-queue-between-puppets chain (pure; unit-tested) ----
    The sheet sends the next ~5 stops in mfChain so the bar can go
    puppet-to-puppet without returning to the queue. Navigation only:
@@ -1251,7 +1414,9 @@ function mfBuildChainItemUrl(item, opts) {
     + (o.tapSession ? '&mfTapSession=' + encodeURIComponent(o.tapSession)
       + '&mfTapSessionTs=' + (o.tapSessionTs || 0) : '')
     + (o.tapResetTs ? '&mfTapReset=' + o.tapResetTs : '')
-    + (o.taps ? '&mfTaps=' + encodeURIComponent(mfEncodeTapStats(o.taps)) : '');
+    + (o.taps ? '&mfTaps=' + encodeURIComponent(mfEncodeTapStats(o.taps)) : '')
+    + (o.bank && mfEncodeBank(o.bank)
+      ? '&mfBank=' + encodeURIComponent(mfEncodeBank(o.bank)) : '');
   const chain = mfEncodeChain(o.chain);
   if (chain) u += '&mfChain=' + encodeURIComponent(chain);
   const done = mfEncodeDoneChain(o.doneChain);
@@ -1276,12 +1441,12 @@ function mfResolveSkipSync(param, paramTs, stored, storedTs) {
 /* Build the Back-to-queue URL. Strips any stale done/mfResults already
    on the return URL so params never duplicate, and rejects non-http(s)
    return URLs (caller falls back to history). */
-function mfBuildReturnUrl(ret, item, results, doneChain, taps) {
+function mfBuildReturnUrl(ret, item, results, doneChain, taps, bank) {
   if (!ret || !/^https?:\/\//i.test(ret)) return null;
   const hashAt = ret.indexOf('#');
   const hash = hashAt >= 0 ? ret.slice(hashAt) : '';
   let base = hashAt >= 0 ? ret.slice(0, hashAt) : ret;
-  base = base.replace(/([?&])(done|mfResults|mfDoneChain|mfTaps)=[^&]*/g, '$1')
+  base = base.replace(/([?&])(done|mfResults|mfDoneChain|mfTaps|mfBank)=[^&]*/g, '$1')
     .replace(/[?]&+/, '?').replace(/[?&]$/, '');
   let u = base + (base.includes('?') ? '&' : '?')
     + 'done=' + encodeURIComponent(item || '');
@@ -1289,6 +1454,8 @@ function mfBuildReturnUrl(ret, item, results, doneChain, taps) {
   if (done) u += '&mfDoneChain=' + encodeURIComponent(done);
   if (results) u += '&mfResults=' + encodeURIComponent(mfEncodeResults(results));
   if (taps) u += '&mfTaps=' + encodeURIComponent(mfEncodeTapStats(taps));
+  if (bank && mfEncodeBank(bank))
+    u += '&mfBank=' + encodeURIComponent(mfEncodeBank(bank));
   return u + hash;
 }
 /* NationStates form submits and redirects can drop our query params.
@@ -1379,7 +1546,7 @@ function mfApplyTemplateNone(href) {
 function mfStripSyncParams(href) {
   try {
     const u = new URL(href);
-    for (const k of ['mfInline', 'mfSwipe', 'mfSellMode', 'mfSellCfg', 'mfSellTs', 'mfAutoFlip', 'mfAutoFlipTs', 'mfUltraLight', 'mfUltraLightTs', 'mfSkipQueue', 'mfSkipTs', 'mfmain', 'mfTaps', 'mfTapSession', 'mfTapSessionTs', 'mfTapReset']) {
+    for (const k of ['mfInline', 'mfSwipe', 'mfSellMode', 'mfSellCfg', 'mfSellTs', 'mfAutoFlip', 'mfAutoFlipTs', 'mfUltraLight', 'mfUltraLightTs', 'mfSkipQueue', 'mfSkipTs', 'mfmain', 'mfTaps', 'mfTapSession', 'mfTapSessionTs', 'mfTapReset', 'mfBank']) {
       u.searchParams.delete(k);
     }
     return u.toString();
@@ -1428,6 +1595,10 @@ if (typeof module !== 'undefined' && module.exports) {
     MF_TAP_ACTIONS, MF_TAP_LABELS, MF_TAP_IDLE_MS, mfNormalizeTapStats,
     mfTapTotal, mfTapRatios, mfNewTapSession, mfResetTapStats, mfCountTap,
     mfEncodeTapStats, mfDecodeTapStats, mfMergeTapStats,
+    mfParseDeckInfo, mfParseDeckDom, mfNormalizeBankState,
+    mfRebaseBankSession, mfRecordBank, mfMergeBankState, mfEncodeBank,
+    mfDecodeBank, mfBankTotals, mfFmtBankCents, mfFmtSignedCents,
+    mfCapacityPct, mfBankLine,
     MF_LOCK_WATCHDOG_MS, mfLockWatchdogDue,
   };
 }
@@ -1559,6 +1730,26 @@ function main() {
     });
   }
   saveTapState();
+  /* Bank + deck capacity per puppet: persisted here, merged from
+     mfBank snapshots (sheet/chain), passed back on return/chain.
+     Session aligns with the tap session; a new session rebases
+     deltas to last known bank. Read after pack processing only. */
+  let bankState = mfNormalizeBankState(null);
+  try { bankState = mfNormalizeBankState(
+    JSON.parse(safeLs('mf_bank_stats') || 'null')); }
+  catch (e) { /* fresh bank tracking */ }
+  if (params.get('mfBank')) {
+    const snap = mfDecodeBank(params.get('mfBank'));
+    if (snap) bankState = mfMergeBankState(bankState, snap);
+  }
+  if (tapState.session.id && bankState.sessionId !== tapState.session.id)
+    bankState = mfRebaseBankSession(bankState, tapState.session.id);
+  function saveBankState() {
+    try { localStorage.setItem('mf_bank_stats', JSON.stringify(bankState)); }
+    catch (e) { /* bonus tracking; never block the flow */ }
+  }
+  saveBankState();
+  let mfBankRefreshKey = '';
   const inlineEffective = inlinePacks || sellMode;
   /* Main nation for gift-to-main: sheet mfmain param wins (stored),
      else the ⚙ main nation. */
@@ -1808,6 +1999,8 @@ function main() {
       + '&mfTapSessionTs=' + (tapState.session.startedAt || 0)
       + (tapState.resetTs ? '&mfTapReset=' + tapState.resetTs : '')
       + '&mfTaps=' + encodeURIComponent(mfEncodeTapStats(tapState))
+      + (mfEncodeBank(bankState)
+        ? '&mfBank=' + encodeURIComponent(mfEncodeBank(bankState)) : '')
       + (mfEncodeChain(mfChainItems)
         ? '&mfChain=' + encodeURIComponent(mfEncodeChain(mfChainItems)) : '')
       + (mfEncodeDoneChain(mfDoneChainPrior)
@@ -2006,6 +2199,7 @@ function main() {
       'Inline packs are off, so no processing — cards are in the deck. ' +
       'Hit the bottom bar to move right on.';
     showNextOrBack();
+    mfRefreshBank(); /* pack opened: bank/capacity, zero extra taps */
   }
 
   /* No real open-pack button on this page: plain message + the list of
@@ -2066,6 +2260,7 @@ function main() {
       mfTapSessionTs: String(tapState.session.startedAt || 0),
       ...(tapState.resetTs ? { mfTapReset: String(tapState.resetTs) } : {}),
       mfTaps: mfEncodeTapStats(tapState),
+      ...(mfEncodeBank(bankState) ? { mfBank: mfEncodeBank(bankState) } : {}),
       ...(mfEncodeChain(mfChainItems) ? { mfChain: mfEncodeChain(mfChainItems) } : {}),
       ...(mfEncodeDoneChain(mfDoneChainPrior)
         ? { mfDoneChain: mfEncodeDoneChain(mfDoneChainPrior) } : {}),
@@ -2086,7 +2281,7 @@ function main() {
 
   function backButton(ret, item) {
     const doneChain = mfDoneChainPrior.concat(item ? [item] : []);
-    const href = mfBuildReturnUrl(ret, item, null, doneChain, tapState);
+    const href = mfBuildReturnUrl(ret, item, null, doneChain, tapState, bankState);
     let spent = false; /* double-tap guard without a lockout */
     return {
       label: '⬅ Back to queue', cls: 'mf-back', href,
@@ -2099,7 +2294,7 @@ function main() {
         try {
           const results = (mfPackCards.length || mfSessionResults)
             ? mfCurrentResults() : null;
-          u = mfBuildReturnUrl(ret, item, results, doneChain, tapState) || href;
+          u = mfBuildReturnUrl(ret, item, results, doneChain, tapState, bankState) || href;
         } catch (e) { /* results are a bonus; never block going back */ }
         try { sessionStorage.removeItem('mf_active_at'); } catch (e) {}
         try {
@@ -2149,7 +2344,7 @@ function main() {
           sellMode, sellCfg, sellTs: sellModeTs,
           autoFlip, autoFlipTs, ultraLight, ultraLightTs,
           skipQueue, skipTs, chain: remaining, doneChain, results,
-          taps: tapState, tapSession: tapState.session.id,
+          taps: tapState, bank: bankState, tapSession: tapState.session.id,
           tapSessionTs: tapState.session.startedAt,
           tapResetTs: tapState.resetTs,
         });
@@ -2366,6 +2561,12 @@ function main() {
       tag.className = 'mf-inlinesell-tag mf-tap-tag';
       tag.textContent = mfTapTagText();
       primaryBtn.appendChild(tag);
+    } else if (mfBankLine(mfBankEntry())) {
+      /* pack view: only the bank/capacity line, no other fluff */
+      const tag = document.createElement('span');
+      tag.className = 'mf-inlinesell-tag mf-bank-tag';
+      tag.textContent = mfBankLine(mfBankEntry());
+      primaryBtn.appendChild(tag);
     }
     /* A fresh actionable state unlocks; a locked state (dispatched
        request in flight, captcha) stays locked until its response
@@ -2472,7 +2673,7 @@ function main() {
           + ' dpr ' + window.devicePixelRatio
           + '\nviewport meta: ' + (meta ? meta.getAttribute('content') : '(missing)');
       } catch (e) { /* diagnostics only */ }
-      const text = 'Mobile Farm v3.20.2\nbranch: ' + mfBranch
+      const text = 'Mobile Farm v3.24.0\nbranch: ' + mfBranch
         + '\npage: ' + location.pathname
         + '\nitem: ' + (itemId || '(none)')
         + '\nreturn: ' + ret
@@ -2504,6 +2705,7 @@ function main() {
         + '\ntaps by action (session/overall): '
         + MF_TAP_ACTIONS.map(a => a + ' ' + tapState.session.counts[a]
             + '/' + tapState.overall.counts[a]).join(', ')
+        + '\nbank: ' + (mfBankLine(mfBankEntry()) || '(unknown)')
         + '\npack cards: ' + mfPackCards.length
         + '\nsettings backend: ' + mfStorageBackend()
         + '\nmain set: ' + (loadCreds().main ? 'yes' : 'no')
@@ -2555,6 +2757,8 @@ function main() {
       + '&mfTapSessionTs=' + (tapState.session.startedAt || 0)
       + (tapState.resetTs ? '&mfTapReset=' + tapState.resetTs : '')
       + '&mfTaps=' + encodeURIComponent(mfEncodeTapStats(tapState))
+      + (mfEncodeBank(bankState)
+        ? '&mfBank=' + encodeURIComponent(mfEncodeBank(bankState)) : '')
       + (mfEncodeChain(mfChainItems)
         ? '&mfChain=' + encodeURIComponent(mfEncodeChain(mfChainItems)) : '')
       + (mfEncodeDoneChain(mfDoneChainPrior)
@@ -2813,14 +3017,16 @@ function main() {
     const wait = Math.max(0, 700 - (Date.now() - mfLastFetchAt));
     if (wait) await mfSleep(wait); /* spacing wait: not dispatched, no lock */
     mfLastFetchAt = Date.now();
-    mfBeginRequestLock(); /* fetch sent now */
+    const noLock = !!(opts && opts.mfNoLock);
+    if (opts) { opts = Object.assign({}, opts); delete opts.mfNoLock; }
+    if (!noLock) mfBeginRequestLock(); /* fetch sent now */
     try {
       const res = await fetch(url, Object.assign(
         { credentials: 'same-origin', redirect: 'follow' }, opts || {}));
       return { status: res.status, text: await res.text(),
         url: res.url || url, redirected: !!res.redirected };
     } finally {
-      mfEndRequestLock(); /* response returned (or errored): unlock now */
+      if (!noLock) mfEndRequestLock(); /* response returned: unlock now */
     }
   }
   function mfIdentified(href) {
@@ -3111,6 +3317,8 @@ function main() {
         && cards.every(c => c.state !== 'open')) {
       showNextOrBack();
     }
+    if (cards.length && cards.every(c => c.state !== 'open'))
+      mfRefreshBank(); /* pack done: bank/capacity, zero extra taps */
   }
 
   /* Inject KEEP / SELL onto the REAL card (moved, not cloned). No
@@ -3892,6 +4100,68 @@ function main() {
      in labeling (left in deck, counted skipped). Small top-left
      escapes: Skip card / Manual processing. Results pass back in
      the return URL (mfResults). */
+
+  /* Bank/capacity read after a pack: ONE identified API read
+     (q=cards+info), deck-page DOM text as fallback. Zero extra
+     taps and no bar lock — if the user taps Next first, navigation
+     simply wins and the next pack refreshes it. Deduped per pack. */
+  function mfBankEntry(nation) {
+    return bankState.puppets[mfCanonBankNation(nation || targetNation)] || null;
+  }
+  function mfShowBankLine() {
+    const line = mfBankLine(mfBankEntry());
+    if (!line) return;
+    const panel = document.getElementById('mf-pack-panel');
+    if (panel) {
+      let el = panel.querySelector('.mf-bank-line');
+      if (!el) {
+        el = document.createElement('div');
+        el.className = 'mf-bank-line';
+        panel.appendChild(el);
+      }
+      el.textContent = line;
+    }
+    document.querySelectorAll('.mf-bank-tag').forEach(el => {
+      el.textContent = line;
+    });
+  }
+  async function mfRefreshBank() {
+    const nation = mfCanonBankNation(targetNation || loggedNation);
+    if (!nation) return;
+    const key = (itemId || '') + ':' + nation + ':'
+      + mfPackCards.map(c => c.info.cardId).join(',');
+    if (key === mfBankRefreshKey) { mfShowBankLine(); return; }
+    mfBankRefreshKey = key;
+    let info = null;
+    try {
+      const url = 'https://www.nationstates.net/cgi-bin/api.cgi?nation='
+        + encodeURIComponent(nation) + '&q=cards+info'
+        + '&script=' + encodeURIComponent('MobileFarm__usedBy_'
+          + (mainNation || loadCreds().main || 'unknown'))
+        + '&userclick=' + Date.now();
+      const r = await mfSpacedFetch(url, { mfNoLock: true });
+      if (r.status === 200) info = mfParseDeckInfo(r.text);
+    } catch (e) { /* DOM fallback below */ }
+    const dom = mfParseDeckDom(document.body
+      ? document.body.innerText || document.body.textContent : '');
+    if (dom) {
+      info = info || {};
+      if (info.bankCents == null) info.bankCents = dom.bankCents;
+      if (info.numCards == null) info.numCards = dom.numCards;
+      if (info.capacity == null) info.capacity = dom.capacity;
+    }
+    if (!info || (info.bankCents == null && info.numCards == null
+        && info.capacity == null)) return;
+    bankState = mfRecordBank(bankState, nation, info, Date.now(),
+      tapState.session.id);
+    saveBankState();
+    mfShowBankLine();
+    /* Refresh escape/next hrefs so the snapshot rides along even
+       if the bar was rendered before the read landed. */
+    showBackEscape();
+    if (!mfSellModeActive && mfPackCards.length
+        && mfPackCards.every(c => c.state !== 'open')) showNextOrBack();
+  }
   function mfResultsFromCards(cards) {
     const sum = mfPackTotals(cards || []);
     return { sold: sum.sold, gifted: sum.gifted, kept: sum.kept,
@@ -3980,6 +4250,7 @@ function main() {
       } else {
         showNextOrBack(); /* last actionable card done (incl. gifted) */
       }
+      mfRefreshBank(); /* pack done: bank/capacity, zero extra taps */
       return;
     }
     mfSellModeShowCard(card);
@@ -4588,6 +4859,7 @@ function main() {
       .mf-dot-done{background:#24365e}
       .mf-pack-total{font-size:16px;font-weight:800;color:#2e7d4f;min-height:20px}
       .mf-pack-status{font-size:15px;color:#e3c565;margin:0;padding:10px 12px;background:#16233c;border:1px solid #33456b;border-radius:10px}
+.mf-bank-line{font-size:15px;color:#e3c565;text-align:center;padding:6px 10px}
       .mf-summary-title{font-family:Georgia,'Times New Roman',serif;font-size:26px;font-weight:700;color:#f2e9d0;margin-top:6px}
       .mf-summary-line{font-size:17px;color:#b3a888;margin-top:4px;line-height:1.45}
       /* pack burst overlay */

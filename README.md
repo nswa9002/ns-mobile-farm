@@ -161,7 +161,24 @@ swipe up on it.
    Setup. Counts live in the userscript's localStorage and ride back
    to the sheet in the return/chain URLs (`mfTaps` snapshot, merged
    by session id so revisiting a return link never double-counts).
-7. **Bar lockout (request-only):** tapping or swiping the big bar
+7. **Bank + deck capacity (zero extra taps):** after each pack is
+   processed (manual, inline-sell, or inline-off open), the userscript
+   automatically makes ONE identified API read (`q=cards+info`, the
+   cards INFO shard: `BANK` + `NUM_CARDS`) for that puppet, with the
+   deck page's own text as fallback — deck capacity is only shown on
+   the page, so the last known capacity is kept per puppet. No tap,
+   no confirm, no bar lock: if you tap Next before the read lands,
+   navigation wins and the next pack refreshes it. Per puppet it
+   tracks bank, session delta (building a queue rebases the delta to
+   last known bank), and card count vs capacity with % full and a
+   near-full warning at 90%+. The pack-complete bar/panel shows one
+   small line (`Bank 163.00 (+0.27 session) · 340 / 500 cards
+   (68%)`); the sheet queue shows every puppet plus the all-puppet
+   bank total and session delta. Snapshots ride back in `mfBank`
+   (merged per-puppet newest-wins, never double-counted). Note:
+   asks placed are not in bank until the market settles them, so a
+   sale shows up in a later read, not the pack it was placed in.
+8. **Bar lockout (request-only):** tapping or swiping the big bar
    does **not** lock it, and pages never arrive with a "Loading…"
    lock. The bar locks (greyed "Working…") only once a request
    has actually been dispatched — a fetch sent (sell fetch/submit,
@@ -177,7 +194,7 @@ swipe up on it.
    never returns within 15 seconds, a watchdog auto-releases the
    lock and restores the actionable bar (captcha lock exempt; the
    **i** diagnostics count watchdog fires).
-8. **Captcha ("Paperwork Inspection"):** if NationStates interposes
+9. **Captcha ("Paperwork Inspection"):** if NationStates interposes
    a captcha page, the big bar locks as **Complete captcha
    above** (greyed, taps do nothing) and the captcha is scrolled
    into view. Solve it yourself — the tool never solves or bypasses
