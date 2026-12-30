@@ -2,7 +2,9 @@
 
 Clean NationStates-themed dark design: deep navy/charcoal surfaces, gold
 accents, cream text, serif headings, flat simple controls. Function first —
-one large fixed bottom bar drives the whole flow. Pack processing shows
+one large bottom bar, fixed relative to the screen in the same spot and
+size on every page and state (it does not move on scroll or swipe),
+drives the whole flow. Pack processing shows
 only the card name, rarity/value line and action buttons above the card
 (plus a small back escape and gear); tap stats live on the sheet and in
 the diagnostics panel.
@@ -76,23 +78,6 @@ swipe up on it.
    pauses loading, returning to the sheet resumes it — no duplicates.
    If the browser blocks reading the API from the sheet's origin
    (CORS), it falls back to links-only stops (issues page + deck page).
-**Progress on the button:** the big bar's small second line always
-shows **Stop X/Y** for the queue (login, answer, open, sell/gift,
-next, back, and the locked captcha bar alike), plus **Card n/5**
-while a pack is being processed. The sheet passes the count in
-`mfProg`, chain navigation increments it, and it is stored on the
-phone so param-dropping hops (login/enact/captcha) keep it. The
-sheet's queue header and big button show the same Stop X/Y.
-
-**No zoom/shift on quick taps:** active pages force
-`maximum-scale=1, user-scalable=no`, `touch-action:manipulation`
-on the bar/buttons/body, a double-tap guard on the tool's own UI
-only (page controls and the captcha are never blocked),
-`overflow-anchor:none`, and fixed body padding so the bar
-rendering never shifts layout. Tradeoff: pinch zoom is disabled
-on active farming pages — turn the userscript off (or finish the
-stop) if you need to zoom in to read something.
-
 2. **Next** opens the stop in the same tab. Wrong nation or logged
    out: the bottom bar becomes "Log in as <nation>".
 3. **Issues:** options listed, middle highlighted; the bottom bar

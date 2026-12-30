@@ -2,13 +2,13 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <!-- Deliberately NO apple-mobile-web-app-capable / standalone manifest:
      a home-screen icon must open in Safari proper, because Safari
      extensions (the Userscripts app) do not run inside standalone
      home-screen web apps. -->
 <title>NS Mobile Farm</title>
-<!-- sheet v3.25.0 (NationStates dark theme) -->
+<!-- sheet v3.26.0 (NationStates dark theme) -->
 <style>
   /* NationStates dark theme: deep navy/charcoal, gold, cream text. Simple and flat. */
   :root{--bg:#0e1626;--card:#16233c;--ink:#f2e9d0;--mut:#b3a888;--navy:#f2e9d0;
@@ -20,9 +20,6 @@
     --mf-btn-right:calc(12px + env(safe-area-inset-right));
     --mf-btn-left:calc(12px + env(safe-area-inset-left));}
   *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-  html,body{touch-action:manipulation;overflow-anchor:none;-webkit-text-size-adjust:100%;text-size-adjust:100%;scrollbar-gutter:stable}
-  button,a,input,select,textarea,label{touch-action:manipulation}
-  .mf-prog-tag{display:block;font-size:14px;font-weight:700;opacity:.85;margin-top:2px}
   body{margin:0;background:var(--bg);color:var(--ink);
     font:17px/1.5 -apple-system,system-ui,sans-serif;
     padding:20px 16px calc(var(--mf-btn-h) + 56px)}
@@ -68,7 +65,7 @@
   .tapstats th,.tapstats td{padding:5px 6px;text-align:right;border-top:1px solid var(--line)}
   .tapstats th:first-child,.tapstats td:first-child{text-align:left}
   /* Primary bar: full-width, fixed, same spot/size in every state. */
-  #primary{position:fixed;z-index:99999;width:var(--mf-btn-w);height:var(--mf-btn-h);
+  #primary{position:fixed!important;top:auto!important;transform:none!important;float:none!important;z-index:99999;width:var(--mf-btn-w);height:var(--mf-btn-h);
     left:var(--mf-btn-left);right:var(--mf-btn-right);bottom:var(--mf-btn-bottom);
     font-size:28px;font-weight:700;border-radius:16px;background:#24365e;color:#f2e9d0;
     border:2px solid var(--gold-soft);padding:12px 16px;
@@ -341,7 +338,6 @@ function itemUrl(item, main, returnUrl, inlinePacks, swipeDeck, opts){
       ?'&mfBank='+encodeURIComponent(mfEncodeBank(opts.bank)):'')
     +((opts&&opts.chain&&mfEncodeChain(opts.chain))
       ?'&mfChain='+encodeURIComponent(mfEncodeChain(opts.chain)):'')
-    +(mfEncodeProg(opts&&opts.prog)?'&mfProg='+mfEncodeProg(opts.prog):'')
     +'&script='+encodeURIComponent(scriptId(main))+'&userclick='+Date.now();
 }
 /* Streaming queue building (like Hare): items for ONE puppet at a time,
@@ -936,35 +932,6 @@ function mfDecodeDoneChain(str){
     if(/^[A-Za-z0-9_-]+$/.test(x)&&!seen[x]){seen[x]=1;out.push(x);}});
   return out;}
 
-
-/* ---- queue progress (mirrored in the userscript) ----
-   mfProg=<stop>.<total> on every queue link; the big bar shows
-   Stop X/Y (plus Card n/5 in a pack) on every page. */
-function mfEncodeProg(prog){
-  var p=(prog&&typeof prog==='object')?prog:mfDecodeProg(prog);
-  if(!p)return '';
-  var i=Math.max(1,Math.floor(Number(p.i)||0));
-  return i+'.'+Math.max(i,Math.floor(Number(p.total)||0));}
-function mfDecodeProg(str){
-  var m=String(str||'').match(/^(\d+)\.(\d+)$/);
-  if(!m)return null;
-  var i=parseInt(m[1],10),total=parseInt(m[2],10);
-  if(!(i>=1)||!(total>=1))return null;
-  return {i:i,total:Math.max(i,total)};}
-function mfNextProg(prog){
-  var p=(prog&&typeof prog==='object')?prog:mfDecodeProg(prog);
-  if(!p)return null;
-  return {i:p.i+1,total:Math.max(p.total,p.i+1)};}
-function mfCardProg(cards){
-  var list=cards||[];if(!list.length)return null;
-  var done=list.filter(function(c){return c&&c.state&&c.state!=='open';}).length;
-  return {n:Math.min(done+1,list.length),total:list.length};}
-function mfProgText(prog,card){
-  var p=(prog&&typeof prog==='object')?prog:mfDecodeProg(prog),parts=[];
-  if(p)parts.push('Stop '+p.i+'/'+p.total);
-  if(card&&card.total)parts.push('Card '+card.n+'/'+card.total);
-  return parts.join(' \u00b7 ');}
-
 /* Apply a Back-to-queue return (?done=<id>) to the persisted queue.
    Falls back to the pending item when the id is missing/unknown (params
    can be dropped by redirects), never moves the index backwards, and
@@ -1024,8 +991,6 @@ if(typeof module!=='undefined'&&module.exports){
     mfEncodeBank:mfEncodeBank,mfDecodeBank:mfDecodeBank,mfBankTotals:mfBankTotals,
     mfFmtBankCents:mfFmtBankCents,mfFmtSignedCents:mfFmtSignedCents,
     mfCapacityPct:mfCapacityPct,mfBankLine:mfBankLine,
-    mfEncodeProg:mfEncodeProg,mfDecodeProg:mfDecodeProg,mfNextProg:mfNextProg,
-    mfCardProg:mfCardProg,mfProgText:mfProgText,
     MF_SWIPE_MIN_PX:MF_SWIPE_MIN_PX};
 }
 
@@ -1342,23 +1307,15 @@ function current(){return queue&&queue.idx<queue.items.length?queue.items[queue.
 function fmtDur(ms){var s=Math.round(ms/1000);return Math.floor(s/60)+'m '+(s%60)+'s';}
 
 /* The fixed primary button: same element, same spot; label/action per state. */
-var primaryAction=null, sheetProgText='';
+var primaryAction=null;
 function setPrimary(label,cls,fn,disabled){
   var b=$('primary');
   b.textContent=label;b.className=cls||'';b.disabled=!!disabled;
-  if(sheetProgText){var tag=document.createElement('span');
-    tag.className='mf-prog-tag';tag.textContent=sheetProgText;b.appendChild(tag);}
   primaryAction=fn;
 }
-/* Double-tap zoom guard on the big button only. */
-(function(){var last=0;document.addEventListener('touchend',function(e){
-  if(!e.target.closest||!e.target.closest('#primary'))return;
-  var now=Date.now();if(now-last<=300)e.preventDefault();last=now;
-},{passive:false});})();
 /* Tap OR swipe up on the big button fires the current action. A swipe
    suppresses the click that follows it so the action never fires twice;
-   disabled states (Building…) ignore both. The button follows your finger
-   a little while swiping and lights up past the threshold. */
+   disabled states (Building…) ignore both. The button never moves; it only lights up past the threshold. */
 function attachSwipe(btn,fire){
   var start=null,suppressClickUntil=0;
   function reset(){start=null;btn.style.transform='';btn.classList.remove('mf-swiping');}
@@ -1370,7 +1327,7 @@ function attachSwipe(btn,fire){
   btn.addEventListener('pointermove',function(e){
     if(!start||e.pointerId!==start.id)return;
     var dy=Math.max(-72,Math.min(0,e.clientY-start.y));
-    btn.style.transform='translateY('+(dy*0.5)+'px)';
+    /* Bar never moves: swipe is detected, button stays fixed. */
     btn.classList.toggle('mf-swiping',dy<=-MF_SWIPE_MIN_PX);
   });
   btn.addEventListener('pointerup',function(e){
@@ -1448,7 +1405,6 @@ function render(){
       +' · asks placed '+lp.placed+' · skipped '+lp.skipped;
   }else $('lastPack').textContent='';
   var cur=current();
-  sheetProgText=cur?mfProgText({i:queue.idx+1,total:total}):'';
   var pending=!!(queue.pendingId&&cur&&queue.pendingId===cur.id);
   $('pendingBox').classList.toggle('hidden',!pending);
   if(!cur&&buildActive()){
@@ -1467,7 +1423,7 @@ function render(){
     var label={'issue':'Issue','pack':'Pack','issues-page':'Issues','deck':'Deck / packs'}[cur.type];
     $('current').innerHTML='<div class="item"><span class="type">'+label+'</span><br>'
       +cur.nation.replace(/_/g,' ')+'</div>'
-      +'<div class="small">Stop '+(queue.idx+1)+'/'+total+(buildActive()?' so far':'')
+      +'<div class="small">Stop '+(queue.idx+1)+' of '+total+(buildActive()?' so far':'')
       +(queue.items[queue.idx-1]&&queue.items[queue.idx-1].nation!==cur.nation?' · login switch coming up':'')
       +(mfBankLine(bankStats.puppets[cur.nation])
         ?'<div class="small">'+mfBankLine(bankStats.puppets[cur.nation])+'</div>':'')
@@ -1496,7 +1452,7 @@ async function openCurrent(){
     ?queue.items.slice(queue.idx+1)
       .filter(function(x){return x.status==='todo';}).slice(0,MF_CHAIN_MAX)
     :[];
-  location.href=itemUrl(cur,setup.main,returnUrl(),setup.inlinePacks,setup.swipeDeck,{sellMode:setup.sellMode,sellCfg:setup.sellCfg,sellTs:setup.sellTs,autoFlip:setup.autoFlip,autoFlipTs:setup.autoFlipTs,ultraLight:setup.ultraLight,ultraLightTs:setup.ultraLightTs,skipQueue:setup.skipQueue,skipTs:setup.skipTs,chain:chain,tapSession:tapStats.session.id,tapSessionTs:tapStats.session.startedAt,tapResetTs:tapStats.resetTs,bank:bankStats,prog:{i:queue.idx+1,total:queue.items.length}});
+  location.href=itemUrl(cur,setup.main,returnUrl(),setup.inlinePacks,setup.swipeDeck,{sellMode:setup.sellMode,sellCfg:setup.sellCfg,sellTs:setup.sellTs,autoFlip:setup.autoFlip,autoFlipTs:setup.autoFlipTs,ultraLight:setup.ultraLight,ultraLightTs:setup.ultraLightTs,skipQueue:setup.skipQueue,skipTs:setup.skipTs,chain:chain,tapSession:tapStats.session.id,tapSessionTs:tapStats.session.startedAt,tapResetTs:tapStats.resetTs,bank:bankStats});
 }
 
 /* return flow: userscript links back with ?done=<itemid> */
