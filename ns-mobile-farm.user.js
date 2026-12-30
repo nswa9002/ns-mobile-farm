@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NS Mobile Farm
 // @namespace    mobilefarm.9003
-// @version      2.9.0
+// @version      2.10.0
 // @description  Touch companion for the Mobile Farm tap-through sheet: ONE huge fixed right-side button (tap or swipe up) drives everything in inline mode — Next, log in, answer, open pack, back to queue. Inline pack opening = the giant button literally clicks the page's own open-pack button (toggleable; off = old bottom-left pack button) + pack processing (pre-flip, one-tap junk, sell-at-bid with price confirm). Only acts on URLs carrying mobilefarm=1. Never auto-clicks a restricted action — every login/answer/open/junk/sell is your gesture (card flips are display-only).
 // @match        https://www.nationstates.net/*
 // @grant        GM_getValue
@@ -483,6 +483,47 @@ function mfJunkResponseState(html, status) {
   return 'unknown';
 }
 
+/* Mini card: Jeremy wants the actual card in miniature in each pack
+   row, not just a flag thumbnail. Pure scale math: fit the card's
+   natural size into a ~124px-wide wrapper, capped height; if height
+   caps first, width shrinks to match (never distorted). */
+function mfMiniCardScale(naturalW, naturalH, miniW, maxH) {
+  const w = Number(naturalW), h = Number(naturalH);
+  const boxW = Number(miniW) > 0 ? Number(miniW) : 124;
+  const boxH = Number(maxH) > 0 ? Number(maxH) : 196;
+  if (!(w > 0) || !(h > 0)) return null;
+  const scale = Math.min(boxW / w, boxH / h, 1);
+  return { scale, width: Math.round(w * scale), height: Math.round(h * scale) };
+}
+
+/* Nation name for the row: the card link text is just "#6,952,454 /5",
+   so look for a name-ish element's text. Candidates are plain
+   descriptors {className, id, text, title}; rejects card IDs,
+   rarities, prices, and badge/stats text. Returns '' if none. */
+function mfPickCardName(cands) {
+  const bad = (t) => !t || t.length < 2 || t.length > 60
+    || /^#?[\d,]+\s*\/\s*\d+$/.test(t)
+    || /^(common|uncommon|rare|ultra[-\s]?rare|epic|legendary)$/i.test(t)
+    || /^(mv|buyers?|bid|ask|junk|keep|sell|info)\b/i.test(t)
+    || /^[\d.,]+$/.test(t);
+  const list = (cands || []).map(c => ({
+    attrs: ((c.className || '') + ' ' + (c.id || '')).toLowerCase(),
+    text: String(c.text || '').replace(/\s+/g, ' ').trim(),
+    title: String(c.title || '').replace(/\s+/g, ' ').trim(),
+  }));
+  /* (a) element whose class/id says name/title/nation */
+  for (const c of list) {
+    if (/(card-?name|nation-?name|deckcard-(info-)?(name|title)|(^|\s)name(\s|$)|title)/.test(c.attrs)
+      && !bad(c.text)) return c.text;
+  }
+  /* (b) title attribute that reads like a name ("View card: X" unwrapped) */
+  for (const c of list) {
+    const t = c.title.replace(/^(view card|card)\s*:\s*/i, '');
+    if (t && t !== c.title && !bad(t)) return t;
+  }
+  return '';
+}
+
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     mfPickOpenPack, mfDeckIndicatesPacks, mfWithMarkers,
@@ -494,6 +535,7 @@ if (typeof module !== 'undefined' && module.exports) {
     mfControlsDiagnostics, mfOneButtonState, mfOneButtonLabel,
     mfResolveInlinePref, mfCountDeckCards,
     mfLooksLikeLogin, mfExtractJunkAction, mfJunkResponseState,
+    mfMiniCardScale, mfPickCardName,
   };
 }
 
@@ -1183,8 +1225,23 @@ function main() {
     const mvEl = container.querySelector('.deckcard-card-mv');
     const rarityEl = container.querySelector('[class*="rarity"]');
     const img = container.querySelector('img');
-    const name = (link && link.textContent.trim())
-      || (img && img.alt && img.alt.trim()) || 'Card';
+    /* Nation name, not just "#6,952,454 /5": name-ish element first,
+       then link title / img alt, then the link text (the ID) last. */
+    const nameCands = Array.from(container.querySelectorAll('*')).map(el => ({
+      className: typeof el.className === 'string' ? el.className : '',
+      id: el.id || '',
+      text: el.children && el.children.length ? '' : (el.textContent || ''),
+      title: el.getAttribute && el.getAttribute('title') || '',
+    }));
+    if (link) nameCands.push({ className: '', id: '', text: '',
+      title: link.getAttribute && link.getAttribute('title') || '' });
+    const pickedName = mfPickCardName(nameCands);
+    const altName = img && img.alt && !/(flag|cardback|face-?down)/i.test(img.alt)
+      ? img.alt.trim() : '';
+    const name = pickedName || altName
+      || (link && link.textContent.trim()) || 'Card';
+    const buyersEl = container.querySelector('.deckcard-card-buyers');
+    const badgeText = buyersEl ? buyersEl.textContent.replace(/\s+/g, ' ').trim() : '';
     const rarity = (junkBtn && junkBtn.dataset && junkBtn.dataset.rarity)
       || (rarityEl && rarityEl.textContent.trim()) || '';
     /* Bid-badge descriptors: every descendant's class/id/title/aria/
@@ -1202,6 +1259,7 @@ function main() {
     return {
       badge: mfBidBadge(badgeCands),
       badgeClasses,
+      badgeText,
       name,
       rarity,
       mv: mvEl ? mvEl.textContent.trim() : '',
@@ -1260,13 +1318,66 @@ function main() {
     mfUpdatePackTitle(cards, titleEl);
   }
 
+  /* The actual card in miniature: clone the card visual (or the whole
+     container), strip everything interactive, scale it into a fixed
+     ~124px wrapper. The original stays hidden in the DOM for the
+     real junk control; the clone is display-only (pointer-events
+     none) so taps land on the row buttons. Returns null on failure —
+     caller falls back to the flag thumbnail. */
+  function mfBuildMiniCard(container) {
+    try {
+      const visual = container.querySelector('.deckcard, .deckcard-card, .cardface')
+        || container;
+      const rect = visual.getBoundingClientRect();
+      let naturalW = rect.width, naturalH = rect.height;
+      if (!(naturalW >= 80) || naturalW > 900) { naturalW = 320; naturalH = 0; }
+      const clone = visual.cloneNode(true);
+      clone.classList.add('mf-mini-clone');
+      clone.setAttribute('aria-hidden', 'true');
+      clone.querySelectorAll(
+        'script, form, button, input, select, textarea, ' +
+        '.deckcard-junk-button, .deckcard-info-cardbuttons, [class*="junk"]'
+      ).forEach(el => el.remove());
+      [clone, ...clone.querySelectorAll('*')].forEach(el => {
+        el.removeAttribute('id');
+        for (const attr of Array.from(el.attributes || [])) {
+          if (/^on/i.test(attr.name)) el.removeAttribute(attr.name);
+        }
+        if (el.tagName === 'A') el.removeAttribute('href');
+      });
+      const wrap = document.createElement('div');
+      wrap.className = 'mf-mini-card';
+      const scaler = document.createElement('div');
+      scaler.className = 'mf-mini-scale';
+      clone.style.width = naturalW + 'px';
+      clone.style.margin = '0';
+      scaler.appendChild(clone);
+      wrap.appendChild(scaler);
+      /* Measure the stripped clone at natural width, then scale.
+         offsetHeight is layout height (unscaled) even once the
+         transform is set, so measure first, transform second. */
+      wrap.style.visibility = 'hidden';
+      document.body.appendChild(wrap);
+      const cloneH = clone.offsetHeight || naturalH;
+      wrap.remove();
+      wrap.style.visibility = '';
+      const fit = mfMiniCardScale(naturalW, cloneH, 124, 196);
+      if (!fit) return null;
+      scaler.style.transform = 'scale(' + fit.scale + ')';
+      wrap.style.width = fit.width + 'px';
+      wrap.style.height = fit.height + 'px';
+      return wrap;
+    } catch (e) {
+      return null;
+    }
+  }
+
   function mfBuildCardRow(container, index, panel, statusEl) {
     const info = mfCardInfo(container);
     const titleEl = panel.querySelector('.mf-pack-title');
     const row = document.createElement('div');
     row.className = 'mf-card-row';
     row.innerHTML =
-      (info.imgSrc ? '<img class="mf-card-img" alt="">' : '') +
       '<div class="mf-card-main"><div class="mf-card-name"></div>' +
       '<div class="mf-card-meta"></div><div class="mf-card-note"></div>' +
       '<div class="mf-card-actions">' +
@@ -1274,10 +1385,19 @@ function main() {
       '<button type="button" class="mf-sell" disabled>Sell</button>' +
       '<button type="button" class="mf-keep">Keep</button>' +
       '</div></div>';
-    if (info.imgSrc) row.querySelector('.mf-card-img').src = info.imgSrc;
+    /* Mini card left; flag thumbnail only if the clone fails. */
+    const mini = mfBuildMiniCard(container);
+    if (mini) {
+      row.insertBefore(mini, row.firstChild);
+    } else if (info.imgSrc) {
+      const img = document.createElement('img');
+      img.className = 'mf-card-img'; img.alt = ''; img.src = info.imgSrc;
+      row.insertBefore(img, row.firstChild);
+    }
     row.querySelector('.mf-card-name').textContent = info.name;
     row.querySelector('.mf-card-meta').textContent =
-      [info.rarity, info.mv ? 'MV ' + info.mv : ''].filter(Boolean).join(' · ');
+      [info.rarity, info.mv ? 'MV ' + info.mv : '', info.badgeText]
+        .filter(Boolean).join(' · ');
     panel.querySelector('.mf-pack-rows').appendChild(row);
 
     const card = {
@@ -1750,10 +1870,16 @@ function main() {
         font-family:-apple-system,system-ui,sans-serif;box-shadow:0 6px 24px rgba(0,0,0,.5)}
       .mf-pack-title{font-size:22px;font-weight:800;margin-bottom:6px}
       .mf-pack-status{font-size:16px;color:#ffd479;min-height:20px;margin-bottom:8px}
-      .mf-card-row{display:flex;gap:12px;align-items:center;background:#1e2538;
+      .mf-card-row{display:flex;gap:12px;align-items:stretch;background:#1e2538;
         border-radius:14px;padding:10px;margin:10px 0}
+      .mf-mini-card{flex:0 0 auto;width:124px;overflow:hidden;border-radius:10px;
+        pointer-events:none;background:#0d1119;align-self:flex-start}
+      .mf-mini-scale{transform-origin:top left;pointer-events:none}
+      .mf-mini-clone{pointer-events:none!important;margin:0!important}
+      .mf-mini-clone *{pointer-events:none!important}
       .mf-card-img{width:56px;height:78px;object-fit:cover;border-radius:8px;flex:0 0 auto}
-      .mf-card-main{flex:1;min-width:0}
+      .mf-card-main{flex:1;min-width:0;display:flex;flex-direction:column}
+      .mf-card-main .mf-card-actions{margin-top:auto;padding-top:8px}
       .mf-card-name{font-size:19px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
       .mf-card-meta{font-size:14px;color:#9aa4bd;margin:2px 0}
       .mf-card-note{font-size:14px;color:#ffd479;min-height:18px}

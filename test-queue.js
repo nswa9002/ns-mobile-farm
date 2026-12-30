@@ -383,7 +383,7 @@ for (const frag of ['initPackProcessing', 'mfFaceDownControl', 'mf-pack-panel',
   'mfAssembleSellFields', 'No bid', 'Sell @ ']) {
   assert(user.includes(frag), 'pack processing wiring: ' + frag);
 }
-assert(user.includes('@version      2.9.0'), 'userscript version bumped');
+assert(user.includes('@version      2.10.0'), 'userscript version bumped');
 
 /* bid badge labeling: NO automatic auction fetches (10/min rule).
    .deckcard-card-buyers is the pack-reveal badge community scripts read. */
@@ -429,7 +429,7 @@ console.log('test-queue.js: bid-badge assertions passed');
 console.log('test-queue.js: pack-processing assertions passed');
 
 /* ---- inline pack opening: toggle + literal real-button click ---- */
-assert(user.includes('@version      2.9.0'), 'userscript version bumped for inline packs');
+assert(user.includes('@version      2.10.0'), 'userscript version bumped for inline packs');
 /* no fetch-based opening left: no constructed open URL, no form copying,
    no retry ladder */
 for (const gone of ['mfInlineOpenUrl', 'mfPlainDeckUrl', 'mfExtractOpenPackAction',
@@ -551,3 +551,43 @@ for (const frag of ['mfOneButtonState', 'mfOneButtonLabel', 'mf-packgold',
 assert(html.includes('one button does everything'), 'sheet one-button copy');
 assert(user.includes('hidePack()'), 'inline hides left pack button');
 console.log('test-queue.js: one-button/real-button assertions passed');
+
+/* ---- mini card rows (v2.10.0): actual card in miniature ---- */
+/* scale math: fit width, cap height, never distort, junk input null */
+assert.deepStrictEqual(U.mfMiniCardScale(320, 448, 124, 196),
+  { scale: 124 / 320, width: 124, height: 174 }, 'width-bound fit');
+const tallFit = U.mfMiniCardScale(200, 600, 124, 196);
+assert.strictEqual(tallFit.height, 196, 'height capped');
+assert(tallFit.width < 124, 'width shrinks with height cap, no distortion');
+assert.strictEqual(U.mfMiniCardScale(100, 140, 124, 196).scale, 1,
+  'never upscale past natural size');
+assert.strictEqual(U.mfMiniCardScale(0, 100), null);
+assert.strictEqual(U.mfMiniCardScale(320, 0), null);
+assert.strictEqual(U.mfMiniCardScale('x', 'y'), null);
+/* nation name: name-ish element wins; card ID / rarity / badge rejected */
+assert.strictEqual(U.mfPickCardName([
+  { className: 'deckcard-info-cardlink', text: '#6,952,454 /5' },
+  { className: 'deckcard-card-name', text: 'Viridiann' },
+]), 'Viridiann');
+assert.strictEqual(U.mfPickCardName([
+  { className: 'x', text: '', title: 'View card: Viridiann' },
+]), 'Viridiann', 'link title unwrapped');
+assert.strictEqual(U.mfPickCardName([
+  { className: 'deckcard-card-name', text: '#80,523 /5' },
+  { className: 'deckcard-card-buyers', text: 'Buyers: 0.03' },
+  { className: 'rarity', text: 'common' },
+]), '', 'ID/badge/rarity are not names');
+assert.strictEqual(U.mfPickCardName([]), '');
+/* clone sanitization + mini wrapper wiring */
+for (const frag of ['mfBuildMiniCard', 'cloneNode(true)', 'mf-mini-card',
+  'mf-mini-scale', 'mf-mini-clone', "removeAttribute('href')",
+  "removeAttribute('id')", 'transform-origin:top left',
+  'pointer-events:none', 'mfPickCardName', 'badgeText']) {
+  assert(user.includes(frag), 'mini card wiring: ' + frag);
+}
+assert(user.includes("'script, form, button, input, select, textarea, '"),
+  'clone strips forms/buttons/inputs');
+assert(user.includes('.deckcard-junk-button, .deckcard-info-cardbuttons'),
+  'clone strips junk control');
+assert(user.includes('mf-card-img'), 'thumbnail fallback kept');
+console.log('test-queue.js: mini-card assertions passed');

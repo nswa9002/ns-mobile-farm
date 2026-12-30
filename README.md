@@ -107,8 +107,11 @@ Two pieces:
      **pre-flips every card** (display only, staggered ~150ms — the same
      thing community Auto Flip scripts do), hides the page chrome, and
      pulls the whole pack to the **top of the screen as compact rows** —
-     name, rarity, market value, thumbnail — so all 5 cards are
-     processable at once without scrolling. Each row has:
+     the **actual card in miniature** (v2.10.0: a scaled-down,
+     display-only clone of the card face, ~124px wide, interactive
+     elements stripped; flag thumbnail only if the clone fails) beside
+     nation name, rarity, market value, and bid badge — so all 5 cards
+     are processable at once without scrolling. Each row has:
      - **🗑 Junk** — one tap, **no confirm** (any junk confirmation is
        suppressed/clicked through). Triggers that card's real junk
        control; the row greys out when done.
