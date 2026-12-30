@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         NS Mobile Farm
 // @namespace    ns-mobile-farm
-// @version      3.9.3
-// @description  Touch companion for the Mobile Farm tap-through sheet: ONE huge fixed right-side button (tap or swipe up) drives everything in inline mode — Next, log in, answer, open pack, back to queue. Pack opening feels like a power-pack app: burst, cards dealt face-down one at a time, highest value first, tap to flip (rarity glow); KEEP or SELL never locked — values read from the card before flipping — sell at max(MV, standing bid) — the Sell button itself becomes Confirm — + localid, disabled with no MV/bid. Optional inline-sell mode: big bar two-tap sells/gifts pack cards by per-rarity thresholds (gift >=2x junk value default, gift beats sell), results pass back to queue. Only acts on URLs carrying mobilefarm=1. Never auto-clicks a restricted action — every login/answer/open/sell is your gesture (card flips are display-only).
+// @version      3.10.0
+// @description  Touch companion for the Mobile Farm tap-through sheet: ONE huge fixed right-side button (tap or swipe up) drives everything in inline mode — Next, log in, answer, open pack, back to queue. Pack opening feels like a power-pack app: burst, cards dealt face-down one at a time, highest value first, tap to flip (rarity glow); KEEP or SELL never locked — values read from the card before flipping — sell at the standing bid price — the Sell button itself becomes Confirm — + localid, disabled with no MV/bid. Optional inline-sell mode: big bar two-tap sells/gifts pack cards by per-rarity thresholds (gift when value is over 1.00 by default, legendaries always gift, gift beats sell), results pass back to queue. Only acts on URLs carrying mobilefarm=1. Never auto-clicks a restricted action — every login/answer/open/sell is your gesture (card flips are display-only).
 // @match        https://www.nationstates.net/*
 // @grant        GM_getValue
 // @grant        GM_setValue
@@ -170,16 +170,16 @@ function mfBidBadge(cands) {
   }
   return { kind: 'unknown', amount: null, source: null };
 }
-/* Sell pricing: with a standing bid, sell at MV or bid, whatever is
-   higher. NO bid badge -> the button is Junk instead — even when
+/* Sell pricing: with a standing bid, sell AT THE BID PRICE, even
+   when MV is higher. NO bid badge -> the button is Junk instead — even when
    MV is present, and even with neither MV nor bid (replaces the old
    can't-sell disabled state). Label always says Junk, one tap, no
    confirm, so it is never a surprise.
    mv: number|null (from .deckcard-card-mv); badge: mfBidBadge result;
    freshBid: number|null|undefined from the Sell-tap auction fetch
    (undefined = not fetched yet; null = fetched, no bid anymore).
-   Presence badge (bid exists, price unknown) can sell: price is MV
-   if known, else resolved by the fresh fetch at confirm time. */
+   Presence badge (bid exists, price unknown) can sell: the price
+   is resolved by the fresh fetch at confirm time. */
 function mfSellPricing(mv, badge, freshBid) {
   const mvN = (mv != null && Number.isFinite(mv) && mv > 0) ? mv : null;
   let bidN = null, hasBid = false;
@@ -193,20 +193,12 @@ function mfSellPricing(mv, badge, freshBid) {
   }
   const canSell = hasBid;
   const action = hasBid ? 'sell' : 'junk';
-  let price = null, source = 'none';
-  if (mvN != null && bidN != null) {
-    price = Math.max(mvN, bidN);
-    source = bidN >= mvN ? 'bid' : 'mv';
-  } else if (bidN != null) { price = bidN; source = 'bid'; }
-  else if (mvN != null) { price = mvN; source = 'mv'; }
+  const price = bidN, source = bidN != null ? 'bid' : 'none';
   const note = !canSell ? 'No standing bid — junk it'
-    : source === 'mv' && bidN != null
-      ? 'Ask at MV (above the ' + mfFormatPrice(bidN) + ' bid) — may not match immediately'
-      : source === 'mv' && freshBid === null
-        ? 'Ask at MV — no standing bid, may not match immediately'
-        : source === 'mv' ? 'Ask at MV — may not match immediately'
-        : price == null ? 'Standing bid — price fetched on Sell tap'
-        : 'Matches the standing bid';
+    : price == null ? 'Standing bid — price fetched on Sell tap'
+    : mvN != null && mvN > bidN
+      ? 'Sells at the bid price (below MV ' + mfFormatPrice(mvN) + ')'
+      : 'Matches the standing bid';
   return { canSell, action, price, source, mv: mvN, bid: bidN, hasBid, note,
     label: !canSell ? '🗑 Junk'
       : price != null ? 'Sell @ ' + mfFormatPrice(price) : 'Sell (has bid)' };
@@ -702,9 +694,12 @@ function mfGiftButtonState(main, current) {
 }
 
 /* ---- inline-sell mode config ----
-   Per-rarity sell/gift thresholds. Defaults: sell any bid marker
-   (sellMin 0); gift to main when value >= 2x junk value (JV), gift
-   takes precedence over sell. JV: common .01 uncommon .05 rare .10
+   Per-rarity sell/gift knobs. Defaults (cfg v2): sell any bid marker
+   (sellMin 0) at the bid price; gift to main when value (max of MV
+   and bid) is OVER the gift threshold — default 1.00 for every
+   rarity, so exactly 1.00 does not gift — and legendaries always
+   gift regardless of value. Gift takes precedence over sell.
+   JV (junk value, the gift fee): common .01 uncommon .05 rare .10
    ultra-rare .20 epic .50 legendary 1.00. */
 var MF_RARITIES=['common','uncommon','rare','ultra-rare','epic','legendary'];
 var MF_JUNK_VALUES={common:0.01,uncommon:0.05,rare:0.10,'ultra-rare':0.20,epic:0.50,legendary:1.00};
@@ -712,28 +707,44 @@ function mfCanonRarity(r){var s=String(r||'').toLowerCase().replace(/[\s_]+/g,'-
   if(s==='ultra')s='ultra-rare';return MF_RARITIES.indexOf(s)>=0?s:'';}
 function mfDefaultSellCfg(){var r={};MF_RARITIES.forEach(function(k){
   r[k]={sellEnabled:true,sellMin:0,giftEnabled:true,
-    giftMin:Math.round(MF_JUNK_VALUES[k]*200)/100,giftAlways:false};});
-  return {v:1,rarities:r};}
+    giftMin:1,giftAlways:k==='legendary'};});
+  return {v:2,rarities:r};}
+/* v1 defaults (gift >= 2x JV, no always-gift) — used only to migrate
+   saved v1 configs: a field still at its v1 default takes the v2
+   default; a field the user changed from the v1 default is kept.
+   (A value deliberately set to exactly the old default cannot be
+   told apart from untouched, so it migrates too.) */
+function mfLegacySellDefaults(k){return {sellEnabled:true,sellMin:0,
+  giftEnabled:true,giftMin:Math.round(MF_JUNK_VALUES[k]*200)/100,
+  giftAlways:false};}
 function mfNumOr(v,d){var n=parseFloat(v);return isFinite(n)&&n>=0?n:d;}
 function mfNormalizeSellCfg(cfg){
   var out=mfDefaultSellCfg();if(!cfg||typeof cfg!=='object')return out;
+  var legacy=cfg.v===1;
   var src=cfg.rarities||cfg.r||cfg;
   MF_RARITIES.forEach(function(k){var s=src[k];if(!s)return;var d=out.rarities[k];
+    var cand={};
     if(Array.isArray(s)){ /* compact [sellOn,sellMin,giftOn,giftMin,giftAlways] */
-      d.sellEnabled=s[0]!==0&&s[0]!==false;d.sellMin=mfNumOr(s[1],0);
-      d.giftEnabled=s[2]!==0&&s[2]!==false;d.giftMin=mfNumOr(s[3],d.giftMin);
-      d.giftAlways=s[4]===1||s[4]===true;
+      cand.sellEnabled=s[0]!==0&&s[0]!==false;cand.sellMin=mfNumOr(s[1],0);
+      cand.giftEnabled=s[2]!==0&&s[2]!==false;
+      cand.giftMin=mfNumOr(s[3],legacy?mfLegacySellDefaults(k).giftMin:d.giftMin);
+      cand.giftAlways=s[4]===1||s[4]===true;
     }else{
-      if(s.sellEnabled!==undefined)d.sellEnabled=!!s.sellEnabled;
-      if(s.sellMin!==undefined)d.sellMin=mfNumOr(s.sellMin,0);
-      if(s.giftEnabled!==undefined)d.giftEnabled=!!s.giftEnabled;
-      if(s.giftMin!==undefined)d.giftMin=mfNumOr(s.giftMin,d.giftMin);
-      if(s.giftAlways!==undefined)d.giftAlways=!!s.giftAlways;
-    }});return out;}
+      if(s.sellEnabled!==undefined)cand.sellEnabled=!!s.sellEnabled;
+      if(s.sellMin!==undefined)cand.sellMin=mfNumOr(s.sellMin,0);
+      if(s.giftEnabled!==undefined)cand.giftEnabled=!!s.giftEnabled;
+      if(s.giftMin!==undefined)cand.giftMin=mfNumOr(s.giftMin,d.giftMin);
+      if(s.giftAlways!==undefined)cand.giftAlways=!!s.giftAlways;
+    }
+    var old=legacy?mfLegacySellDefaults(k):null;
+    Object.keys(cand).forEach(function(f){
+      if(old&&cand[f]===old[f])return; /* untouched v1 default -> v2 default */
+      d[f]=cand[f];});});
+  return out;}
 function mfEncodeSellCfg(cfg){var n=mfNormalizeSellCfg(cfg),r={};
   MF_RARITIES.forEach(function(k){var d=n.rarities[k];
     r[k]=[d.sellEnabled?1:0,d.sellMin,d.giftEnabled?1:0,d.giftMin,d.giftAlways?1:0];});
-  var json=JSON.stringify({v:1,r:r});
+  var json=JSON.stringify({v:2,r:r});
   var b64=(typeof btoa!=='undefined')?btoa(json)
     :Buffer.from(json,'utf8').toString('base64');
   return b64.replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');}
@@ -746,9 +757,10 @@ function mfDecodeSellCfg(str){if(!str)return mfDefaultSellCfg();
   }catch(e){return mfDefaultSellCfg();}}
 /* Decide one card in inline-sell mode from DOM badge data only.
    card: {rarity, mv, badge} or {rarity, mv, bid, hasBid}.
-   Gift (enabled and always, or value>=giftMin) beats sell.
+   Gift (enabled and always, or value OVER giftMin) beats sell.
    Sell needs a bid marker and bid>=sellMin (presence-only bid can
-   only sell when sellMin is 0, since its price is unknown). */
+   only sell when sellMin is 0, since its price is unknown), and
+   sells AT THE BID PRICE, even when MV is higher. */
 function mfInlineSellDecision(card,cfg){
   var c=card||{},rarity=mfCanonRarity(c.rarity);
   var mv=(c.mv!=null&&isFinite(c.mv)&&c.mv>0)?c.mv:null;
@@ -761,9 +773,9 @@ function mfInlineSellDecision(card,cfg){
   var rule=rarity?mfNormalizeSellCfg(cfg).rarities[rarity]
     :{sellEnabled:true,sellMin:0,giftEnabled:false,giftMin:0,giftAlways:false};
   var base={rarity:rarity,mv:mv,bid:bid,hasBid:hasBid,value:value,
-    price:value,rule:rule};
+    price:bid,rule:rule};
   if(rule.giftEnabled&&(rule.giftAlways
-      ||(value!=null&&value>=rule.giftMin)))
+      ||(value!=null&&value>rule.giftMin)))
     return Object.assign(base,{action:'gift',
       reason:rule.giftAlways?'gift-always':'gift-threshold'});
   if(!hasBid)return Object.assign(base,{action:'skip',reason:'no-bid'});
@@ -927,7 +939,7 @@ function main() {
   /* Inline-sell mode : own toggle, sheet mfSellMode wins +
      syncs, else ⚙, default OFF. Threshold cfg rides mfSellCfg
      (base64url JSON); sheet wins + syncs, else stored, else defaults
-     (sell any bid; gift >= 2x JV, gift beats sell).
+     (sell any bid at the bid price; gift over 1.00, legendaries always, gift beats sell).
      Precedence: inline-sell > inline process > open-and-move-on. */
   const sellMode = ['0','1','true','false'].includes(params.get('mfSellMode'))
     ? mfResolveInlinePref(params.get('mfSellMode'), null)
@@ -1513,7 +1525,7 @@ function main() {
       if (panel) { panel.remove(); return; }
       let ret = '(none)';
       try { const u = new URL(returnUrl); ret = u.host + u.pathname; } catch (e) {}
-      const text = 'Mobile Farm v3.9.3\nbranch: ' + mfBranch
+      const text = 'Mobile Farm v3.10.0\nbranch: ' + mfBranch
         + '\npage: ' + location.pathname
         + '\nitem: ' + (itemId || '(none)')
         + '\nreturn: ' + ret
@@ -1598,11 +1610,11 @@ function main() {
      After a pack opens: burst, then cards dealt one at a time
      FACE-DOWN (highest value first). Tap flips (real flip
      control, display only) with rarity glow; then two options —
-     KEEP or SELL at max(MV, standing bid); NO bid badge -> the
+     KEEP or SELL at the standing bid price; NO bid badge -> the
      button is 🗑 Junk (page ajax junk, one tap). Bid/MV labels read
      from DOM badges (no automatic
      fetches); Sell tap fetches fresh bid+localid and that same
-     button becomes ✓ Confirm @ max(MV, fresh bid) (Keep becomes
+     button becomes ✓ Confirm @ fresh bid price (Keep becomes
      ✕ Cancel); submit only on Confirm, processed card removed and
      next ready immediately. Sequential
      throughout (simultaneity rule). Grid fallback: same Keep/Sell. */
@@ -2382,7 +2394,7 @@ function main() {
   }
 
   /* Sell tap = preparation only: fetch the auction page FRESH for the
-     current bid + localid, price = max(MV, fresh bid), then the SAME
+     current bid + localid, price = the fresh bid price, then the SAME
      button becomes ✓ Confirm @ price (Keep becomes ✕ Cancel).
      No bid badge -> 🗑 Junk instead (mfJunkCard). Fresh bid gone ->
      button reverts to Junk. Submit only on Confirm, with that localid.
@@ -2645,7 +2657,7 @@ function main() {
     } else {
       st.statusEl.textContent = 'Bid ' + (d.bid != null ? mfFormatPrice(d.bid) : 'marker')
         + ' · MV ' + (d.mv != null ? mfFormatPrice(d.mv) : '—')
-        + ' · sell @ max(MV, bid). Tap 1 fetches localid, tap 2 submits.';
+        + ' · sell @ bid price. Tap 1 fetches localid, tap 2 submits.';
       showPrimary('Sell ' + card.info.name + ' @ '
         + (d.price != null ? mfFormatPrice(d.price) : '?') + ' — tap to fetch',
         'mf-go', () => mfSellModeTap());

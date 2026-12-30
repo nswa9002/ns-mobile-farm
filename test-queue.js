@@ -383,7 +383,7 @@ for (const frag of ['initPackProcessing', 'mfFaceDownControl', 'mf-pack-panel',
   'mfAssembleSellFields', '🗑 Junk', 'Sell @ ']) {
   assert(user.includes(frag), 'pack processing wiring: ' + frag);
 }
-assert(user.includes('@version      3.9.3'), 'userscript version bumped');
+assert(user.includes('@version      3.10.0'), 'userscript version bumped');
 
 /* bid badge labeling: NO automatic auction fetches (10/min rule).
    .deckcard-card-buyers is the pack-reveal badge community scripts read. */
@@ -408,13 +408,15 @@ assert.strictEqual(U.mfBidBadge(
 assert.strictEqual(U.mfBidBadge(
   [{ className: 'deckcard-junk-button', text: 'Junk bid' }]).kind, 'unknown',
   'junk button never counts as badge');
-/* sell pricing: max(MV, bid) with a bid; NO bid -> Junk */
+/* sell pricing: AT THE BID PRICE with a bid (even if MV higher);
+   NO bid -> Junk */
 let pr = U.mfSellPricing(2.00, { kind: 'amount', amount: 1.20 });
-assert.strictEqual(pr.price, 2, 'MV higher wins');
-assert.strictEqual(pr.source, 'mv');
-assert(/may not match/.test(pr.note), 'MV ask warns it may not match');
+assert.strictEqual(pr.price, 1.20, 'MV higher still asks the bid price');
+assert.strictEqual(pr.source, 'bid');
+assert(/bid price \(below MV/.test(pr.note), 'note says bid price below MV');
+assert.strictEqual(pr.label, 'Sell @ 1.20');
 pr = U.mfSellPricing(0.50, { kind: 'amount', amount: 1.20 });
-assert.strictEqual(pr.price, 1.20, 'bid higher wins');
+assert.strictEqual(pr.price, 1.20, 'bid higher sells at bid');
 assert.strictEqual(pr.source, 'bid');
 pr = U.mfSellPricing(null, { kind: 'amount', amount: 1.20 });
 assert.strictEqual(pr.price, 1.20, 'bid only sells at bid');
@@ -432,14 +434,18 @@ assert.strictEqual(pr.action, 'junk', 'MV + explicit no-bid badge -> Junk');
 pr = U.mfSellPricing(null, { kind: 'presence' });
 assert.strictEqual(pr.canSell, true, 'presence badge can sell');
 assert.strictEqual(pr.price, null, 'price resolved by fresh fetch');
+pr = U.mfSellPricing(3.00, { kind: 'presence' });
+assert.strictEqual(pr.price, null, 'presence + MV: still bid price, fetched fresh');
 pr = U.mfSellPricing(3.00, { kind: 'amount', amount: 9.99 }, null);
 assert.strictEqual(pr.action, 'junk', 'fresh fetch: bid gone -> Junk even with MV');
 assert.strictEqual(pr.bid, null);
 pr = U.mfSellPricing(3.00, { kind: 'unknown' }, 4.50);
-assert.strictEqual(pr.price, 4.50, 'fresh bid above MV wins');
+assert.strictEqual(pr.price, 4.50, 'fresh bid is the price');
+pr = U.mfSellPricing(9.00, { kind: 'amount', amount: 9.99 }, 4.50);
+assert.strictEqual(pr.price, 4.50, 'fresh bid below MV still the price');
 pr = U.mfSellPricing(null, { kind: 'amount', amount: 1.20 }, null);
 assert.strictEqual(pr.action, 'junk', 'bid gone + no MV -> Junk');
-assert.strictEqual(U.mfSellButtonState({ kind: 'amount', amount: 1.2 }, true, 2).label, 'Sell @ 2.00');
+assert.strictEqual(U.mfSellButtonState({ kind: 'amount', amount: 1.2 }, true, 2).label, 'Sell @ 1.20', 'manual Sell label is bid price');
 assert.strictEqual(U.mfSellButtonState({ kind: 'unknown' }, true, null).label, '🗑 Junk');
 assert.strictEqual(U.mfSellButtonState({ kind: 'unknown' }, true, null).enabled, true,
   'Junk never locked');
@@ -460,7 +466,7 @@ console.log('test-queue.js: bid-badge assertions passed');
 console.log('test-queue.js: pack-processing assertions passed');
 
 /* ---- inline pack opening: toggle + literal real-button click ---- */
-assert(user.includes('@version      3.9.3'), 'userscript version bumped');
+assert(user.includes('@version      3.10.0'), 'userscript version bumped');
 /* no fetch-based opening left: no constructed open URL, no form copying,
    no retry ladder */
 for (const gone of ['mfInlineOpenUrl', 'mfPlainDeckUrl', 'mfExtractOpenPackAction',
@@ -822,13 +828,14 @@ console.log('test-queue.js: api-junk/gift/buttons-above assertions passed');
 /* ---- inline-sell mode thresholds / two-tap / results ---- */
 for (const M of [H, U]) {
   const dflt = M.mfDefaultSellCfg();
-  assert.strictEqual(dflt.rarities.common.giftMin, 0.02, 'common gift default 2xJV');
-  assert.strictEqual(dflt.rarities.uncommon.giftMin, 0.10);
-  assert.strictEqual(dflt.rarities.rare.giftMin, 0.20);
-  assert.strictEqual(dflt.rarities['ultra-rare'].giftMin, 0.40);
-  assert.strictEqual(dflt.rarities.epic.giftMin, 1.00);
-  assert.strictEqual(dflt.rarities.legendary.giftMin, 2.00);
-  assert.strictEqual(dflt.rarities.epic.sellMin, 0, 'sell any bid marker default');
+  assert.strictEqual(dflt.v, 2, 'cfg version bumped for migration');
+  for (const k of M.MF_RARITIES) {
+    assert.strictEqual(dflt.rarities[k].giftMin, 1,
+      k + ' gift default: value over 1.00');
+    assert.strictEqual(dflt.rarities[k].giftAlways, k === 'legendary',
+      k + ' always-gift default (legendary only)');
+    assert.strictEqual(dflt.rarities[k].sellMin, 0, k + ' sell any bid marker');
+  }
   /* cfg encode/decode round-trip + garbage fallback */
   const enc = M.mfEncodeSellCfg(dflt);
   assert(!/[+/=]/.test(enc), 'cfg base64url, URL-safe');
@@ -843,25 +850,52 @@ for (const M of [H, U]) {
   }});
   assert.deepStrictEqual(M.mfDecodeSellCfg(M.mfEncodeSellCfg(custom)), custom);
   const badge = a => ({ kind: 'amount', amount: a });
-  /* gift beats sell at/above 2xJV; below it sells */
+  /* gift beats sell when value is OVER 1; at/under 1 it sells at bid */
   assert.strictEqual(M.mfInlineSellDecision(
     { rarity: 'epic', mv: 0.4, badge: badge(1.2) }, dflt).action, 'gift');
-  assert.strictEqual(M.mfInlineSellDecision(
-    { rarity: 'epic', mv: 0.4, badge: badge(0.6) }, dflt).action, 'sell');
+  const epicSell = M.mfInlineSellDecision(
+    { rarity: 'epic', mv: 0.4, badge: badge(0.6) }, dflt);
+  assert.strictEqual(epicSell.action, 'sell');
+  assert.strictEqual(epicSell.price, 0.6, 'sell price is the bid');
   assert.strictEqual(M.mfInlineSellDecision(
     { rarity: 'common', mv: 0.01, badge: badge(0.01) }, dflt).action, 'sell',
-    'common below 0.02 gift line sells');
+    'common under the gift line sells');
+  const mvHigher = M.mfInlineSellDecision(
+    { rarity: 'common', mv: 0.05, badge: badge(0.01) }, dflt);
+  assert.strictEqual(mvHigher.action, 'sell', 'value max(MV,bid) still under 1');
+  assert.strictEqual(mvHigher.price, 0.01, 'MV higher than bid still asks bid');
+  /* over 1 gifts every rarity; exactly 1.00 sells if it has a bid */
+  for (const k of M.MF_RARITIES) {
+    assert.strictEqual(M.mfInlineSellDecision(
+      { rarity: k, mv: 1.01, badge: badge(0.5) }, dflt).action, 'gift',
+      k + ' value over 1 gifts (gift beats sell)');
+    const atOne = M.mfInlineSellDecision(
+      { rarity: k, mv: 1.00, badge: badge(1.00) }, dflt);
+    if (k === 'legendary') {
+      assert.strictEqual(atOne.action, 'gift', 'legendary always gifts');
+    } else {
+      assert.strictEqual(atOne.action, 'sell', k + ' exactly 1.00 sells');
+      assert.strictEqual(atOne.price, 1.00);
+    }
+  }
+  /* legendary gifts even at tiny value / no bid */
   assert.strictEqual(M.mfInlineSellDecision(
-    { rarity: 'common', mv: 0.05, badge: badge(0.01) }, dflt).action, 'gift',
-    'value is max(MV,bid) for gift rule');
+    { rarity: 'legendary', mv: 0.05, badge: badge(0.05) }, dflt).action, 'gift',
+    'legendary 0.05 gifts by default');
+  assert.strictEqual(M.mfInlineSellDecision(
+    { rarity: 'legendary', mv: null, badge: null }, dflt).reason, 'gift-always');
   /* always-gift legendary even with no bid/value */
   assert.strictEqual(M.mfInlineSellDecision(
     { rarity: 'legendary', mv: null, badge: null }, custom).action, 'gift');
   assert.strictEqual(M.mfInlineSellDecision(
     { rarity: 'legendary', mv: 5, badge: badge(5) }, custom).reason, 'gift-always');
-  /* epic over 2 gifted (custom), epic 1.5 sells */
+  /* epic over 2 gifted (custom knob), exactly 2 / 1.5 sell at bid */
   assert.strictEqual(M.mfInlineSellDecision(
     { rarity: 'epic', mv: 1, badge: badge(2.5) }, custom).action, 'gift');
+  const epicAt2 = M.mfInlineSellDecision(
+    { rarity: 'epic', mv: 2, badge: badge(2) }, custom);
+  assert.strictEqual(epicAt2.action, 'sell', 'custom threshold is strict over');
+  assert.strictEqual(epicAt2.price, 2);
   assert.strictEqual(M.mfInlineSellDecision(
     { rarity: 'epic', mv: 1, badge: badge(1.5) }, custom).action, 'sell');
   /* sell threshold + disabled + no-bid skips */
@@ -887,7 +921,43 @@ for (const M of [H, U]) {
   /* rarity spelling variants */
   assert.strictEqual(M.mfCanonRarity('Ultra Rare'), 'ultra-rare');
   assert.strictEqual(M.mfInlineSellDecision(
-    { rarity: 'Ultra Rare', mv: 0.1, badge: badge(0.5) }, dflt).action, 'gift');
+    { rarity: 'Ultra Rare', mv: 0.1, badge: badge(0.5) }, dflt).action, 'sell',
+    'ultra-rare under 1 sells now');
+  assert.strictEqual(M.mfInlineSellDecision(
+    { rarity: 'Ultra Rare', mv: 0.1, badge: badge(1.5) }, dflt).action, 'gift');
+  /* v1 migration: untouched old defaults -> new defaults,
+     customized knobs kept */
+  const v1 = { v: 1, rarities: {
+    common: { sellEnabled: true, sellMin: 0, giftEnabled: true, giftMin: 0.02, giftAlways: false },
+    uncommon: { sellEnabled: true, sellMin: 0, giftEnabled: false, giftMin: 0.10, giftAlways: false },
+    rare: { sellEnabled: true, sellMin: 0.25, giftEnabled: true, giftMin: 0.20, giftAlways: false },
+    'ultra-rare': { sellEnabled: true, sellMin: 0, giftEnabled: true, giftMin: 0.40, giftAlways: false },
+    epic: { sellEnabled: true, sellMin: 0, giftEnabled: true, giftMin: 3, giftAlways: false },
+    legendary: { sellEnabled: true, sellMin: 0, giftEnabled: true, giftMin: 2.00, giftAlways: false },
+  }};
+  const mig = M.mfNormalizeSellCfg(v1);
+  assert.strictEqual(mig.v, 2);
+  assert.strictEqual(mig.rarities.common.giftMin, 1, 'v1 default giftMin migrates to 1');
+  assert.strictEqual(mig.rarities.legendary.giftAlways, true,
+    'legendary always-gift turns on in migration');
+  assert.strictEqual(mig.rarities.legendary.giftMin, 1);
+  assert.strictEqual(mig.rarities.epic.giftMin, 3, 'customized giftMin kept');
+  assert.strictEqual(mig.rarities.rare.sellMin, 0.25, 'customized sellMin kept');
+  assert.strictEqual(mig.rarities.uncommon.giftEnabled, false,
+    'customized gift off kept');
+  /* encoded v1 cfg (compact arrays) migrates the same way */
+  const v1enc = Buffer.from(JSON.stringify({ v: 1, r: {
+    common: [1, 0, 1, 0.02, 0], uncommon: [1, 0, 1, 0.10, 0],
+    rare: [1, 0, 1, 0.20, 0], 'ultra-rare': [1, 0, 1, 0.40, 0],
+    epic: [1, 0, 1, 1.00, 0], legendary: [1, 0, 1, 2.00, 0],
+  }}), 'utf8').toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  assert.deepStrictEqual(M.mfDecodeSellCfg(v1enc), dflt,
+    'all-default v1 cfg decodes to new defaults');
+  /* a v2 knob set to an old-default value is NOT re-migrated */
+  const v2low = M.mfNormalizeSellCfg({ v: 2, rarities: {
+    common: { giftMin: 0.02 }, legendary: { giftAlways: false } }});
+  assert.strictEqual(v2low.rarities.common.giftMin, 0.02);
+  assert.strictEqual(v2low.rarities.legendary.giftAlways, false);
   /* results encode/decode round-trip */
   const res = { sold: 2, gifted: 1, kept: 0, junked: 0, placed: 1, skipped: 1, soldTotal: 3.45 };
   assert.deepStrictEqual(M.mfDecodeResults(M.mfEncodeResults(res)), res);
@@ -911,7 +981,7 @@ for (const frag of ['mfSellMode', 'mfSellCfg', 'mfInitSellMode', 'mfSellModeTap'
   assert(user.includes(frag), 'inline-sell wiring: ' + frag);
 }
 for (const frag of ['id="sellMode"', 'Inline sell mode', 'sellCfgBox',
-  'mfResults', 'Last pack:', 'mfDecodeResults']) {
+  'Gift if value over', 'over 1.00', 'mfResults', 'Last pack:', 'mfDecodeResults']) {
   assert(html.includes(frag), 'inline-sell sheet: ' + frag);
 }
 assert.strictEqual(U.mfShouldProcessPack(false, true), true, 'sell mode processes even inline off');

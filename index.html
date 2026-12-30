@@ -103,8 +103,7 @@ Every issue, pack and login is your own gesture — nothing fires on its own.</d
     Power-pack reveal — flip each card, then Keep or Sell</label>
   <p class="small">On (default): opening a pack feels like a power-pack app — burst, cards dealt
   <b>face-down one at a time</b> (highest value first), <b>tap to flip</b> with rarity glow,
-  then two options: <b>💎 Keep</b> or <b>Sell</b> at <b>MV or the standing bid, whichever is
-  higher</b> (the same Sell button becomes ✓ Confirm @ price; no bid badge = 🗑 Junk button; processed cards leave the list, next ready right away). Swipe left keep / right sell-or-junk, or
+  then two options: <b>💎 Keep</b> or <b>Sell</b> at <b>the standing bid price</b> (the same Sell button becomes ✓ Confirm @ price; no bid badge = 🗑 Junk button; processed cards leave the list, next ready right away). Swipe left keep / right sell-or-junk, or
   use the buttons. Progress dots + running total, summary at the end. Off: all cards face-up in a
   grid with Keep/Sell buttons. Sent with every queue link (<code>mfSwipe</code>); the userscript ⚙
   has the same toggle, this sheet setting wins.</p>
@@ -119,8 +118,10 @@ Every issue, pack and login is your own gesture — nothing fires on its own.</d
   (left in the deck). Results come back in the return URL and show in the
   queue stats. Thresholds per rarity below (sent as <code>mfSellMode</code> +
   <code>mfSellCfg</code>; userscript ⚙ mirrors the toggle, this sheet wins).
-  Default: sell any bid marker; gift to main at value ≥ 2× junk value
-  (gift beats sell). "Always gift" gifts that rarity regardless of value.</p>
+  Default: sell any bid marker at the bid price; gift to main when the
+  card's value is <b>over 1.00</b> (exactly 1.00 sells), and legendaries
+  always gift (gift beats sell). "Gift if value over" and "Always gift"
+  are per-rarity knobs below.</p>
   <div id="sellCfgBox" class="sellcfg"></div>
   <div class="row">
     <button id="save">Save setup</button>
@@ -311,9 +312,12 @@ function appendItems(items,newItems){
   return added;
 }
 /* ---- inline-sell mode config ----
-   Per-rarity sell/gift thresholds. Defaults: sell any bid marker
-   (sellMin 0); gift to main when value >= 2x junk value (JV), gift
-   takes precedence over sell. JV: common .01 uncommon .05 rare .10
+   Per-rarity sell/gift knobs. Defaults (cfg v2): sell any bid marker
+   (sellMin 0) at the bid price; gift to main when value (max of MV
+   and bid) is OVER the gift threshold — default 1.00 for every
+   rarity, so exactly 1.00 does not gift — and legendaries always
+   gift regardless of value. Gift takes precedence over sell.
+   JV (junk value, the gift fee): common .01 uncommon .05 rare .10
    ultra-rare .20 epic .50 legendary 1.00. */
 var MF_RARITIES=['common','uncommon','rare','ultra-rare','epic','legendary'];
 var MF_JUNK_VALUES={common:0.01,uncommon:0.05,rare:0.10,'ultra-rare':0.20,epic:0.50,legendary:1.00};
@@ -321,28 +325,44 @@ function mfCanonRarity(r){var s=String(r||'').toLowerCase().replace(/[\s_]+/g,'-
   if(s==='ultra')s='ultra-rare';return MF_RARITIES.indexOf(s)>=0?s:'';}
 function mfDefaultSellCfg(){var r={};MF_RARITIES.forEach(function(k){
   r[k]={sellEnabled:true,sellMin:0,giftEnabled:true,
-    giftMin:Math.round(MF_JUNK_VALUES[k]*200)/100,giftAlways:false};});
-  return {v:1,rarities:r};}
+    giftMin:1,giftAlways:k==='legendary'};});
+  return {v:2,rarities:r};}
+/* v1 defaults (gift >= 2x JV, no always-gift) — used only to migrate
+   saved v1 configs: a field still at its v1 default takes the v2
+   default; a field the user changed from the v1 default is kept.
+   (A value deliberately set to exactly the old default cannot be
+   told apart from untouched, so it migrates too.) */
+function mfLegacySellDefaults(k){return {sellEnabled:true,sellMin:0,
+  giftEnabled:true,giftMin:Math.round(MF_JUNK_VALUES[k]*200)/100,
+  giftAlways:false};}
 function mfNumOr(v,d){var n=parseFloat(v);return isFinite(n)&&n>=0?n:d;}
 function mfNormalizeSellCfg(cfg){
   var out=mfDefaultSellCfg();if(!cfg||typeof cfg!=='object')return out;
+  var legacy=cfg.v===1;
   var src=cfg.rarities||cfg.r||cfg;
   MF_RARITIES.forEach(function(k){var s=src[k];if(!s)return;var d=out.rarities[k];
+    var cand={};
     if(Array.isArray(s)){ /* compact [sellOn,sellMin,giftOn,giftMin,giftAlways] */
-      d.sellEnabled=s[0]!==0&&s[0]!==false;d.sellMin=mfNumOr(s[1],0);
-      d.giftEnabled=s[2]!==0&&s[2]!==false;d.giftMin=mfNumOr(s[3],d.giftMin);
-      d.giftAlways=s[4]===1||s[4]===true;
+      cand.sellEnabled=s[0]!==0&&s[0]!==false;cand.sellMin=mfNumOr(s[1],0);
+      cand.giftEnabled=s[2]!==0&&s[2]!==false;
+      cand.giftMin=mfNumOr(s[3],legacy?mfLegacySellDefaults(k).giftMin:d.giftMin);
+      cand.giftAlways=s[4]===1||s[4]===true;
     }else{
-      if(s.sellEnabled!==undefined)d.sellEnabled=!!s.sellEnabled;
-      if(s.sellMin!==undefined)d.sellMin=mfNumOr(s.sellMin,0);
-      if(s.giftEnabled!==undefined)d.giftEnabled=!!s.giftEnabled;
-      if(s.giftMin!==undefined)d.giftMin=mfNumOr(s.giftMin,d.giftMin);
-      if(s.giftAlways!==undefined)d.giftAlways=!!s.giftAlways;
-    }});return out;}
+      if(s.sellEnabled!==undefined)cand.sellEnabled=!!s.sellEnabled;
+      if(s.sellMin!==undefined)cand.sellMin=mfNumOr(s.sellMin,0);
+      if(s.giftEnabled!==undefined)cand.giftEnabled=!!s.giftEnabled;
+      if(s.giftMin!==undefined)cand.giftMin=mfNumOr(s.giftMin,d.giftMin);
+      if(s.giftAlways!==undefined)cand.giftAlways=!!s.giftAlways;
+    }
+    var old=legacy?mfLegacySellDefaults(k):null;
+    Object.keys(cand).forEach(function(f){
+      if(old&&cand[f]===old[f])return; /* untouched v1 default -> v2 default */
+      d[f]=cand[f];});});
+  return out;}
 function mfEncodeSellCfg(cfg){var n=mfNormalizeSellCfg(cfg),r={};
   MF_RARITIES.forEach(function(k){var d=n.rarities[k];
     r[k]=[d.sellEnabled?1:0,d.sellMin,d.giftEnabled?1:0,d.giftMin,d.giftAlways?1:0];});
-  var json=JSON.stringify({v:1,r:r});
+  var json=JSON.stringify({v:2,r:r});
   var b64=(typeof btoa!=='undefined')?btoa(json)
     :Buffer.from(json,'utf8').toString('base64');
   return b64.replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');}
@@ -355,9 +375,10 @@ function mfDecodeSellCfg(str){if(!str)return mfDefaultSellCfg();
   }catch(e){return mfDefaultSellCfg();}}
 /* Decide one card in inline-sell mode from DOM badge data only.
    card: {rarity, mv, badge} or {rarity, mv, bid, hasBid}.
-   Gift (enabled and always, or value>=giftMin) beats sell.
+   Gift (enabled and always, or value OVER giftMin) beats sell.
    Sell needs a bid marker and bid>=sellMin (presence-only bid can
-   only sell when sellMin is 0, since its price is unknown). */
+   only sell when sellMin is 0, since its price is unknown), and
+   sells AT THE BID PRICE, even when MV is higher. */
 function mfInlineSellDecision(card,cfg){
   var c=card||{},rarity=mfCanonRarity(c.rarity);
   var mv=(c.mv!=null&&isFinite(c.mv)&&c.mv>0)?c.mv:null;
@@ -370,9 +391,9 @@ function mfInlineSellDecision(card,cfg){
   var rule=rarity?mfNormalizeSellCfg(cfg).rarities[rarity]
     :{sellEnabled:true,sellMin:0,giftEnabled:false,giftMin:0,giftAlways:false};
   var base={rarity:rarity,mv:mv,bid:bid,hasBid:hasBid,value:value,
-    price:value,rule:rule};
+    price:bid,rule:rule};
   if(rule.giftEnabled&&(rule.giftAlways
-      ||(value!=null&&value>=rule.giftMin)))
+      ||(value!=null&&value>rule.giftMin)))
     return Object.assign(base,{action:'gift',
       reason:rule.giftAlways?'gift-always':'gift-threshold'});
   if(!hasBid)return Object.assign(base,{action:'skip',reason:'no-bid'});
@@ -450,8 +471,8 @@ var view='setup'; /* 'setup' | 'queue' — decides what the fixed primary button
 function log(msg){var el=$('log');el.textContent+=msg+'\n';el.scrollTop=el.scrollHeight;}
 function renderSellCfg(){
   var cfg=mfNormalizeSellCfg(setup.sellCfg);
-  var h='<div class="hd">Rarity (JV)</div><div class="hd">Sell?</div><div class="hd">Min bid</div>'
-    +'<div class="hd">Gift?</div><div class="hd">Gift ≥ value</div><div class="hd">Always gift</div>';
+  var h='<div class="hd">Rarity (gift fee)</div><div class="hd">Sell?</div><div class="hd">Min bid</div>'
+    +'<div class="hd">Gift?</div><div class="hd">Gift if value over</div><div class="hd">Always gift</div>';
   MF_RARITIES.forEach(function(k){var d=cfg.rarities[k];
     h+='<div>'+k+' ('+MF_JUNK_VALUES[k].toFixed(2)+')</div>'
     +'<input type="checkbox" id="sc-sell-'+k+'"'+(d.sellEnabled?' checked':'')+'>'

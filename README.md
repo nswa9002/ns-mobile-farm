@@ -59,17 +59,35 @@ swipe up on it.
    - **Inline process (default):** cards dealt one at a time, highest
      value first, tap to flip. Buttons above the card: Keep, Gift to
      main, and Sell — or Junk when the card has no bid. Sell is at
-     max(market value, standing bid); tapping Sell fetches the current
+     the standing bid price; tapping Sell fetches the current
      bid and `localid`, the same button becomes Confirm at that price,
      and only the Confirm tap submits. Junk and gift use the API
      (prepare/execute), with the page's junk button as fallback.
      Processed cards leave the list immediately.
    - **Inline sell mode:** the bottom bar offers each actionable card
-     by per-rarity thresholds (Setup): sell on/off + minimum bid
-     (default: any bid marker), gift on/off + threshold (default:
-     value ≥ 2× junk value; gift beats sell), always-gift per rarity.
-     Two taps fire exactly one sale or gift: tap 1 fetches
-     `localid`/prepares, tap 2 submits.
+     by per-rarity knobs (Setup): sell on/off + minimum bid
+     (default: any bid marker, sold at the bid price), gift on/off +
+     "gift if value over" threshold, always-gift per rarity. Gift
+     beats sell. Two taps fire exactly one sale or gift: tap 1
+     fetches `localid`/prepares, tap 2 submits.
+
+     Default gift knobs (value = max of market value and bid):
+
+     | Rarity | Gift if value over | Always gift |
+     |---|---|---|
+     | common | 1.00 | no |
+     | uncommon | 1.00 | no |
+     | rare | 1.00 | no |
+     | ultra-rare | 1.00 | no |
+     | epic | 1.00 | no |
+     | legendary | 1.00 | **yes** |
+
+     Exactly 1.00 does not gift — it sells if it has a bid. Saved
+     settings from the older defaults (gift at ≥ 2× junk value)
+     migrate automatically: knobs you never changed take the new
+     defaults, knobs you customized are kept. (A knob deliberately
+     set to exactly its old default looks untouched, so it migrates
+     too — just set it again if you wanted that value.)
    - **Inline off:** the pack opens and that's it — no processing,
      bottom bar goes straight back to the queue.
 5. **Back to queue** returns to the sheet with the finished item and
