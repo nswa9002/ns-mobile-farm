@@ -383,7 +383,7 @@ for (const frag of ['initPackProcessing', 'mfFaceDownControl', 'mf-pack-panel',
   'mfAssembleSellFields', '🗑 Junk', 'Sell @ ']) {
   assert(user.includes(frag), 'pack processing wiring: ' + frag);
 }
-assert(user.includes('@version      3.18.0'), 'userscript version bumped');
+assert(user.includes('@version      3.18.1'), 'userscript version bumped');
 
 /* bid badge labeling: NO automatic auction fetches (10/min rule).
    .deckcard-card-buyers is the pack-reveal badge community scripts read. */
@@ -483,7 +483,7 @@ console.log('test-queue.js: bid-badge assertions passed');
 console.log('test-queue.js: pack-processing assertions passed');
 
 /* ---- inline pack opening: toggle + literal real-button click ---- */
-assert(user.includes('@version      3.18.0'), 'userscript version bumped');
+assert(user.includes('@version      3.18.1'), 'userscript version bumped');
 /* no fetch-based opening left: no constructed open URL, no form copying,
    no retry ladder */
 for (const gone of ['mfInlineOpenUrl', 'mfPlainDeckUrl', 'mfExtractOpenPackAction',
@@ -1520,4 +1520,20 @@ console.log('test-queue.js: compact settings assertions passed');
     assert(html.includes(frag), 'skip-queue sheet wiring: ' + frag);
   }
   console.log('test-queue.js: skip-queue chain assertions passed');
+}
+
+/* ---- UI text cleanup (v3.18.1) ---- */
+{
+  const U8 = require('./ns-mobile-farm.user.js');
+  assert.strictEqual(U8.mfCardValueLine('common', 'Value 0.03 · Bid 0.03'),
+    'Common · Value 0.03 · Bid 0.03');
+  assert.strictEqual(U8.mfCardValueLine('ultra-rare', 'Value 1.00'),
+    'Ultra Rare · Value 1.00');
+  assert.strictEqual(U8.mfCardValueLine('', 'Value 1.00'), 'Value 1.00');
+  assert(!user.includes('Localid fetched'), 'localid status line removed');
+  assert(!user.includes("summary.label"), 'summary line removed from UI');
+  assert(!user.includes('Tap ✓ Confirm to list'), 'confirm breakdown removed');
+  assert(user.includes('mfCardValueLine(card.info.rarity'),
+    'rarity-first value line wired');
+  console.log('test-queue.js: UI text cleanup assertions passed');
 }

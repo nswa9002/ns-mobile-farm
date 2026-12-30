@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NS Mobile Farm
 // @namespace    ns-mobile-farm
-// @version      3.18.0
+// @version      3.18.1
 // @description  Touch companion for the Mobile Farm tap-through sheet: ONE huge fixed right-side button (tap or swipe up) drives everything in inline mode — Next, log in, answer, open pack, back to queue. Pack opening feels like a power-pack app: burst, cards dealt one at a time, highest value first, auto-flipped face-up as shown (toggleable, rarity glow); KEEP or SELL never locked — values read from the card before flipping — sell at the standing bid price only when bid >= MV (bid below MV never sells — gift rules or skip; manual Sell disabled) — the Sell button itself becomes Confirm — + localid, disabled with no MV/bid. Optional inline-sell mode: big bar two-tap sells and one-tap gifts pack cards by per-rarity thresholds (gift when value is over 1.00 by default, legendaries always gift, gift beats sell; bid below MV never sells), results pass back to queue. Skip-queue-between-puppets (default on): after a stop finishes the bar goes straight to the next puppet in the chain, Back to queue stays as the small escape; gift is API c=giftcard prepare+execute in one tap, no page form. Only acts on URLs carrying mobilefarm=1. Never auto-clicks a restricted action — every login/answer/open/sell is your gesture (card flips are display-only; auto-flip removes the page's "flipped" class (flipped+ready = back showing; ready alone = face showing) in the DOM, display-only, no clicks or requests).
 // @match        https://www.nationstates.net/*
 // @grant        GM_getValue
@@ -537,6 +537,17 @@ function mfPickCardName(cands) {
 /* Rarity celebration tier for the reveal: glow color + how big the
    burst is. Unknown rarity falls back to value-based tiers so a
    pricey common still pops. */
+/* Rarity label for the card value line: capitalized, first, clear —
+   "Common · Value 0.03 · Bid 0.03", "Ultra Rare · ...". */
+function mfRarityLabel(rarity) {
+  const r = String(rarity || '').trim().toLowerCase().replace(/[\s_]+/g, '-');
+  if (!r) return '';
+  return r.split('-').map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
+}
+function mfCardValueLine(rarity, valueLabel) {
+  const r = mfRarityLabel(rarity);
+  return (r ? r + ' · ' : '') + (valueLabel || '');
+}
 function mfRarityTier(rarity, value) {
   const r = String(rarity || '').toLowerCase().replace(/[\s_]+/g, '-');
   const table = {
@@ -1139,7 +1150,7 @@ if (typeof module !== 'undefined' && module.exports) {
     mfResolveInlinePref, mfCountDeckCards,
     mfLooksLikeLogin,
     mfCardValue, mfSortCardsByValue, mfPickCardName,
-    mfRarityTier, mfFlipTransition, mfAutoFlipDecision, mfAutoFlipKey,
+    mfRarityTier, mfRarityLabel, mfCardValueLine, mfFlipTransition, mfAutoFlipDecision, mfAutoFlipKey,
     mfFlipClassPlan, mfFlipStylePlan, mfFlipNeedsFix, mfPackSummary, mfSortCardsForReveal,
     MF_CARD_SWIPE_PX, mfSwipeDirection, mfSwipeAction, mfIsTap,
     mfShouldProcessPack,
@@ -1942,7 +1953,7 @@ function main() {
           + ' dpr ' + window.devicePixelRatio
           + '\nviewport meta: ' + (meta ? meta.getAttribute('content') : '(missing)');
       } catch (e) { /* diagnostics only */ }
-      const text = 'Mobile Farm v3.18.0\nbranch: ' + mfBranch
+      const text = 'Mobile Farm v3.18.1\nbranch: ' + mfBranch
         + '\npage: ' + location.pathname
         + '\nitem: ' + (itemId || '(none)')
         + '\nreturn: ' + ret
@@ -2304,16 +2315,9 @@ function main() {
             : swipeDeck && i === mfDeckIdx ? ' mf-dot-current' : '')
           + '"></span>').join('');
       }
-      const totalEl = panel.querySelector('.mf-pack-total');
-      if (totalEl) {
-        totalEl.textContent = (summary.kept || summary.sold || summary.placed)
-          ? '💰 ' + summary.label : '';
-      }
       const sumEl = panel.querySelector('.mf-pack-summary');
       if (sumEl && !left) {
-        sumEl.innerHTML = '<div class="mf-summary-title">🎉 Pack complete</div>' +
-          '<div class="mf-summary-line"></div>';
-        sumEl.querySelector('.mf-summary-line').textContent = summary.label;
+        sumEl.innerHTML = '<div class="mf-summary-title">🎉 Pack complete</div>';
       }
     }
     if (swipeDeck && left) {
@@ -2438,7 +2442,7 @@ function main() {
      DOM before flipping; no spoiler hiding, no locked buttons. */
   function mfRefreshCardFace(card) {
     card.row.querySelector('.mf-card-value').textContent =
-      card.info.value.label + (card.info.rarity ? ' · ' + card.info.rarity : '');
+      mfCardValueLine(card.info.rarity, card.info.value.label);
     card.row.querySelector('.mf-card-name').textContent = card.info.name;
     const tier = mfRarityTier(card.info.rarity, card.info.value.value);
     card.row.dataset.rarity = tier.key;
@@ -3048,14 +3052,8 @@ function main() {
     card.sellPhase = mfSellFlowTransition(card.sellPhase, 'fetched');
     card.confirm = { form, pricing, price: pricing.price };
     card.submitting = false;
-    const breakdown = [
-      pricing.mv != null ? 'MV ' + mfFormatPrice(pricing.mv) : 'MV —',
-      pricing.bid != null ? 'Bid ' + mfFormatPrice(pricing.bid) : 'Bid —',
-    ].join(' · ');
-    card.noteEl.textContent = 'Sell ' + card.info.name + ' for '
-      + mfFormatPrice(pricing.price) + '? ' + breakdown + ' — '
-      + pricing.note + '. Tap ✓ Confirm to list at exactly this price.';
-    card.noteEl.classList.add('mf-confirm-note');
+    card.noteEl.textContent = '';
+    card.noteEl.classList.remove('mf-confirm-note');
     statusEl.textContent = '';
     mfSetBusy(cards, true); /* locks other cards; this pair stays live */
   }
@@ -3207,8 +3205,7 @@ function main() {
       if (manual) manual.style.display = 'none';
       const sum = mfPackTotals(st.cards);
       st.titleEl.textContent = '🎉 Inline sell done';
-      st.statusEl.textContent = sum.label
-        + ' — results ride along to the next stop / queue.';
+      st.statusEl.textContent = '';
       const nextCtrl = targetNation && !openingBusy ? findOpenPackControl() : null;
       if (nextCtrl) {
         revealRealOpenButton(nextCtrl.el);
@@ -3384,11 +3381,7 @@ function main() {
     const pricing = mfSellPricing(card.info.mvNum, card.badge, freshBid);
     st.pending = { form, pricing, price: pricing.price };
     st.phase = 'confirm-sell';
-    st.statusEl.textContent = 'Localid fetched. MV '
-      + (pricing.mv != null ? mfFormatPrice(pricing.mv) : '—') + ' · Bid '
-      + (pricing.bid != null ? mfFormatPrice(pricing.bid) : '—') + ' — '
-      + pricing.note + '. Tap 2 submits at exactly '
-      + mfFormatPrice(pricing.price) + '.';
+    st.statusEl.textContent = '';
     mfSellModeRender();
   }
   async function mfSellModeSubmitSell(card) {
