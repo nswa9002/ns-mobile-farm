@@ -1321,12 +1321,11 @@ function main() {
     const statusEl = panel.querySelector('.mf-pack-status');
     const titleEl = panel.querySelector('.mf-pack-title');
 
-    /* 1. GRID mode: pre-flip all face-down cards, staggered (display
-       only; Sitethief's Auto Flip Packs pattern — click each card).
-       SWIPE mode (Jeremy): cards START FLIPPED (face-down) — no
-       pre-flip; tap a card to flip it face-up, value hidden until
-       then. Sort order is still by value internally. */
-    if (!swipeDeck) {
+    /* 1. Pre-flip ALL cards face-up on open, staggered (display only;
+       Sitethief's Auto Flip Packs pattern — click each card's flip
+       control). Jeremy: flipped UP so he can see the cards right
+       away, values/bids visible, swipe-ready. */
+    {
       let flipped = 0;
       for (const c of containers) {
         const control = mfFaceDownControl(c);
@@ -1339,7 +1338,7 @@ function main() {
       }
     }
     titleEl.textContent = swipeDeck
-      ? '🎁 Pack — tap card to flip, then swipe'
+      ? '🎁 Pack — ← junk · ↑ gift · sell →'
       : '🎁 Pack — sorted by value, junk or sell each card';
 
     /* 2. The REAL cards, moved to the top and sorted by value
@@ -1445,8 +1444,7 @@ function main() {
       const cur = cards.findIndex(c => c.state === 'open');
       const prog = mfDeckProgress(cards.map(c => c.state), cur);
       const curCard = cards[cur];
-      titleEl.textContent = '🎁 ' + prog.label + (curCard && !curCard.flippedUp
-        ? ' — tap to flip' : ' — ← junk · ↑ gift · sell → · ↓ keep');
+      titleEl.textContent = '🎁 ' + prog.label + ' — ← junk · ↑ gift · sell → · ↓ keep';
     } else {
       titleEl.textContent = left
         ? '🎁 Pack — ' + left + ' card' + (left === 1 ? '' : 's') + ' to process'
@@ -1528,15 +1526,10 @@ function main() {
       sellBtn: wrap.querySelector('.mf-sell'),
       keepBtn: wrap.querySelector('.mf-keep'),
       noteEl: wrap.querySelector('.mf-card-note'),
-      /* Swipe mode: starts flipped (face-down) until his tap flips it.
-         Face-up detection: no flip control = already face-up. */
-      flippedUp: !swipeDeck || !mfFaceDownControl(container),
+      /* Pre-flipped face-up on open; flippedUp only false if a card
+         somehow stayed face-down (tap then flips it as fallback). */
+      flippedUp: !mfFaceDownControl(container),
     };
-    if (swipeDeck && !card.flippedUp) {
-      wrap.classList.add('mf-facedown');
-      wrap.querySelector('.mf-card-value').textContent = '🂠 Tap to flip';
-      wrap.querySelector('.mf-card-name').textContent = '';
-    }
     if (!info.junkBtn) { card.junkBtn.disabled = true; card.junkBtn.textContent = 'No junk btn'; }
     mfRenderSellButton(card);
 
@@ -1755,10 +1748,9 @@ function main() {
 
   /* ===== Tinder swipe deck =====
      One card at a time (next peeking behind), sorted by value.
-     Cards START FLIPPED (face-down): tap flips face-up with a flip
-     animation (clicking the card's flip control on his tap if the
-     page needs it), value/bid hidden until then, swipes disabled
-     until flipped. Then: ← junk · ↑ gift to main · sell → (only
+     Cards are pre-flipped FACE-UP on open so he sees them right
+     away; tap-to-flip remains only as a fallback if one stayed
+     face-down. Then: ← junk · ↑ gift to main · sell → (only
      with a bid; else rubber-band "No bid") · ↓ keep. Buttons under
      the card remain as fallback. */
   let mfDeckCards = [], mfDeckIdx = 0;
@@ -2146,7 +2138,7 @@ function main() {
       '<label style="display:flex;gap:10px;align-items:center;font-size:16px;color:#f2f4fa">' +
       '<input type="checkbox" id="mf-set-swipe" style="width:26px;height:26px"> ' +
       'Swipe deck — one card at a time (left junk, up gift to main, right sell)</label>' +
-      '<p>On (default): pack cards start face-down; tap a card to flip it, then swipe. ' +
+      '<p>On (default): pack cards pre-flip face-up, one at a time; swipe to process. ' +
       'Off: all cards pre-flipped in a grid with Junk/Gift/Sell/Keep buttons. ' +
       'The sheet Setup checkbox sends this preference and wins when present.</p>' +
       '<p>On: the big bottom-right button becomes 🎁 Open pack and literally clicks the page\'s own open-pack button (🎁 Go to deck first if that button is not on the current page) — no bottom-left button. Off = old route: bottom-left pack button clicks the deck page\'s open-pack button. ' +

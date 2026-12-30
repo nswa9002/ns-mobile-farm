@@ -106,10 +106,8 @@ Two pieces:
    - **Pack processing — Tinder swipe deck (v2.12.0, default):** one
      card at a time (next peeking behind), **sorted by value** highest
      first (value = higher of standing bid and market value), progress
-     "Card 2/5". Cards **start flipped (face-down)** — tap a card to
-     flip it face-up with a flip animation (clicking its flip control
-     on your tap); value/bid stay hidden until flipped, and swipes
-     don't enable until then. Then swipe the card (it follows your
+     "Card 2/5". Cards **pre-flip face-up on open** so you see them
+     (and their values/bids) right away. Swipe the card (it follows your
      finger with JUNK/GIFT/SELL/KEEP stamps): **← junk** (no confirm),
      **↑ gift to your main nation** (sheet Setup main nation, sent as
      `mfmain`; fee = junk value; uses the card's own Gift control/form

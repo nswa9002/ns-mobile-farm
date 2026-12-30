@@ -638,7 +638,7 @@ assert(H.itemUrl(apiItems[2], '9005', 'https://example.com/farm/', true, true)
 assert(H.itemUrl(apiItems[2], '9005', 'https://example.com/farm/', true, false)
   .includes('mfSwipe=0'));
 for (const frag of ['mfInitSwipeDeck', 'mfAttachCardSwipe', 'mfFlipCardUp',
-  'mf-facedown', 'Tap to flip', 'mf-stamp-junk', 'mfGiftCard',
+  'mfFlipCardUp', 'mf-stamp-junk', 'mfGiftCard',
   'deckcard-info-cardbuttons', 'mfSwipe', 'mfmain']) {
   assert(user.includes(frag), 'swipe deck wiring: ' + frag);
 }
