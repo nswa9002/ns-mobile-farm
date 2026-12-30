@@ -383,7 +383,7 @@ for (const frag of ['initPackProcessing', 'mfFaceDownControl', 'mf-pack-panel',
   'mfAssembleSellFields', '🗑 Junk', 'Sell @ ']) {
   assert(user.includes(frag), 'pack processing wiring: ' + frag);
 }
-assert(user.includes('@version      3.20.0'), 'userscript version bumped');
+assert(user.includes('@version      3.20.1'), 'userscript version bumped');
 
 /* bid badge labeling: NO automatic auction fetches (10/min rule).
    .deckcard-card-buyers is the pack-reveal badge community scripts read. */
@@ -483,7 +483,7 @@ console.log('test-queue.js: bid-badge assertions passed');
 console.log('test-queue.js: pack-processing assertions passed');
 
 /* ---- inline pack opening: toggle + literal real-button click ---- */
-assert(user.includes('@version      3.20.0'), 'userscript version bumped');
+assert(user.includes('@version      3.20.1'), 'userscript version bumped');
 /* no fetch-based opening left: no constructed open URL, no form copying,
    no retry ladder */
 for (const gone of ['mfInlineOpenUrl', 'mfPlainDeckUrl', 'mfExtractOpenPackAction',
@@ -1602,7 +1602,7 @@ console.log('test-queue.js: compact settings assertions passed');
 /* ---- tap stats session + overall (v3.20.0) ---- */
 {
   const U10 = require(path.join(__dirname, 'ns-mobile-farm.user.js'));
-  assert(user.includes('@version      3.20.0'), 'userscript version bumped');
+  assert(user.includes('@version      3.20.1'), 'userscript version bumped');
   assert(html.includes('sheet v3.20.0'), 'sheet version bumped');
   assert.deepStrictEqual(H.MF_TAP_ACTIONS, U10.MF_TAP_ACTIONS);
   assert.deepStrictEqual(H.MF_TAP_ACTIONS,
@@ -1718,7 +1718,8 @@ console.log('test-queue.js: compact settings assertions passed');
     'if (!lockExempt()) mfLockBar();',
     'if (mfBarLocked) { e.preventDefault(); return; }',
     'mfBarLocked = locked;', 'primaryBtn.disabled = locked;',
-    'if (busy) mfLockBar();', 'else mfUnlockBar();',
+    'if (busy && !(opts && opts.bar === false)) mfLockBar();',
+    'else mfUnlockBar();',
     'document.body.dataset.mfAnswered', "ctrl.el.style.pointerEvents = 'none'",
     'submit.disabled = true;', '⏳ Logging in…',
     "{ lockExempt: true }"]) {
@@ -1729,5 +1730,39 @@ console.log('test-queue.js: compact settings assertions passed');
     < user.indexOf('fire();', user.indexOf('if (!lockExempt()) mfLockBar();')),
     'swipe locks before firing');
   console.log('test-queue.js: bar lockout assertions passed');
+}
+
+/* ---- lockout watchdog + in-page completion unlock (v3.20.1) ---- */
+{
+  const U11 = require(path.join(__dirname, 'ns-mobile-farm.user.js'));
+  assert.strictEqual(U11.MF_LOCK_WATCHDOG_MS, 15000);
+  const t0 = 1700000000000;
+  assert.strictEqual(U11.mfLockWatchdogDue(t0, t0 + 14999, false), false,
+    'not due before 15s');
+  assert.strictEqual(U11.mfLockWatchdogDue(t0, t0 + 15000, false), true,
+    'due at 15s');
+  assert.strictEqual(U11.mfLockWatchdogDue(t0, t0 + 60000, true), false,
+    'captcha lock exempt');
+  assert.strictEqual(U11.mfLockWatchdogDue(0, t0 + 60000, false), false,
+    'no lock, no watchdog');
+  for (const frag of ['function mfLockWatchdogFire()',
+    'mfArmLockWatchdog', 'mfClearLockWatchdog', 'mfWatchdogFires',
+    'watchdog fires: ', '{ locked: true, noWatchdog: true }',
+    /* pack-complete guard: last card -> Next/Back, never stuck */
+    "cards.every(c => c.state !== 'open')",
+    /* manual sell Confirm waits on a tap, not a response: bar free */
+    'mfSetBusy(cards, true, { bar: false })',
+    /* no-open-button dead end unlocks */
+    'restoreOpenButton(nation); /* in-page dead end: unlock the bar */',
+    /* actionable render clears the watchdog */
+    'mfClearLockWatchdog();']) {
+    assert(user.includes(frag), 'watchdog wiring: ' + frag);
+  }
+  /* mfMarkCard completion guard runs after the render it protects */
+  const markIdx = user.indexOf('function mfMarkCard(');
+  assert(user.indexOf('mfSellModeRender()', markIdx)
+    < user.indexOf("cards.every(c => c.state !== 'open')", markIdx),
+    'pack-complete guard after render');
+  console.log('test-queue.js: lockout watchdog assertions passed');
 }
 

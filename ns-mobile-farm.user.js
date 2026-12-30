@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         NS Mobile Farm
 // @namespace    ns-mobile-farm
-// @version      3.20.0
-// @description  Touch companion for the Mobile Farm tap-through sheet: ONE huge fixed right-side button (tap or swipe up) drives everything in inline mode — Next, log in, answer, open pack, back to queue. Pack opening feels like a power-pack app: burst, cards dealt one at a time, highest value first, auto-flipped face-up as shown (toggleable, rarity glow); KEEP or SELL never locked — values read from the card before flipping — sell at the standing bid price only when bid >= MV (bid below MV never sells — gift rules or skip; manual Sell disabled) — the Sell button itself becomes Confirm — + localid, disabled with no MV/bid. Optional inline-sell mode: big bar two-tap sells and one-tap gifts pack cards by per-rarity thresholds (gift when value is over 1.00 by default, legendaries always gift, gift beats sell; bid below MV never sells), results pass back to queue. Captcha ("Paperwork Inspection") pages lock the big bar until you solve the captcha yourself, then the bar becomes Proceed and clicks the page's own Proceed control — never solved or bypassed for you. Tap stats count every action tap by type per session and overall (sheet panel + bar line). The big bar locks out immediately on tap (greyed Working…, tap+swipe ignored) through navigation/page load/API work until the next actionable state is ready, preventing double-taps/double submits. Skip-queue-between-puppets (default on): after a stop finishes the bar goes straight to the next puppet in the chain, Back to queue stays as the small escape; gift is API c=giftcard prepare+execute in one tap, no page form. Only acts on URLs carrying mobilefarm=1. Never auto-clicks a restricted action — every login/answer/open/sell is your gesture (card flips are display-only; auto-flip removes the page's "flipped" class (flipped+ready = back showing; ready alone = face showing) in the DOM, display-only, no clicks or requests).
+// @version      3.20.1
+// @description  Touch companion for the Mobile Farm tap-through sheet: ONE huge fixed right-side button (tap or swipe up) drives everything in inline mode — Next, log in, answer, open pack, back to queue. Pack opening feels like a power-pack app: burst, cards dealt one at a time, highest value first, auto-flipped face-up as shown (toggleable, rarity glow); KEEP or SELL never locked — values read from the card before flipping — sell at the standing bid price only when bid >= MV (bid below MV never sells — gift rules or skip; manual Sell disabled) — the Sell button itself becomes Confirm — + localid, disabled with no MV/bid. Optional inline-sell mode: big bar two-tap sells and one-tap gifts pack cards by per-rarity thresholds (gift when value is over 1.00 by default, legendaries always gift, gift beats sell; bid below MV never sells), results pass back to queue. Captcha ("Paperwork Inspection") pages lock the big bar until you solve the captcha yourself, then the bar becomes Proceed and clicks the page's own Proceed control — never solved or bypassed for you. Tap stats count every action tap by type per session and overall (sheet panel + bar line). The big bar locks out immediately on tap (greyed Working…, tap+swipe ignored) only while waiting for a response or page navigation, unlocking as soon as the next actionable state renders in-page (pack complete included), with a 15s watchdog auto-release if a response/navigation never lands (captcha lock exempt), preventing double-taps/double submits without ever sticking. Skip-queue-between-puppets (default on): after a stop finishes the bar goes straight to the next puppet in the chain, Back to queue stays as the small escape; gift is API c=giftcard prepare+execute in one tap, no page form. Only acts on URLs carrying mobilefarm=1. Never auto-clicks a restricted action — every login/answer/open/sell is your gesture (card flips are display-only; auto-flip removes the page's "flipped" class (flipped+ready = back showing; ready alone = face showing) in the DOM, display-only, no clicks or requests).
 // @match        https://www.nationstates.net/*
 // @grant        GM_getValue
 // @grant        GM_setValue
@@ -1386,6 +1386,16 @@ function mfStripSyncParams(href) {
   } catch (e) { return href; }
 }
 
+/* Bar lockout watchdog: a lock is only for waiting on a response or
+   a navigation. If neither lands within the window (in-page action
+   finished without rendering, click that changed nothing, lost
+   response), the lock auto-releases and the actionable state is
+   restored. Captcha lock is exempt: it waits on the user, not us. */
+const MF_LOCK_WATCHDOG_MS = 15000;
+function mfLockWatchdogDue(lockedAt, now, exempt) {
+  return !exempt && lockedAt > 0 && now - lockedAt >= MF_LOCK_WATCHDOG_MS;
+}
+
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     mfPickOpenPack, mfDeckIndicatesPacks, mfWithMarkers,
@@ -1417,6 +1427,7 @@ if (typeof module !== 'undefined' && module.exports) {
     MF_TAP_ACTIONS, MF_TAP_LABELS, MF_TAP_IDLE_MS, mfNormalizeTapStats,
     mfTapTotal, mfTapRatios, mfNewTapSession, mfResetTapStats, mfCountTap,
     mfEncodeTapStats, mfDecodeTapStats, mfMergeTapStats,
+    MF_LOCK_WATCHDOG_MS, mfLockWatchdogDue,
   };
 }
 
@@ -1623,6 +1634,8 @@ function main() {
      tap and swipe on the bar/pack button are ignored and both are
      disabled+greyed, so a double-tap can never double-submit. */
   let mfBarLocked = false, primaryLockExempt = false;
+  let mfLockTimer = null, mfLockSince = 0, mfLockWatchdogExempt = false;
+  let mfWatchdogFires = 0, mfLastActionable = null;
 
   const loggedOut = !!document.querySelector('#loggedout');
   const loggedInEl = document.querySelector('#loggedin');
@@ -1894,6 +1907,7 @@ function main() {
       /* Real button vanished / was never here: deck is where it lives. */
       if (!isDeck && nation) { location.href = deckUrl(nation); return; }
       showNoOpenButton(nation);
+      restoreOpenButton(nation); /* in-page dead end: unlock the bar */
       return;
     }
     openingBusy = true;
@@ -2204,8 +2218,58 @@ function main() {
       if (handleClick) fire();
     });
   }
-  function mfLockBar(label) {
+  function mfClearLockWatchdog() {
+    if (mfLockTimer) { clearTimeout(mfLockTimer); mfLockTimer = null; }
+    mfLockSince = 0; mfLockWatchdogExempt = false;
+  }
+  function mfArmLockWatchdog(exempt) {
+    mfLockWatchdogExempt = !!exempt;
+    if (exempt) {
+      if (mfLockTimer) { clearTimeout(mfLockTimer); mfLockTimer = null; }
+      return;
+    }
+    if (!mfLockSince) mfLockSince = Date.now();
+    if (mfLockTimer) return; /* keep the original deadline */
+    mfLockTimer = setTimeout(mfLockWatchdogFire, MF_LOCK_WATCHDOG_MS);
+  }
+  /* Watchdog: locked 15s with no response/navigation landing means
+     the action finished in-page (or never took) — release the lock
+     and restore a genuinely actionable bar instead of sticking on
+     Working…. A late response still renders its own state after. */
+  function mfLockWatchdogFire() {
+    mfLockTimer = null;
+    if (!mfBarLocked || !mfLockWatchdogDue(mfLockSince, Date.now(),
+        mfLockWatchdogExempt)) return;
+    mfWatchdogFires++;
+    mfBusy = false; openingBusy = false;
+    try {
+      if (mfSellModeActive && mfSellState) {
+        if (mfSellState.phase === 'fetching'
+            || mfSellState.phase === 'submitting') {
+          mfSellState.phase = 'idle'; mfSellState.pending = null;
+        }
+        mfSellModeRender(); /* next card, or Next/Back when done */
+        if (!mfBarLocked) return;
+      } else if (mfPackCards.length
+          && mfPackCards.every(c => c.state !== 'open')) {
+        showNextOrBack(); /* pack complete: move on */
+        return;
+      }
+    } catch (e) { /* fall through to restoring the last action */ }
+    if (mfLastActionable) {
+      showPrimary(mfLastActionable.label, mfLastActionable.cls,
+        mfLastActionable.fn, mfLastActionable.opts);
+    } else {
+      showNextOrBack();
+    }
+  }
+  function mfLockBar(label, opts) {
+    if (!mfBarLocked && primaryLabel && primaryFn) {
+      mfLastActionable = { label: primaryLabel, cls: primaryCls,
+        fn: primaryFn, opts: primaryLockExempt ? { lockExempt: true } : null };
+    }
     mfBarLocked = true;
+    mfArmLockWatchdog(!!(opts && opts.noWatchdog));
     [primaryBtn, packBtn].forEach(btn => {
       if (!btn || btn.style.display === 'none') return;
       if (!btn.dataset.mfPrevLabel) {
@@ -2222,6 +2286,7 @@ function main() {
   }
   function mfUnlockBar() {
     mfBarLocked = false;
+    mfClearLockWatchdog();
     [primaryBtn, packBtn].forEach(btn => {
       if (!btn) return;
       btn.disabled = false;
@@ -2263,8 +2328,22 @@ function main() {
        opening, fetching, submitting, captcha) stays locked until
        the next actionable render. */
     mfBarLocked = locked;
+    if (locked) mfArmLockWatchdog(!!(opts && opts.noWatchdog));
+    else {
+      mfClearLockWatchdog();
+      mfLastActionable = { label, cls: primaryCls, fn,
+        opts: primaryLockExempt ? { lockExempt: true } : null };
+    }
     delete primaryBtn.dataset.mfPrevLabel;
     primaryBtn.disabled = locked;
+    /* Actionable primary also frees a visible pack button (it may
+       have rendered while the Loading lock was still up). */
+    if (!locked && packBtn && packBtn.style.display !== 'none') {
+      packBtn.disabled = false;
+      packBtn.classList.remove('mf-locked');
+      delete packBtn.dataset.mfPrevLabel;
+      if (packLabel) packBtn.textContent = packLabel;
+    }
     primaryBtn.style.display = '';
     document.body.style.paddingBottom = 'calc(156px + env(safe-area-inset-bottom))';
     return primaryBtn;
@@ -2347,7 +2426,7 @@ function main() {
           + ' dpr ' + window.devicePixelRatio
           + '\nviewport meta: ' + (meta ? meta.getAttribute('content') : '(missing)');
       } catch (e) { /* diagnostics only */ }
-      const text = 'Mobile Farm v3.20.0\nbranch: ' + mfBranch
+      const text = 'Mobile Farm v3.20.1\nbranch: ' + mfBranch
         + '\npage: ' + location.pathname
         + '\nitem: ' + (itemId || '(none)')
         + '\nreturn: ' + ret
@@ -2372,6 +2451,7 @@ function main() {
                   ? 'yes (' + mfCaptchaInfo.via + ')' : 'no')
             : 'no')
         + '\nbar locked: ' + (mfBarLocked ? 'yes' : 'no')
+        + ' watchdog fires: ' + mfWatchdogFires
         + '\ntap stats: session ' + mfTapTotal(tapState.session)
         + ' overall ' + mfTapTotal(tapState.overall)
         + ' (session id ' + (tapState.session.id || '(none)') + ')'
@@ -2550,7 +2630,7 @@ function main() {
     };
     const lockBar = () => {
       const b = showPrimary('🔒 Complete captcha above',
-        'mf-locked mf-captcha-locked', () => {}, { locked: true });
+        'mf-locked mf-captcha-locked', () => {}, { locked: true, noWatchdog: true });
       showBackEscape();
       return b;
     };
@@ -2888,12 +2968,15 @@ function main() {
     };
   }
 
-  function mfSetBusy(cards, busy) {
+  function mfSetBusy(cards, busy, opts) {
     mfBusy = busy;
     /* API fetch/submit in flight locks the big bar too (no leaving
        or double action mid-flight); clearing busy unlocks it, and
-       the next render shows the genuinely ready state. */
-    if (busy) mfLockBar();
+       the next render shows the genuinely ready state. Busy that is
+       only waiting on the user's next tap (manual sell Confirm)
+       passes { bar: false }: no response is outstanding, so the
+       bar must not stay locked. */
+    if (busy && !(opts && opts.bar === false)) mfLockBar();
     else mfUnlockBar();
     for (const c of cards) mfRenderSellButton(c);
   }
@@ -2965,9 +3048,17 @@ function main() {
        The registry (mfPackCards) keeps it for totals. */
     card.row.remove();
     mfSetBusy(cards, false);
-    if (mfSellModeActive && mfSellState) mfSellModeRender();
-    else if (swipeDeck) mfSwipeAdvance(cards, titleEl, card);
-    else mfUpdatePackTitle(cards, titleEl);
+    try {
+      if (mfSellModeActive && mfSellState) mfSellModeRender();
+      else if (swipeDeck) mfSwipeAdvance(cards, titleEl, card);
+      else mfUpdatePackTitle(cards, titleEl);
+    } catch (e) { /* completion guard below still moves on */ }
+    /* In-page completion: last card processed must land on an
+       actionable Next/Back bar immediately — never stuck Working…. */
+    if (mfBarLocked && !mfBusy
+        && cards.every(c => c.state !== 'open')) {
+      showNextOrBack();
+    }
   }
 
   /* Inject KEEP / SELL onto the REAL card (moved, not cloned). No
@@ -3659,7 +3750,7 @@ function main() {
     card.noteEl.textContent = '';
     card.noteEl.classList.remove('mf-confirm-note');
     statusEl.textContent = '';
-    mfSetBusy(cards, true); /* locks other cards; this pair stays live */
+    mfSetBusy(cards, true, { bar: false }); /* locks other cards; this pair + bar stay live */
   }
   function mfCancelSellConfirm(card, cards, titleEl, statusEl) {
     if (!card.confirm || card.submitting) return;
@@ -3811,7 +3902,10 @@ function main() {
       const sum = mfPackTotals(st.cards);
       st.titleEl.textContent = '🎉 Inline sell done';
       st.statusEl.textContent = '';
-      const nextCtrl = targetNation && !openingBusy ? findOpenPackControl() : null;
+      let nextCtrl = null;
+      try {
+        nextCtrl = targetNation && !openingBusy ? findOpenPackControl() : null;
+      } catch (e) { nextCtrl = null; }
       if (nextCtrl) {
         revealRealOpenButton(nextCtrl.el);
         showPrimary(mfOneButtonLabel('open-next-pack'), 'mf-packgold',
@@ -4063,7 +4157,7 @@ function main() {
     /* The login submit IS the bar here; drop the loading bar so
        there is exactly one #mf-primary. */
     if (primaryBtn) { primaryBtn.remove(); primaryBtn = null; }
-    mfBarLocked = false;
+    mfBarLocked = false; mfClearLockWatchdog();
     /* Disable every other submit so a stray tap can't fire a second
        restricted action (simultaneity rule). */
     document.querySelectorAll('form input[type="submit"], form button').forEach(el => { el.disabled = true; });

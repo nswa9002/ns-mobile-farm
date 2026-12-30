@@ -158,10 +158,16 @@ swipe up on it.
    greyed "⏳ Working…", tap and swipe ignored — and stays locked
    through navigation and page load (the next page starts as
    "⏳ Loading…"), API fetch/submit, pack-open watch and login
-   submit. It unlocks only when the next genuinely actionable state
-   is ready, or an error state offers a retry. Double-taps cannot
-   double-submit an answer, pack open, sale, gift, next-puppet or
-   Proceed.
+   submit. It unlocks as soon as the next genuinely actionable state
+   renders — including in-page completions that change no page
+   (last card sold/gifted/kept/junked, pack complete → Next/Back) —
+   or an error state offers a retry. The lock is only for waiting on
+   a response or a navigation: if neither lands within 15 seconds
+   (a click that changed nothing, a lost response), a watchdog
+   auto-releases it and restores the actionable bar (captcha lock
+   exempt; the **i** diagnostics count watchdog fires).
+   Double-taps cannot double-submit an answer, pack open, sale,
+   gift, next-puppet or Proceed.
 8. **Captcha ("Paperwork Inspection"):** if NationStates interposes
    a captcha page, the big bar locks as **🔒 Complete captcha
    above** (greyed, taps do nothing) and the captcha is scrolled
