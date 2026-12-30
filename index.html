@@ -71,7 +71,7 @@ Every issue, pack and login is your own gesture — nothing fires on its own.</d
 
 <section id="setup" class="card">
   <div class="item">Setup</div>
-  <label for="main">Main nation (script identification + gift-to-main target)</label>
+  <label for="main">Main nation (script identification)</label>
   <input id="main" autocomplete="off" autocapitalize="none" placeholder="9005">
   <label for="shared">Shared puppet password (for the API queue)</label>
   <input id="shared" type="password" autocomplete="off" placeholder="shared password">
@@ -88,18 +88,20 @@ Every issue, pack and login is your own gesture — nothing fires on its own.</d
   <p class="small">On (default): when a pack is available the big bottom-right button itself
   becomes <b>🎁 Open pack</b> — press it and it literally clicks the page's own open-pack button
   (outlined on screen so you can see it; <b>🎁 Go to deck</b> first if that button isn't on the
-  current page), then junk/sell rows, then the same button is back-to-queue. No bottom-left
+  current page), then the power-pack reveal, then the same button is back-to-queue. No bottom-left
   button. Off: old route — a bottom-left pack button clicks the deck page's open-pack button. Sent with
   every queue link (<code>mfInline</code>); the userscript ⚙ has the same toggle, but this
   sheet setting wins when present.</p>
   <label style="display:flex;gap:10px;align-items:center;font-size:16px;color:var(--ink)">
     <input type="checkbox" id="swipeDeck" checked style="width:26px;height:26px">
-    Swipe deck — one card at a time (← junk · ↑ gift to main · sell →)</label>
-  <p class="small">On (default): pack cards <b>pre-flip face-up</b> so you see them right away, one at a time; swipe —
-  left junk, up gift to your main nation (fee = junk value), right sell for the standing bid
-  (price confirm first), down keep. Buttons under the card work too. Off: pre-flipped grid
-  with Junk/Gift/Sell/Keep buttons. Sent with every queue link (<code>mfSwipe</code> +
-  <code>mfmain</code>); the userscript ⚙ has the same toggle, this sheet setting wins.</p>
+    Power-pack reveal — flip each card, then Keep or Sell</label>
+  <p class="small">On (default): opening a pack feels like a power-pack app — burst, cards dealt
+  <b>face-down one at a time</b> (cheapest first, best last), <b>tap to flip</b> with rarity glow,
+  then two options: <b>💎 Keep</b> or <b>Sell</b> at <b>MV or the standing bid, whichever is
+  higher</b> (price confirm first; no MV/bid badge = can't sell). Swipe left keep / right sell, or
+  use the buttons. Progress dots + running total, summary at the end. Off: all cards face-up in a
+  grid with Keep/Sell buttons. Sent with every queue link (<code>mfSwipe</code>); the userscript ⚙
+  has the same toggle, this sheet setting wins.</p>
   <div class="row">
     <button id="save">Save setup</button>
     <button id="clear">Clear all data</button>

@@ -103,57 +103,47 @@ Two pieces:
      open-pack button (a dropped pack's left button reads
      **🎁 Pack — go to deck** when the button isn't on that page);
      right stays back-to-queue.
-   - **Pack processing — Tinder swipe deck (v2.12.0, default):** one
-     card at a time (next peeking behind), **sorted by value** highest
-     first (value = higher of standing bid and market value), progress
-     "Card 2/5". Cards **pre-flip face-up on open** so you see them
-     (and their values/bids) right away. Swipe the card (it follows your
-     finger with JUNK/GIFT/SELL/KEEP stamps): **← junk** (no confirm),
-     **↑ gift to your main nation** (sheet Setup main nation, sent as
-     `mfmain`; fee = junk value; uses the card's own Gift control/form
-     with recipient filled in), **sell →** for the standing bid if the
-     bid badge shows one (else it rubber-bands back "No bid"; sell
-     still goes through the fresh price + localid confirm below),
-     **↓ keep**. Junk/Gift/Sell/Keep buttons under the card work as a
-     fallback. Errors return the card with a message; nothing
-     auto-retries. Toggle **"Swipe deck"** off in the sheet Setup or
-     userscript ⚙ for the grid: pre-flipped cards sorted by value
-     with **Junk / Gift / Sell / Keep buttons under each card**.
-     (A scaled-down clone of the card face was tried in v2.10.0 and
-     rendered black on the phone, so it's gone — these are the real
-     card elements, moved not copied.) A small sticky status line at
-     the top tracks cards remaining and messages. Each card has:
-     - **🗑 Junk** — one tap, **no confirm** (any junk confirmation is
-       suppressed/clicked through). Triggers that card's real junk
-       control; the card greys out and collapses when done.
-     - **Sell @ \<bid\>** — shown only when the card has a **standing
-       bid**, read from the **bid badge already on the card**
-       (`.deckcard-card-buyers`, shown on pack reveal — the same element
-       community scripts read). **No automatic auction-page fetches:**
-       script rules cap automatic non-API requests at 10/minute, so
-       labeling is pure DOM reading. Badge with a price → "Sell @
-       \<price\>"; badge without a price → "Sell (has bid)"; badge
-       showing none → "No bid" (disabled); no badge element at all →
-       "No bid badge" (disabled, and if that happens for a whole pack
-       the status line lists the card classes it saw, for reporting).
-       Junk/Keep work either way. Tapping Sell does *not*
-       sell yet: it **re-fetches the auction page fresh** for the current
-       highest bid and the current **`localid`**, then shows
-       **"Sell \<card\> for \<price\>?"** — **✓ Confirm** takes over the
-       fixed bottom-right spot; **✕ Cancel** is a small button in the
-       confirm box (inline mode) or bottom-left (inline off). Only the
-       Confirm tap submits, at exactly the confirmed price, using the
-       just-fetched localid and a copy of the auction form's own fields.
-       If the price moved since the button rendered, the confirm shows
-       the fresh price and that's what's used. Stale-localid/security
-       errors and vanished bids are reported with a re-fetch path —
-       **nothing is ever auto-retried** (an unclear result locks the
-       card as "verify" rather than risking a double-sell).
-     - **Keep** — marks the card done without junking/selling.
-     While one junk/gift/sell is in flight, every other card's buttons are
-     disabled (nothing simultaneous). When all cards are processed the
-     status line says so and **⬅ Back to queue** (bottom-right, as always)
-     returns. A plain deck listing (no pack just opened) is left alone.
+   - **Pack processing — power-pack reveal (v3.0.0, default):** opening
+     a pack feels like a power-pack app. A **burst** ("PACK OPENED",
+     particles, haptics), then cards are **dealt one at a time
+     face-down** — cheapest first, best card last — next card peeking
+     behind, progress dots + "Card 2/5" + a running kept/sold total.
+     **Tap the card to flip it** (the page's real flip control is
+     clicked, display only) with a 3D flip, holo shine sweep, and a
+     **rarity-colored glow + confetti** on bigger pulls (rare and up;
+     legendary/epic get the full celebration). Then exactly **two
+     options**:
+     - **💎 Keep** (button, or swipe ←) — card flies off to your
+       collection, next card is dealt.
+     - **Sell @ \<price\>** (button, or swipe →) — price is **MV or the
+       standing bid, whichever is higher**, read from the badges
+       already on the card (`.deckcard-card-mv` +
+       `.deckcard-card-buyers`; **no automatic fetches**, script rules
+       cap automatic non-API requests at 10/minute). **No MV and no
+       bid badge → "Can't sell — no MV/bid"** (disabled; swipe-right
+       rubber-bands back). Tapping Sell does *not* sell yet: it
+       **re-fetches the auction page fresh** for the current bid and
+       **`localid`**, then confirms **"Sell \<card\> for \<price\>?"**
+       with the MV/bid breakdown — price = max(MV, fresh bid); if MV
+       is above the bid (or there's no bid) the confirm says the ask
+       is at MV and **may not match immediately**. **✓ Confirm** takes
+       the fixed bottom-right spot; **✕ Cancel** is a small button in
+       the confirm box (inline) or bottom-left (inline off). Only the
+       Confirm tap submits, at exactly the confirmed price, with the
+       just-fetched localid and a copy of the auction form's fields.
+       Errors/unclear results are reported, **never auto-retried**
+       (unclear locks the card as "verify", no double-sell risk).
+     After the last card: a **summary** (kept X, sold Y for total,
+     asks placed, best card), then **🎁 Open next pack** if another
+     is waiting, else **⬅ Back to queue**. Toggle **"Power-pack
+     reveal"** off in the sheet Setup or userscript ⚙ for the grid:
+     all cards face-up, sorted by value, same **Keep / Sell** buttons
+     under each card. (Real card elements, moved not cloned — a
+     scaled clone rendered black on the phone in v2.10.0. Junk/gift
+     were removed in the v3.0.0 overhaul: keep or sell only.)
+     While a sell is in flight every other button is disabled
+     (nothing simultaneous). A plain deck listing (no pack just
+     opened) is left alone.
 6. **Result page:** if a pack dropped from an issue, the big bottom-right
    button becomes **🎁 Open pack** and clicks the page's own open-pack
    button — or **🎁 Go to deck** if that button isn't on the result page
@@ -182,16 +172,13 @@ so an action can never fire twice.
 ## Rules compliance (by design)
 
 - **Every restricted action is your gesture:** answering an issue, opening a
-  pack, logging in/switching nations, junking a card (your Junk tap), and
-  selling a card (your Confirm tap, at the price shown) each require you
-  to physically tap or swipe up on a button. The only automatic clicks
-  are pack card **flips** (display only, like community Auto Flip
-  scripts) and clicking through a junk confirmation your Junk tap
-  already authorised. Bid labeling reads the badge already on the card
-  (no request at all); the only pack-processing fetches are the ones
-  your taps initiate — Sell tap's fresh price/localid fetch and the
-  Confirm submit (plus a junk-form submit fallback on your Junk tap if
-  a card has no real junk button) — sequential, script-identified,
+  pack, logging in/switching nations, and selling a card (your Confirm
+  tap, at the price shown) each require you to physically tap or swipe
+  on a button. Card **flips** are your tap too (display only, like
+  community Auto Flip scripts). MV/bid labeling reads the badges
+  already on the card (no request at all); the only pack-processing
+  fetches are the ones your taps initiate — Sell tap's fresh
+  bid/localid fetch and the Confirm submit — sequential, script-identified,
   one click → one request. That keeps automatic non-API requests at
   zero, inside the 10/minute automatic limit; the sheet's queue
   building is API-only, which the script rules exempt. Nothing simultaneous — other
@@ -284,11 +271,11 @@ NationStates HTML. Things only a real run on your phone can confirm:
   `.deckcard-card-buyers` bid badge; auction bid rows
   `.cardauctionunmatchedrow-bid .cardprice`; sell form
   `input[name="auction_ask"]` + hidden `localid`). First-pack checks:
-  cards pre-flip, rows appear at top, Junk needs no confirm and greys
-  the row, Sell shows the standing bid, Confirm shows the fresh price
-  and the sale lands (no security/localid error). If a row's name/bid
-  looks wrong or Junk shows "no change", note what the page actually
-  shows — that's the selector/response wording to fix.
+  burst plays, cards deal face-down one at a time, tap flips with
+  glow, Keep/Sell prices read max(MV, bid), Confirm shows the fresh
+  price and the sale lands (no security/localid error), summary
+  totals look right. If a card's name/MV/bid looks wrong, note what
+  the page actually shows — that's the selector to fix.
 
 ## Tests
 
@@ -300,7 +287,8 @@ none / unknown, no automatic fetches) / auction bid parsing /
 localid extraction / sell-form assembly / response classification /
 card done-states (fixture HTML), real-button pick priority
 (`.button.lootboxbutton` first, then the "Open Pack" form, literal click/submit, our own button never
-picked), inline preference resolution / junk-form extraction,
+picked), inline preference resolution, sell pricing max(MV,bid) / can't-sell,
+flip state machine, rarity tiers, reveal order, pack summary,
 one-button state machine sequence, no-button diagnostics (controls
 listed, no field values / marker query leaked), fetch-based opening
 fully removed, and

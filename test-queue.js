@@ -370,20 +370,19 @@ assert.deepStrictEqual(U.mfParseCardLink('page=deck/card=123/season=2'),
 assert.deepStrictEqual(U.mfParseCardLink('page=deck/'), { cardId: null, season: null });
 
 /* card done-state transitions; terminal states never reopen */
-assert.strictEqual(U.mfNextCardState('open', 'junk'), 'junked');
 assert.strictEqual(U.mfNextCardState('open', 'sell'), 'sold');
 assert.strictEqual(U.mfNextCardState('open', 'keep'), 'kept');
-assert.strictEqual(U.mfNextCardState('sold', 'junk'), 'sold');
-assert.strictEqual(U.mfNextCardState('junked', 'sell'), 'junked');
+assert.strictEqual(U.mfNextCardState('sold', 'keep'), 'sold');
+assert.strictEqual(U.mfNextCardState('kept', 'sell'), 'kept');
 
-/* wiring markers: pre-flip, compact rows, junk no-confirm, confirm flow */
+/* wiring markers: power-pack reveal, confirm flow */
 for (const frag of ['initPackProcessing', 'mfFaceDownControl', 'mf-pack-panel',
-  '.deckcard-container', '.deckcard-junk-button', 'window.confirm = () => true',
+  '.deckcard-container', 'mfPackBurst', 'mf-card-back', 'TAP TO FLIP',
   'mfHighestBidFromHtml', 'mfExtractSellForm', 'Confirm sell @',
-  'mfAssembleSellFields', 'No bid', 'Sell @ ']) {
+  'mfAssembleSellFields', "Can't sell", 'Sell @ ']) {
   assert(user.includes(frag), 'pack processing wiring: ' + frag);
 }
-assert(user.includes('@version      2.12.0'), 'userscript version bumped');
+assert(user.includes('@version      3.0.0'), 'userscript version bumped');
 
 /* bid badge labeling: NO automatic auction fetches (10/min rule).
    .deckcard-card-buyers is the pack-reveal badge community scripts read. */
@@ -408,28 +407,50 @@ assert.strictEqual(U.mfBidBadge(
 assert.strictEqual(U.mfBidBadge(
   [{ className: 'deckcard-junk-button', text: 'Junk bid' }]).kind, 'unknown',
   'junk button never counts as badge');
-assert.deepStrictEqual(U.mfSellButtonState({ kind: 'amount', amount: 1.2 }, true),
-  { label: 'Sell @ 1.20', enabled: true });
-assert.deepStrictEqual(U.mfSellButtonState({ kind: 'presence' }, true),
-  { label: 'Sell (has bid)', enabled: true });
-assert.deepStrictEqual(U.mfSellButtonState({ kind: 'none' }, true),
-  { label: 'No bid', enabled: false });
-assert.deepStrictEqual(U.mfSellButtonState({ kind: 'unknown' }, true),
-  { label: 'No bid badge', enabled: false }, 'unknown is honest, not "no bid"');
-assert.deepStrictEqual(U.mfSellButtonState({ kind: 'amount', amount: 1 }, false),
-  { label: 'No card link', enabled: false });
+/* sell pricing: max(MV, bid); neither -> cannot sell */
+let pr = U.mfSellPricing(2.00, { kind: 'amount', amount: 1.20 });
+assert.strictEqual(pr.price, 2, 'MV higher wins');
+assert.strictEqual(pr.source, 'mv');
+assert(/may not match/.test(pr.note), 'MV ask warns it may not match');
+pr = U.mfSellPricing(0.50, { kind: 'amount', amount: 1.20 });
+assert.strictEqual(pr.price, 1.20, 'bid higher wins');
+assert.strictEqual(pr.source, 'bid');
+pr = U.mfSellPricing(null, { kind: 'amount', amount: 1.20 });
+assert.strictEqual(pr.price, 1.20, 'bid only sells at bid');
+pr = U.mfSellPricing(0.50, { kind: 'unknown' });
+assert.strictEqual(pr.price, 0.50, 'MV only sells at MV');
+assert.strictEqual(pr.canSell, true);
+pr = U.mfSellPricing(null, { kind: 'unknown' });
+assert.strictEqual(pr.canSell, false, 'no MV/bid badge cannot sell');
+assert.strictEqual(pr.label, "Can't sell — no MV/bid");
+pr = U.mfSellPricing(0, { kind: 'none' });
+assert.strictEqual(pr.canSell, false, 'zero MV + no bid cannot sell');
+pr = U.mfSellPricing(null, { kind: 'presence' });
+assert.strictEqual(pr.canSell, true, 'presence badge can sell');
+assert.strictEqual(pr.price, null, 'price resolved by fresh fetch');
+pr = U.mfSellPricing(3.00, { kind: 'amount', amount: 9.99 }, null);
+assert.strictEqual(pr.price, 3, 'fresh fetch: bid gone, ask at MV');
+assert.strictEqual(pr.bid, null);
+pr = U.mfSellPricing(3.00, { kind: 'unknown' }, 4.50);
+assert.strictEqual(pr.price, 4.50, 'fresh bid above MV wins');
+pr = U.mfSellPricing(null, { kind: 'amount', amount: 1.20 }, null);
+assert.strictEqual(pr.canSell, false, 'bid gone + no MV cannot sell');
+assert.strictEqual(U.mfSellButtonState({ kind: 'amount', amount: 1.2 }, true, 2).label, 'Sell @ 2.00');
+assert.strictEqual(U.mfSellButtonState({ kind: 'unknown' }, true, null).enabled, false);
+assert.strictEqual(U.mfSellButtonState({ kind: 'unknown' }, true, 0.5).label, 'Sell @ 0.50');
+assert.strictEqual(U.mfSellButtonState({ kind: 'amount', amount: 1 }, false).label, 'No card link');
 /* no auto-fetch markers left in pack processing */
 for (const gone of ['Checking bid', 'Retry bid check',
   'Standing bids, fetched sequentially']) {
   assert(!user.includes(gone), 'automatic bid fetch removed: ' + gone);
 }
 assert(user.includes('deckcard-card-buyers'), 'badge selector wired');
-assert(user.includes('No bid badge found on any card'), 'badge diagnostics note');
+assert(user.includes('No MV/bid badge found on any card'), 'badge diagnostics note');
 console.log('test-queue.js: bid-badge assertions passed');
 console.log('test-queue.js: pack-processing assertions passed');
 
 /* ---- inline pack opening: toggle + literal real-button click ---- */
-assert(user.includes('@version      2.12.0'), 'userscript version bumped for inline packs');
+assert(user.includes('@version      3.0.0'), 'userscript version bumped for inline packs');
 /* no fetch-based opening left: no constructed open URL, no form copying,
    no retry ladder */
 for (const gone of ['mfInlineOpenUrl', 'mfPlainDeckUrl', 'mfExtractOpenPackAction',
@@ -457,22 +478,6 @@ assert.strictEqual(U.mfCountDeckCards(packFixture), 2);
 assert.strictEqual(U.mfCountDeckCards('<p>no cards</p>'), 0);
 assert.strictEqual(U.mfLooksLikeLogin('<div id="loggedout"></div>'), true);
 assert.strictEqual(U.mfLooksLikeLogin(packFixture), false);
-/* junk action extraction from imported container HTML */
-const junkFixture = '<div class="deckcard-container">' +
-  '<form method="POST" action="page=deck/nation=x">' +
-  '<input type="hidden" name="localid" value="lid9">' +
-  '<input type="hidden" name="cardid" value="42">' +
-  '<button class="deckcard-junk-button" name="junk_card" value="42">Junk</button>' +
-  '</form></div>';
-const junkAction = U.mfExtractJunkAction(junkFixture);
-assert.strictEqual(junkAction.kind, 'form');
-assert.strictEqual(junkAction.fields.localid, 'lid9', 'junk form keeps fresh localid');
-assert.strictEqual(junkAction.fields.junk_card, '42', 'named junk submit copied');
-assert.strictEqual(U.mfExtractJunkAction('<a href="page=deck/junk_card=42">Junk</a>').kind, 'link');
-assert.strictEqual(U.mfExtractJunkAction('<p>nothing</p>'), null);
-assert.strictEqual(U.mfJunkResponseState('<p>Card junked!</p>', 200), 'junked');
-assert.strictEqual(U.mfJunkResponseState('<p>Security error</p>', 200), 'error');
-assert.strictEqual(U.mfJunkResponseState('<p>deck</p>', 200), 'unknown');
 /* wiring: literal click, reveal, go-to-deck, toggle, next-pack */
 for (const frag of ['clickRealOpenButton', 'revealRealOpenButton',
   'findOpenPackControl', 'gatherOpenCandidates', 'mf-real-open',
@@ -593,7 +598,7 @@ assert.strictEqual(U.mfPickCardName([]), '');
 /* on-card wiring; cloning/mini fully gone */
 for (const frag of ['mfAttachCardControls', 'mfSortCardsByValue', 'mfCardValue',
   'mf-pack-cards', 'mf-card-wrap', 'mf-card-bar', 'mf-card-value',
-  'sorted by value', '.mf-card-done .mf-card-slot']) {
+  'keep or sell each card', '.mf-card-done .mf-card-slot']) {
   assert(user.includes(frag), 'on-card wiring: ' + frag);
 }
 for (const gone of ['mfBuildMiniCard', 'cloneNode(true)', 'mf-mini-card',
@@ -603,44 +608,60 @@ for (const gone of ['mfBuildMiniCard', 'cloneNode(true)', 'mf-mini-card',
 }
 console.log('test-queue.js: on-card/value-sort assertions passed');
 
-/* ---- Tinder swipe deck: direction, gift form, deck advance ---- */
+/* ---- power-pack reveal: flip, keep/sell swipe, summary ---- */
 assert.strictEqual(U.mfSwipeDirection(-120, 10, 300), 'left');
 assert.strictEqual(U.mfSwipeDirection(120, -10, 300), 'right');
-assert.strictEqual(U.mfSwipeDirection(10, -120, 300), 'up');
-assert.strictEqual(U.mfSwipeDirection(-10, 120, 300), 'down');
 assert.strictEqual(U.mfSwipeDirection(-79, 0, 300), null, 'below threshold');
 assert.strictEqual(U.mfSwipeDirection(-200, 0, 2000), null, 'slow drag');
-assert.strictEqual(U.mfSwipeDirection(-90, -100, 300), 'up', 'dominant axis');
 assert.deepStrictEqual(['left','up','right','down'].map(U.mfSwipeAction),
-  ['junk','gift','sell','keep']);
-assert.strictEqual(U.mfDeckNextIndex(['junked','open','open'], 0), 1);
-assert.strictEqual(U.mfDeckNextIndex(['junked','gifted','kept'], 1), -1, 'pack done');
-assert.strictEqual(U.mfDeckProgress(['junked','open','open','open','open'], 1).label, 'Card 2/5');
-const giftHtml = '<form action="/page=deck" method="post">' +
-  '<input type="hidden" name="localid" value="abc123">' +
-  '<input type="hidden" name="card" value="123">' +
-  '<input type="text" name="gift_to" value="">' +
-  '<input type="submit" name="gift" value="Gift"></form>';
-const gf = U.mfExtractGiftForm(giftHtml);
-assert.strictEqual(gf.recipientField, 'gift_to');
-assert.strictEqual(gf.fields.localid, 'abc123', 'localid copied');
-const gfields = U.mfAssembleGiftFields(gf, '9005');
-assert.strictEqual(gfields.gift_to, '9005');
-assert.strictEqual(gf.fields.gift_to, '', 'source form not mutated');
-assert.strictEqual(U.mfGiftResponseState('Card gifted!', 200), 'gifted');
-assert.strictEqual(U.mfGiftResponseState('security error', 200), 'error');
-assert.strictEqual(U.mfGiftResponseState('whatever', 200), 'unknown');
-assert.strictEqual(U.mfNextCardState('open', 'gift'), 'gifted');
-assert.strictEqual(U.mfNextCardState('gifted', 'junk'), 'gifted', 'terminal');
-/* sheet carries mfmain + mfSwipe; swipe wiring + face-down start */
+  ['keep', null, 'sell', null], 'only keep/sell');
+assert.strictEqual(U.mfDeckNextIndex(['kept','open','open'], 0), 1);
+assert.strictEqual(U.mfDeckNextIndex(['kept','sold','kept'], 1), -1, 'pack done');
+assert.strictEqual(U.mfDeckProgress(['kept','open','open','open','open'], 1).label, 'Card 2/5');
+/* flip state machine */
+assert.strictEqual(U.mfFlipTransition('facedown', 'flip'), 'flipping');
+assert.strictEqual(U.mfFlipTransition('flipping', 'revealed'), 'faceup');
+assert.strictEqual(U.mfFlipTransition('faceup', 'decide'), 'decided');
+assert.strictEqual(U.mfFlipTransition('facedown', 'decide'), 'facedown',
+  'no deciding before the flip');
+assert.strictEqual(U.mfFlipTransition('decided', 'flip'), 'decided', 'terminal');
+/* rarity tiers */
+assert.strictEqual(U.mfRarityTier('legendary', 0.1).celebration, 3);
+assert.strictEqual(U.mfRarityTier('ultra-rare', 0.1).celebration, 2);
+assert.strictEqual(U.mfRarityTier('common', 0.01).celebration, 0);
+assert.strictEqual(U.mfRarityTier('', 25).celebration, 3, 'value fallback pops');
+/* reveal order: cheapest first, best last */
+assert.deepStrictEqual(U.mfSortCardsForReveal([
+  { id: 'a', value: 5, index: 0 }, { id: 'b', value: null, index: 1 },
+  { id: 'c', value: 0.5, index: 2 }, { id: 'd', value: 50, index: 3 },
+]).map(x => x.id), ['b', 'c', 'a', 'd']);
+/* pack summary */
+const summary = U.mfPackSummary([
+  { state: 'kept', name: 'A', value: 1.5 },
+  { state: 'sold', name: 'B', value: 2, sellPrice: 2.25 },
+  { state: 'placed', name: 'C', value: 10, sellPrice: 10 },
+  { state: 'kept', name: 'D', value: 0.1 },
+]);
+assert.strictEqual(summary.kept, 2);
+assert.strictEqual(summary.sold, 1);
+assert.strictEqual(summary.placed, 1);
+assert.strictEqual(summary.soldTotal, 12.25);
+assert.strictEqual(summary.best.name, 'C');
+assert(/Kept 2/.test(summary.label) && /Best: C/.test(summary.label));
+/* sheet carries mfSwipe toggle */
 assert(H.itemUrl(apiItems[2], '9005', 'https://example.com/farm/', true, true)
-  .includes('mfmain=9005'));
+  .includes('mfSwipe=1'));
 assert(H.itemUrl(apiItems[2], '9005', 'https://example.com/farm/', true, false)
   .includes('mfSwipe=0'));
-for (const frag of ['mfInitSwipeDeck', 'mfAttachCardSwipe', 'mfFlipCardUp',
-  'mfFlipCardUp', 'mf-stamp-junk', 'mfGiftCard',
-  'deckcard-info-cardbuttons', 'mfSwipe', 'mfmain']) {
-  assert(user.includes(frag), 'swipe deck wiring: ' + frag);
+for (const frag of ['mfInitRevealDeck', 'mfAttachCardSwipe', 'mfFlipCardUp',
+  'mf-stamp-keep', 'mf-stamp-sell', 'mfPackBurst', 'mfParticles',
+  'mf-pack-dots', 'mf-pack-summary', 'mfSellPricing', 'mfSwipe']) {
+  assert(user.includes(frag), 'reveal deck wiring: ' + frag);
 }
-assert(html.includes('id="swipeDeck"'), 'sheet swipe toggle');
-console.log('test-queue.js: swipe-deck/gift assertions passed');
+for (const gone of ['mfJunkCard', 'mfGiftCard', 'mf-stamp-junk', 'mf-stamp-gift',
+  'mf-junk', 'mf-gift', 'pre-flip face-up']) {
+  assert(!user.includes(gone), 'junk/gift removed: ' + gone);
+}
+assert(html.includes('id="swipeDeck"'), 'sheet reveal toggle');
+assert(html.includes('Power-pack reveal'), 'sheet reveal copy');
+console.log('test-queue.js: power-pack reveal assertions passed');
