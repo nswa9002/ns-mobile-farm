@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NS Mobile Farm
 // @namespace    ns-mobile-farm
-// @version      3.13.0
+// @version      3.13.1
 // @description  Touch companion for the Mobile Farm tap-through sheet: ONE huge fixed right-side button (tap or swipe up) drives everything in inline mode — Next, log in, answer, open pack, back to queue. Pack opening feels like a power-pack app: burst, cards dealt one at a time, highest value first, auto-flipped face-up as shown (toggleable, rarity glow); KEEP or SELL never locked — values read from the card before flipping — sell at the standing bid price — the Sell button itself becomes Confirm — + localid, disabled with no MV/bid. Optional inline-sell mode: big bar two-tap sells/gifts pack cards by per-rarity thresholds (gift when value is over 1.00 by default, legendaries always gift, gift beats sell), results pass back to queue. Only acts on URLs carrying mobilefarm=1. Never auto-clicks a restricted action — every login/answer/open/sell is your gesture (card flips are display-only; auto-flip forces each shown card face-up in the DOM/CSS, display-only, no clicks or requests).
 // @match        https://www.nationstates.net/*
 // @grant        GM_getValue
@@ -595,29 +595,59 @@ function mfFlipStylePlan(d) {
   const backImg = String(c.tag || '').toUpperCase() === 'IMG'
     && /(cardback|card-back|facedown|face-down)/i.test((c.src || '') + ' ' + (c.alt || ''));
   const isBack = plan.isBack || backImg;
-  /* Hide the back face — unless it is a lone back image with no other
-     image to reveal (hiding it would leave a blank card). */
-  if (isBack && !(backImg && !c.hasOtherImg)) {
-    style.display = 'none'; style.visibility = 'hidden';
-    style.opacity = '0'; style['pointer-events'] = 'none';
-  }
-  const t = String(c.transform || '');
-  const turned = (/rotateY\(/.test(t) && !/rotateY\(\s*-?(0|360)(\.0+)?deg\s*\)/.test(t))
-    || /scaleX\(\s*-/.test(t) || /scale\(\s*-1/.test(t)
-    || /matrix3d\(\s*-1/.test(t);
-  if (turned || ((plan.isFlipper || plan.isFront || c.isContainer)
-      && /rotateY\(/.test(t))) {
+  /* Standard card flip geometry: the inner flipper sits at
+     rotateY(0) showing the BACK face (rotateY(0), backface hidden);
+     flipped = flipper rotateY(180deg) revealing the FRONT face,
+     which is itself pre-rotated rotateY(180deg) with backface
+     hidden. Forcing anything to rotateY(0) therefore shows the
+     back — that was the bug: adding .flipped started the page
+     animation, then re-applying the plan un-rotated the flipper
+     back to 0 and the back stayed. The only element that belongs
+     at rotateY(0) is the back face itself. */
+  if (isBack) {
+    /* Hide the back face — unless it is a lone back image with no
+       other image to reveal (hiding it would blank the card). */
+    if (!(backImg && !c.hasOtherImg)) {
+      style.display = 'none'; style.visibility = 'hidden';
+      style.opacity = '0'; style['pointer-events'] = 'none';
+    }
     style.transform = 'rotateY(0deg)';
-    style.animation = 'none';
-  }
-  if (plan.isFront || c.isContainer) {
+    style['backface-visibility'] = 'hidden';
+    style['-webkit-backface-visibility'] = 'hidden';
+    style.animation = 'none'; style.transition = 'none';
+  } else if (plan.isFront) {
+    style.transform = 'rotateY(180deg)';
+    style['backface-visibility'] = 'hidden';
+    style['-webkit-backface-visibility'] = 'hidden';
     style.visibility = 'visible'; style.opacity = '1';
+    style.animation = 'none'; style.transition = 'none';
+  } else if (plan.isFlipper || c.containerIsFlipper) {
+    style.transform = 'rotateY(180deg)';
+    style['transform-style'] = 'preserve-3d';
     style['backface-visibility'] = 'visible';
     style['-webkit-backface-visibility'] = 'visible';
-  }
-  if (plan.isFlipper) {
-    style['backface-visibility'] = 'visible';
-    style['-webkit-backface-visibility'] = 'visible';
+    style.visibility = 'visible'; style.opacity = '1';
+    /* Instant end state: no page flip animation to fight or to
+       be caught mid-turn by a re-apply. */
+    style.animation = 'none'; style.transition = 'none';
+  } else if (c.isContainer) {
+    /* Outer perspective wrapper: never rotate it — rotating the
+       wrapper to 0 (or 180) mirrors/undoes the flipper inside. */
+    style.visibility = 'visible'; style.opacity = '1';
+  } else {
+    /* Unclassified element already turned by page CSS (rotateY /
+       matrix3d 180): it is a flipper or a front face in markup we
+       did not recognise, and both belong at 180 in the flipped
+       state. Mirrored scaleX(-1) is not flip geometry: clear it. */
+    const t = String(c.transform || '');
+    if ((/rotateY\(/.test(t) && !/rotateY\(\s*-?(0|360)(\.0+)?deg\s*\)/.test(t))
+        || /matrix3d\(\s*-1/.test(t)) {
+      style.transform = 'rotateY(180deg)';
+      style.animation = 'none'; style.transition = 'none';
+    } else if (/scaleX\(\s*-/.test(t) || /scale\(\s*-1/.test(t)) {
+      style.transform = 'none';
+      style.animation = 'none';
+    }
   }
   return { remove: plan.remove, add: plan.add, style,
     isBack, isFront: plan.isFront, isFlipper: plan.isFlipper };
@@ -1640,7 +1670,7 @@ function main() {
       if (panel) { panel.remove(); return; }
       let ret = '(none)';
       try { const u = new URL(returnUrl); ret = u.host + u.pathname; } catch (e) {}
-      const text = 'Mobile Farm v3.13.0\nbranch: ' + mfBranch
+      const text = 'Mobile Farm v3.13.1\nbranch: ' + mfBranch
         + '\npage: ' + location.pathname
         + '\nitem: ' + (itemId || '(none)')
         + '\nreturn: ' + ret
@@ -2221,30 +2251,46 @@ function main() {
     }).join('\n');
   }
   /* Apply the DOM flip plan to the container and everything inside:
-     strip face-down classes, add flipped/face-up, un-rotate turned
-     elements, hide back faces, reveal front faces — inline
+     strip face-down classes, add flipped/face-up, turn the flipper
+     and front face to rotateY(180deg) (the flipped end state —
+     rotateY(0) is the back), hide the back face — inline
      !important so page CSS cannot win. Idempotent. */
   function mfApplyDomFlip(container) {
     if (!container) return;
     const imgs = container.querySelectorAll('img');
-    const els = [container].concat(
-      Array.from(container.querySelectorAll('*')).slice(0, 120));
-    for (const el of els) {
+    const inner = Array.from(container.querySelectorAll('*')).slice(0, 120);
+    /* If faces exist but no recognised flipper element, the
+       container itself is the flipper. With only front/back images
+       (swap-by-class markup) nothing rotates: images toggle. */
+    let hasFlipper = false, hasFace = false;
+    for (const el of inner) {
+      const p = mfFlipClassPlan(el.className);
+      if (p.isFlipper) hasFlipper = true;
+      if (p.isFront || p.isBack) hasFace = true;
+    }
+    const containerIsFlipper = !hasFlipper && hasFace;
+    for (const el of [container].concat(inner)) {
       let transform = '';
       try { transform = getComputedStyle(el).transform || ''; } catch (e) {}
       if (transform === 'none') transform = el.style.transform || '';
       const plan = mfFlipStylePlan({ tag: el.tagName,
         className: el.className, id: el.id,
         src: el.src || '', alt: el.alt || '', transform,
-        isContainer: el === container, hasOtherImg: imgs.length > 1 });
+        isContainer: el === container,
+        containerIsFlipper: el === container && containerIsFlipper,
+        hasOtherImg: imgs.length > 1 });
       for (const c of plan.remove) el.classList.remove(c);
       for (const c of plan.add) el.classList.add(c);
       for (const prop of Object.keys(plan.style)) {
+        /* Skip no-op writes so the MutationObserver holding the
+           flip does not retrigger on our own styles. */
+        if (el.style.getPropertyValue(prop) === plan.style[prop]
+            && el.style.getPropertyPriority(prop) === 'important') continue;
         try { el.style.setProperty(prop, plan.style[prop], 'important'); }
         catch (e) {}
       }
     }
-    container.classList.add('mf-dom-faceup');
+    container.classList.add('mf-dom-faceup', 'flipped', 'face-up');
     if (container.dataset) container.dataset.mfDomFaceup = '1';
   }
   /* Force face-up and hold it: if page JS re-renders or re-adds
@@ -2262,8 +2308,13 @@ function main() {
     if (!card.flipObserver && typeof MutationObserver !== 'undefined') {
       card.flipObserver = new MutationObserver(() => {
         if (card.state !== 'open') return;
-        const reverted = mfFaceDownControl(card.container)
-          || !card.container.classList.contains('mf-dom-faceup');
+        /* Reverted = face-down class back, or our marker gone.
+           Not mfFaceDownControl: the hidden back element stays in
+           the DOM, so that would re-apply (and re-trigger) forever. */
+        const cls = ' ' + String(card.container.className || '').toLowerCase() + ' ';
+        const reverted = /(facedown|face-down|unflipped)/.test(cls)
+          || !card.container.classList.contains('mf-dom-faceup')
+          || !card.container.classList.contains('flipped');
         if (reverted) mfApplyDomFlip(card.container);
       });
       try {
@@ -3406,8 +3457,15 @@ function main() {
         0 0 90px 18px color-mix(in srgb,var(--mf-rarity) 45%,transparent)}
       .mf-flipping .mf-card-slot{animation:mf-flip .38s ease}
       /* DOM-forced face-up: backstop against page CSS re-hiding the
-         front or re-showing the back (inline !important does most) */
-      .mf-dom-faceup .deckcard-container{transform:rotateY(0deg)!important}
+         front or re-showing the back (inline !important does most).
+         Flipped geometry: flipper + front face at rotateY(180deg),
+         back face hidden — rotateY(0) is the back-showing state. */
+      .mf-dom-faceup .deckcard-container .deckcard,
+      .mf-dom-faceup .deckcard-container [class*="flipper"],
+      .mf-dom-faceup .deckcard-container [class*="flip-inner"],
+      .mf-dom-faceup .deckcard-container [class*="card-inner"]{
+        transform:rotateY(180deg)!important;
+        transform-style:preserve-3d!important;transition:none!important}
       .mf-dom-faceup .deckcard-container [class*="card-back"],
       .mf-dom-faceup .deckcard-container [class*="cardback"],
       .mf-dom-faceup .deckcard-container [class*="back-face"],
@@ -3417,8 +3475,9 @@ function main() {
       .mf-dom-faceup .deckcard-container [class*="front-face"],
       .mf-dom-faceup .deckcard-container [class*="face-front"]{
         visibility:visible!important;opacity:1!important;
-        transform:rotateY(0deg)!important;
-        backface-visibility:visible!important}
+        transform:rotateY(180deg)!important;
+        backface-visibility:hidden!important;
+        -webkit-backface-visibility:hidden!important}
       @keyframes mf-flip{0%{transform:rotateY(90deg) scale(.94)}100%{transform:rotateY(0) scale(1)}}
       /* holo shine sweep on reveal */
       .mf-card-shine{position:absolute;inset:0;z-index:3;pointer-events:none;opacity:0;

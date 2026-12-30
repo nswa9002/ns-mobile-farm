@@ -383,7 +383,7 @@ for (const frag of ['initPackProcessing', 'mfFaceDownControl', 'mf-pack-panel',
   'mfAssembleSellFields', '🗑 Junk', 'Sell @ ']) {
   assert(user.includes(frag), 'pack processing wiring: ' + frag);
 }
-assert(user.includes('@version      3.13.0'), 'userscript version bumped');
+assert(user.includes('@version      3.13.1'), 'userscript version bumped');
 
 /* bid badge labeling: NO automatic auction fetches (10/min rule).
    .deckcard-card-buyers is the pack-reveal badge community scripts read. */
@@ -466,7 +466,7 @@ console.log('test-queue.js: bid-badge assertions passed');
 console.log('test-queue.js: pack-processing assertions passed');
 
 /* ---- inline pack opening: toggle + literal real-button click ---- */
-assert(user.includes('@version      3.13.0'), 'userscript version bumped');
+assert(user.includes('@version      3.13.1'), 'userscript version bumped');
 /* no fetch-based opening left: no constructed open URL, no form copying,
    no retry ladder */
 for (const gone of ['mfInlineOpenUrl', 'mfPlainDeckUrl', 'mfExtractOpenPackAction',
@@ -1163,18 +1163,44 @@ console.log('test-queue.js: compact settings assertions passed');
   assert.strictEqual(U5.mfFlipClassPlan('deckcard-card-back').isBack, true);
   assert.strictEqual(U5.mfFlipClassPlan('deckcard-card-front').isFront, true);
   assert.strictEqual(U5.mfFlipClassPlan('deckcard').isFlipper, true);
-  /* back face hidden, front revealed, turned flipper un-rotated */
+  /* Flipped geometry: flipper + front at rotateY(180deg), back
+     hidden at rotateY(0) — rotateY(0) on the flipper IS the
+     back-showing state (the v3.13.0 bug: animation played, back
+     stayed). Nothing but the back face may sit at 0. */
   const backPlan = U5.mfFlipStylePlan({ tag: 'DIV', className: 'deckcard-card-back' });
   assert.strictEqual(backPlan.style.display, 'none', 'back face hidden');
+  assert.strictEqual(backPlan.style.transform, 'rotateY(0deg)',
+    'back face is the only rotateY(0)');
+  assert.strictEqual(backPlan.style['backface-visibility'], 'hidden');
   const frontPlan = U5.mfFlipStylePlan({ tag: 'DIV',
     className: 'deckcard-card-front', transform: 'rotateY(180deg)' });
-  assert.strictEqual(frontPlan.style.transform, 'rotateY(0deg)');
+  assert.strictEqual(frontPlan.style.transform, 'rotateY(180deg)',
+    'front face pre-rotated 180');
+  assert.strictEqual(frontPlan.style['backface-visibility'], 'hidden');
   assert.strictEqual(frontPlan.style.visibility, 'visible');
   assert.strictEqual(frontPlan.style.opacity, '1');
   const flipPlan = U5.mfFlipStylePlan({ tag: 'DIV', className: 'deckcard',
     transform: 'matrix3d(-1, 0, 0, 0, 0, 1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1)' });
-  assert.strictEqual(flipPlan.style.transform, 'rotateY(0deg)',
-    'computed matrix3d 180deg un-rotated');
+  assert.strictEqual(flipPlan.style.transform, 'rotateY(180deg)',
+    'flipper held at flipped 180, not un-rotated to the back');
+  assert.strictEqual(flipPlan.style['transform-style'], 'preserve-3d');
+  assert.strictEqual(flipPlan.style.transition, 'none',
+    'instant end state, no animation to catch mid-turn');
+  /* flipper starting face-down (no transform yet) still goes to 180 */
+  assert.strictEqual(U5.mfFlipStylePlan({ tag: 'DIV', className: 'deckcard' })
+    .style.transform, 'rotateY(180deg)');
+  /* container-as-flipper (faces but no inner flipper) goes to 180;
+     plain perspective wrapper is never rotated */
+  assert.strictEqual(U5.mfFlipStylePlan({ tag: 'DIV',
+    className: 'deckcard-container', isContainer: true,
+    containerIsFlipper: true }).style.transform, 'rotateY(180deg)');
+  assert.strictEqual(U5.mfFlipStylePlan({ tag: 'DIV',
+    className: 'deckcard-container', isContainer: true }).style.transform,
+    undefined, 'perspective wrapper not rotated');
+  /* unclassified turned element: 180 (flipper/front in unknown
+     markup), never un-rotated to the back */
+  assert.strictEqual(U5.mfFlipStylePlan({ tag: 'DIV', className: 'mystery',
+    transform: 'rotateY(180deg)' }).style.transform, 'rotateY(180deg)');
   /* lone back image kept (nothing to reveal); with a front image, hidden */
   assert.strictEqual(U5.mfFlipStylePlan({ tag: 'IMG', className: '',
     src: '/images/cardback.png', hasOtherImg: false }).style.display,
@@ -1230,6 +1256,10 @@ console.log('test-queue.js: compact settings assertions passed');
     'mfAutoFlip=']) {
     assert(html.includes(frag), 'sheet auto-flip wiring: ' + frag);
   }
+  assert(!user.includes('.mf-dom-faceup .deckcard-container{transform:rotateY(0deg)'),
+    'CSS backstop must not un-rotate container to the back');
+  assert(user.includes('transform:rotateY(180deg)!important'),
+    'CSS backstop holds flipper/front at 180');
   for (const frag of ['mfAutoFlipDecision', 'mfScheduleAutoFlip', 'mfAutoFlipCards',
     'mfAutoFlippedIds', 'mf-set-autoflip', 'mfResolveAutoFlipSync',
     'mfApplyDomFlip', 'mfForceFaceUp', 'mf-dom-faceup', 'MutationObserver',

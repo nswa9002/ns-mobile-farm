@@ -115,7 +115,8 @@ Built to the NationStates script rules:
   delays an action. Two taps per sale/gift in inline sell mode. The
   one display-only exception is auto-flip (toggleable, default on):
   it forces each shown card face-up directly in the DOM/CSS
-  (face-down classes removed, back face hidden, front un-rotated) —
+  (face-down classes removed, flipper and front face turned to
+  rotateY(180deg) — the flipped end state — back face hidden) —
   no clicks and no requests, so it cannot flip a card back down or
   fire anything. A card you flipped back by hand is never
   re-flipped, and Keep/Sell/Gift buttons are never locked by flip
