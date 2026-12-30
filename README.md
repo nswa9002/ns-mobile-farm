@@ -33,9 +33,12 @@ swipe up on it.
    phone and sent only to nationstates.net. ⚙ settings save to both
    GM storage and localStorage (newest copy wins) and the Save button
    confirms with "Saved ✓"; reopening ⚙ shows "saved ✓" next to the
-   main nation/password when they're stored. Sheet toggles re-sync on
-   each queue link, so change modes in the sheet for them to stick
-   across stops.
+   main nation/password when they're stored. Inline sell mode is one
+   global setting for **all puppets**: toggle it (or edit its knobs) in
+   the sheet's Setup — it auto-saves — or in ⚙; whichever you changed
+   most recently wins and sticks across every puppet, login switch and
+   back-to-queue. The queue header and the bottom bar both show
+   "💰 Inline sell ON — all puppets" while it's on.
 4. Set your own main nation before sharing/forking: requests identify
    the tool as `MobileFarm__usedBy_<main nation>` with a `userclick`
    timestamp, per the NationStates script rules. If you redistribute a
@@ -64,7 +67,7 @@ swipe up on it.
      and only the Confirm tap submits. Junk and gift use the API
      (prepare/execute), with the page's junk button as fallback.
      Processed cards leave the list immediately.
-   - **Inline sell mode:** the bottom bar offers each actionable card
+   - **Inline sell mode (all puppets):** the bottom bar offers each actionable card
      by per-rarity knobs (Setup): sell on/off + minimum bid
      (default: any bid marker, sold at the bid price), gift on/off +
      "gift if value over" threshold, always-gift per rarity. Gift

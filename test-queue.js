@@ -383,7 +383,7 @@ for (const frag of ['initPackProcessing', 'mfFaceDownControl', 'mf-pack-panel',
   'mfAssembleSellFields', '🗑 Junk', 'Sell @ ']) {
   assert(user.includes(frag), 'pack processing wiring: ' + frag);
 }
-assert(user.includes('@version      3.10.0'), 'userscript version bumped');
+assert(user.includes('@version      3.11.0'), 'userscript version bumped');
 
 /* bid badge labeling: NO automatic auction fetches (10/min rule).
    .deckcard-card-buyers is the pack-reveal badge community scripts read. */
@@ -466,7 +466,7 @@ console.log('test-queue.js: bid-badge assertions passed');
 console.log('test-queue.js: pack-processing assertions passed');
 
 /* ---- inline pack opening: toggle + literal real-button click ---- */
-assert(user.includes('@version      3.10.0'), 'userscript version bumped');
+assert(user.includes('@version      3.11.0'), 'userscript version bumped');
 /* no fetch-based opening left: no constructed open URL, no form copying,
    no retry ladder */
 for (const gone of ['mfInlineOpenUrl', 'mfPlainDeckUrl', 'mfExtractOpenPackAction',
@@ -1099,4 +1099,43 @@ console.log('test-queue.js: compact settings assertions passed');
     assert(user.includes(frag), 'settings persistence wiring: ' + frag);
   }
   console.log('test-queue.js: settings persistence assertions passed');
+}
+
+/* ---- inline sell: one global setting, all puppets ---- */
+{
+  const U4 = require(path.join(__dirname, 'ns-mobile-farm.user.js'));
+  /* every queue link (issue + pack, any puppet) carries mode+cfg+ts */
+  for (const it of apiItems) {
+    const u = H.itemUrl(it, 'main_nation', 'https://example.com/farm/',
+      true, true, { sellMode: true, sellCfg: H.mfDefaultSellCfg(), sellTs: 12345 });
+    assert(u.includes('mfSellMode=1'), 'all links sell mode: ' + it.type);
+    assert(u.includes('mfSellCfg='), 'all links cfg: ' + it.type);
+    assert(u.includes('mfSellTs=12345'), 'all links ts: ' + it.type);
+  }
+  /* ⚙ save (newer ts) survives next puppet's older sheet link */
+  assert.deepStrictEqual(U4.mfResolveSellSync('0', 100, true, 200),
+    { sellMode: true, ts: 200, source: 'stored' });
+  /* later sheet change (newer ts) takes over again */
+  assert.deepStrictEqual(U4.mfResolveSellSync('0', 300, true, 200),
+    { sellMode: false, ts: 300, source: 'sheet' });
+  assert.deepStrictEqual(U4.mfResolveSellSync('1', 300, false, 200),
+    { sellMode: true, ts: 300, source: 'sheet' });
+  /* no param (login/enact hop dropped it): stored mode persists */
+  assert.deepStrictEqual(U4.mfResolveSellSync(null, null, true, 200),
+    { sellMode: true, ts: 200, source: 'stored' });
+  /* legacy links ts=0: sheet wins as before, until a ⚙ save stamps ts */
+  assert.strictEqual(U4.mfResolveSellSync('1', 0, false, 0).sellMode, true);
+  assert.strictEqual(U4.mfResolveSellSync('0', 0, true, 5).sellMode, true);
+  /* wiring: auto-save, badge, bar tag, ⚙ ts stamp, internal links carry ts */
+  for (const frag of ['sellModeBadge', 'Inline sell ON — all puppets',
+    "$('sellMode').addEventListener('change'", "$('sellCfgBox').addEventListener('change'",
+    'sellTs:changed?Date.now()', 'mfSellTs=']) {
+    assert(html.includes(frag), 'sheet all-puppets wiring: ' + frag);
+  }
+  for (const frag of ['mfResolveSellSync', 'sellModeTs: Date.now()',
+    'mf-inlinesell-tag', 'inline sell ON · all puppets', "'&mfSellTs=' + sellModeTs",
+    'mfSellTs: String(sellModeTs)']) {
+    assert(user.includes(frag), 'userscript all-puppets wiring: ' + frag);
+  }
+  console.log('test-queue.js: inline-sell all-puppets assertions passed');
 }

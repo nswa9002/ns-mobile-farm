@@ -117,7 +117,7 @@ Every issue, pack and login is your own gesture — nothing fires on its own.</d
   one sale/gift, all NS rules followed. Cards matching no rule are skipped
   (left in the deck). Results come back in the return URL and show in the
   queue stats. Thresholds per rarity below (sent as <code>mfSellMode</code> +
-  <code>mfSellCfg</code>; userscript ⚙ mirrors the toggle, this sheet wins).
+  <code>mfSellCfg</code>; userscript ⚙ mirrors the toggle; whichever you changed most recently — sheet or ⚙ — wins and applies to <b>all puppets</b>. Toggling here auto-saves).
   Default: sell any bid marker at the bid price; gift to main when the
   card's value is <b>over 1.00</b> (exactly 1.00 sells), and legendaries
   always gift (gift beats sell). "Gift if value over" and "Always gift"
@@ -144,6 +144,7 @@ Every issue, pack and login is your own gesture — nothing fires on its own.</d
 <section id="queue" class="card hidden">
   <div class="row" style="align-items:center">
     <div class="item" style="flex:2">Queue</div>
+    <div id="sellModeBadge" class="small" style="font-weight:700"></div>
     <button id="editSetup">Setup</button>
   </div>
   <div class="bar"><i id="progFill"></i></div>
@@ -233,6 +234,7 @@ function itemUrl(item, main, returnUrl, inlinePacks, swipeDeck, opts){
     +'&mfmain='+encodeURIComponent(canonNation(main))
     +'&mfSellMode='+((opts&&opts.sellMode)?'1':'0')
     +'&mfSellCfg='+encodeURIComponent(mfEncodeSellCfg(opts&&opts.sellCfg))
+    +'&mfSellTs='+((opts&&opts.sellTs)||0)
     +'&script='+encodeURIComponent(scriptId(main))+'&userclick='+Date.now();
 }
 /* Streaming queue building (like Hare): items for ONE puppet at a time,
@@ -462,7 +464,7 @@ var $=function(id){return document.getElementById(id);};
 var LS={setup:'mf_setup',queue:'mf_queue',stats:'mf_stats'};
 function lsGet(k,d){try{var v=localStorage.getItem(k);return v?JSON.parse(v):d;}catch(e){return d;}}
 function lsSet(k,v){try{localStorage.setItem(k,JSON.stringify(v));}catch(e){}}
-var setup=lsGet(LS.setup,{main:'',shared:'',puppets:'',inlinePacks:true,swipeDeck:true,sellMode:false,sellCfg:null});
+var setup=lsGet(LS.setup,{main:'',shared:'',puppets:'',inlinePacks:true,swipeDeck:true,sellMode:false,sellCfg:null,sellTs:0});
 setup.sellCfg=mfNormalizeSellCfg(setup.sellCfg);
 var queue=lsGet(LS.queue,null); /* {items:[],idx:0,pendingId:null,builtAt} */
 var stats=lsGet(LS.stats,{issues:0,packs:0,startedAt:null,sold:0,gifted:0,sellTotal:0,lastPack:null});
@@ -492,9 +494,17 @@ function readSellCfg(){
 }
 function fillSetup(){$('main').value=setup.main||'';$('shared').value=setup.shared||'';$('puppets').value=setup.puppets||'';$('inlinePacks').checked=setup.inlinePacks!==false;$('swipeDeck').checked=setup.swipeDeck!==false;$('sellMode').checked=!!setup.sellMode;renderSellCfg();}
 function readSetup(){
+  var prev=setup, cfg=readSellCfg();
+  /* sellTs = when inline-sell (toggle or knobs) last CHANGED here. It rides
+     every queue link; the userscript keeps whichever change is newer, so a
+     ⚙ save is not reverted by the next puppet's link, and a later sheet
+     change still wins. Reading setup without a change must NOT bump it. */
+  var changed=!!prev.sellMode!==$('sellMode').checked
+    ||JSON.stringify(mfNormalizeSellCfg(prev.sellCfg))!==JSON.stringify(cfg);
   setup={main:$('main').value.trim(),shared:$('shared').value,
     puppets:$('puppets').value.trim(),inlinePacks:$('inlinePacks').checked,swipeDeck:$('swipeDeck').checked,
-    sellMode:$('sellMode').checked,sellCfg:readSellCfg()};
+    sellMode:$('sellMode').checked,sellCfg:cfg,
+    sellTs:changed?Date.now():(prev.sellTs||0)};
   lsSet(LS.setup,setup);return setup;
 }
 function returnUrl(){return location.href.split('?')[0].split('#')[0];}
@@ -739,6 +749,7 @@ function render(){
     return;
   }
   $('setup').classList.add('hidden');$('queue').classList.remove('hidden');
+  $('sellModeBadge').textContent=setup.sellMode?'💰 Inline sell ON — all puppets':'';
   var total=queue.items.length, done=queue.items.filter(function(x){return x.status==='done';}).length;
   var skipped=queue.items.filter(function(x){return x.status==='skipped';}).length;
   var issuesLeft=queue.items.slice(queue.idx).filter(function(x){return x.type==='issue'||x.type==='issues-page';}).length;
@@ -823,7 +834,7 @@ async function openCurrent(){
   readSetup();
   queue.pendingId=cur.id;lsSet(LS.queue,queue);
   await pauseBuild(); /* pause + abort in-flight fetch BEFORE navigating */
-  location.href=itemUrl(cur,setup.main,returnUrl(),setup.inlinePacks,setup.swipeDeck,{sellMode:setup.sellMode,sellCfg:setup.sellCfg});
+  location.href=itemUrl(cur,setup.main,returnUrl(),setup.inlinePacks,setup.swipeDeck,{sellMode:setup.sellMode,sellCfg:setup.sellCfg,sellTs:setup.sellTs});
 }
 
 /* return flow: userscript links back with ?done=<itemid> */
@@ -862,13 +873,19 @@ document.addEventListener('visibilitychange',function(){
   else{render();maybeResumeBuild();}
 });
 
+/* Inline-sell toggle/knobs auto-save the moment they change — one global
+   setting for every puppet, no Save tap needed for it to stick. */
+$('sellMode').addEventListener('change',function(){readSetup();
+  log('Inline sell '+(setup.sellMode?'ON':'OFF')+' — saved for all puppets.');render();});
+$('sellCfgBox').addEventListener('change',function(){readSetup();
+  log('Inline-sell thresholds saved for all puppets.');});
 $('save').onclick=function(){readSetup();log('Saved on this phone.');};
 $('buildLinks').onclick=buildLinksQueue;
 $('clear').onclick=function(){
   if(!confirm('Delete setup, queue and stats from this phone?'))return;
   pauseBuildNow(); /* cancel any pending build */
   Object.values(LS).forEach(function(k){localStorage.removeItem(k);});
-  setup={main:'',shared:'',puppets:'',inlinePacks:true,swipeDeck:true,sellMode:false,sellCfg:mfDefaultSellCfg()};queue=null;stats={issues:0,packs:0,startedAt:null,sold:0,gifted:0,sellTotal:0,lastPack:null};
+  setup={main:'',shared:'',puppets:'',inlinePacks:true,swipeDeck:true,sellMode:false,sellCfg:mfDefaultSellCfg(),sellTs:0};queue=null;stats={issues:0,packs:0,startedAt:null,sold:0,gifted:0,sellTotal:0,lastPack:null};
   view='setup';fillSetup();$('log').textContent='Cleared.';render();
 };
 $('editSetup').onclick=function(){pauseBuildNow();view='setup';fillSetup();render();};

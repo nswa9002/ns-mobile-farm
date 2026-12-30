@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NS Mobile Farm
 // @namespace    ns-mobile-farm
-// @version      3.10.0
+// @version      3.11.0
 // @description  Touch companion for the Mobile Farm tap-through sheet: ONE huge fixed right-side button (tap or swipe up) drives everything in inline mode — Next, log in, answer, open pack, back to queue. Pack opening feels like a power-pack app: burst, cards dealt face-down one at a time, highest value first, tap to flip (rarity glow); KEEP or SELL never locked — values read from the card before flipping — sell at the standing bid price — the Sell button itself becomes Confirm — + localid, disabled with no MV/bid. Optional inline-sell mode: big bar two-tap sells/gifts pack cards by per-rarity thresholds (gift when value is over 1.00 by default, legendaries always gift, gift beats sell), results pass back to queue. Only acts on URLs carrying mobilefarm=1. Never auto-clicks a restricted action — every login/answer/open/sell is your gesture (card flips are display-only).
 // @match        https://www.nationstates.net/*
 // @grant        GM_getValue
@@ -860,10 +860,22 @@ function mfPickStored(gmRaw, lsRaw) {
    win and re-save prefs on every page load. After a settings save we
    reload to apply, so strip them from the URL first or the reload
    would immediately revert the toggles/main the user just saved. */
+/* Inline-sell is ONE global setting for all puppets. The sheet sends
+   mfSellMode + mfSellTs (when it last changed there); a ⚙ save stamps
+   sellModeTs. Whichever change is NEWER wins, so saving in ⚙ is not
+   reverted by the next puppet's queue link, and a later sheet change
+   still takes over. Ties/legacy (ts 0) keep the old sheet-wins rule. */
+function mfResolveSellSync(paramMode, paramTs, storedMode, storedTs) {
+  const pTs = Number(paramTs) || 0, sTs = Number(storedTs) || 0;
+  const valid = ['0','1','true','false'].includes(paramMode);
+  if (valid && pTs >= sTs)
+    return { sellMode: mfResolveInlinePref(paramMode, null), ts: pTs, source: 'sheet' };
+  return { sellMode: storedMode === true, ts: sTs, source: 'stored' };
+}
 function mfStripSyncParams(href) {
   try {
     const u = new URL(href);
-    for (const k of ['mfInline', 'mfSwipe', 'mfSellMode', 'mfSellCfg', 'mfmain']) {
+    for (const k of ['mfInline', 'mfSwipe', 'mfSellMode', 'mfSellCfg', 'mfSellTs', 'mfmain']) {
       u.searchParams.delete(k);
     }
     return u.toString();
@@ -892,7 +904,7 @@ if (typeof module !== 'undefined' && module.exports) {
     mfNormalizeSellCfg, mfEncodeSellCfg, mfDecodeSellCfg,
     mfInlineSellDecision, mfEncodeResults, mfDecodeResults,
     mfBuildReturnUrl, mfShouldActivate, MF_ACTIVE_WINDOW_MS,
-    mfWrapStored, mfUnwrapStored, mfPickStored, mfStripSyncParams,
+    mfWrapStored, mfUnwrapStored, mfPickStored, mfStripSyncParams, mfResolveSellSync,
   };
 }
 
@@ -941,14 +953,16 @@ function main() {
      (base64url JSON); sheet wins + syncs, else stored, else defaults
      (sell any bid at the bid price; gift over 1.00, legendaries always, gift beats sell).
      Precedence: inline-sell > inline process > open-and-move-on. */
-  const sellMode = ['0','1','true','false'].includes(params.get('mfSellMode'))
-    ? mfResolveInlinePref(params.get('mfSellMode'), null)
-    : loadPrefs().sellMode === true;
-  if (['0','1','true','false'].includes(params.get('mfSellMode'))) savePrefs({ sellMode });
+  const sellSync = mfResolveSellSync(params.get('mfSellMode'),
+    params.get('mfSellTs'), loadPrefs().sellMode, loadPrefs().sellModeTs);
+  const sellMode = sellSync.sellMode;
+  const sellModeTs = sellSync.ts;
+  savePrefs({ sellMode, sellModeTs });
   let sellCfg = mfDefaultSellCfg();
   if (params.get('mfSellCfg')) {
     sellCfg = mfDecodeSellCfg(params.get('mfSellCfg'));
-    savePrefs({ sellCfg: mfEncodeSellCfg(sellCfg) });
+    savePrefs({ sellCfg: mfEncodeSellCfg(sellCfg),
+      sellCfgTs: Number(params.get('mfSellTs')) || 0 });
   } else if (loadPrefs().sellCfg) {
     sellCfg = mfDecodeSellCfg(loadPrefs().sellCfg);
   }
@@ -1134,6 +1148,7 @@ function main() {
       + '&mfSwipe=' + (swipeDeck ? '1' : '0')
       + '&mfSellMode=' + (sellMode ? '1' : '0')
       + '&mfSellCfg=' + encodeURIComponent(mfEncodeSellCfg(sellCfg))
+      + '&mfSellTs=' + sellModeTs
       + '&mfmain=' + encodeURIComponent(mainNation || '')
       + '&script=MobileFarm__usedBy_' + encodeURIComponent(loadCreds().main || 'unknown')
       + '&userclick=' + Date.now();
@@ -1366,7 +1381,7 @@ function main() {
       mfInline: inlinePacks ? '1' : '0',
       mfSwipe: swipeDeck ? '1' : '0',
       mfSellMode: sellMode ? '1' : '0',
-      mfSellCfg: mfEncodeSellCfg(sellCfg),
+      mfSellCfg: mfEncodeSellCfg(sellCfg), mfSellTs: String(sellModeTs),
       mfmain: mainNation || '',
       mfkind: mfkind || 'pack',
       script: 'MobileFarm__usedBy_' + (loadCreds().main || 'unknown'),
@@ -1460,6 +1475,12 @@ function main() {
     }
     primaryBtn.className = primaryCls;
     primaryBtn.textContent = label;
+    if (sellMode) { /* visible proof the mode stuck across puppets */
+      const tag = document.createElement('span');
+      tag.className = 'mf-inlinesell-tag';
+      tag.textContent = '💰 inline sell ON · all puppets';
+      primaryBtn.appendChild(tag);
+    }
     primaryBtn.disabled = false;
     primaryBtn.style.display = '';
     document.body.style.paddingBottom = 'calc(156px + env(safe-area-inset-bottom))';
@@ -1525,12 +1546,14 @@ function main() {
       if (panel) { panel.remove(); return; }
       let ret = '(none)';
       try { const u = new URL(returnUrl); ret = u.host + u.pathname; } catch (e) {}
-      const text = 'Mobile Farm v3.10.0\nbranch: ' + mfBranch
+      const text = 'Mobile Farm v3.11.0\nbranch: ' + mfBranch
         + '\npage: ' + location.pathname
         + '\nitem: ' + (itemId || '(none)')
         + '\nreturn: ' + ret
         + '\nactive: ' + (mfShouldActivate(params.has('mobilefarm'),
             mfActiveAt, Date.now()) ? 'yes' : 'no')
+        + '\ninline sell: ' + (sellMode ? 'ON' : 'off')
+        + ' (source ' + sellSync.source + ', ts ' + sellModeTs + ')'
         + '\npack cards: ' + mfPackCards.length
         + '\nsettings backend: ' + mfStorageBackend()
         + '\nmain set: ' + (loadCreds().main ? 'yes' : 'no')
@@ -1569,6 +1592,7 @@ function main() {
       + '&mfSwipe=' + (swipeDeck ? '1' : '0')
       + '&mfSellMode=' + (sellMode ? '1' : '0')
       + '&mfSellCfg=' + encodeURIComponent(mfEncodeSellCfg(sellCfg))
+      + '&mfSellTs=' + sellModeTs
       + '&mfmain=' + encodeURIComponent(mainNation || '')
       + '&mfkind=' + encodeURIComponent(mfkind || '');
     const add = (u) => u + (u.includes('?') ? '&' : '?') + extra;
@@ -2989,7 +3013,7 @@ function main() {
       '<textarea id="mf-set-over" rows="3" autocapitalize="none"></textarea></label>' +
       '<label class="mf-check"><input type="checkbox" id="mf-set-inline"> Open packs inline & process</label>' +
       '<label class="mf-check"><input type="checkbox" id="mf-set-swipe"> Power-pack reveal (flip each card)</label>' +
-      '<label class="mf-check"><input type="checkbox" id="mf-set-sellmode"> Inline sell mode (big bar sells/gifts)</label>' +
+      '<label class="mf-check"><input type="checkbox" id="mf-set-sellmode"> Inline sell mode — all puppets (big bar sells/gifts)</label>' +
       '<p class="mf-note">Same password in sheet + here. Stored on this phone only. ' +
       'Thresholds: sheet Setup. Priority: inline-sell &gt; inline process &gt; open-and-move-on.</p>' +
       '</div>' +
@@ -3016,7 +3040,8 @@ function main() {
         });
         const okPrefs = savePrefs({ inlinePacks: overlay.querySelector('#mf-set-inline').checked,
           swipeDeck: overlay.querySelector('#mf-set-swipe').checked,
-          sellMode: overlay.querySelector('#mf-set-sellmode').checked });
+          sellMode: overlay.querySelector('#mf-set-sellmode').checked,
+          sellModeTs: Date.now() }); /* newest change wins for ALL puppets */
         const okCreds = saveCreds({
           main: overlay.querySelector('#mf-set-main').value.trim(),
           shared: overlay.querySelector('#mf-set-shared').value,
@@ -3057,6 +3082,7 @@ function main() {
         background:#e0a02b;color:#2b1a02;box-shadow:0 6px 24px rgba(0,0,0,.5);
         touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;
         will-change:transform}
+      .mf-inlinesell-tag{display:block;font-size:14px;font-weight:700;opacity:.85;margin-top:2px}
       #mf-primary::after,#mf-pack::after{content:"tap or swipe ↑";display:block;margin-top:4px;
         font-size:15px;font-weight:600;opacity:.75}
       #mf-primary:active,#mf-pack:active{filter:brightness(1.25)}
