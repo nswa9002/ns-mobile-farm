@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         NS Mobile Farm
 // @namespace    ns-mobile-farm
-// @version      3.11.0
-// @description  Touch companion for the Mobile Farm tap-through sheet: ONE huge fixed right-side button (tap or swipe up) drives everything in inline mode — Next, log in, answer, open pack, back to queue. Pack opening feels like a power-pack app: burst, cards dealt face-down one at a time, highest value first, tap to flip (rarity glow); KEEP or SELL never locked — values read from the card before flipping — sell at the standing bid price — the Sell button itself becomes Confirm — + localid, disabled with no MV/bid. Optional inline-sell mode: big bar two-tap sells/gifts pack cards by per-rarity thresholds (gift when value is over 1.00 by default, legendaries always gift, gift beats sell), results pass back to queue. Only acts on URLs carrying mobilefarm=1. Never auto-clicks a restricted action — every login/answer/open/sell is your gesture (card flips are display-only).
+// @version      3.12.0
+// @description  Touch companion for the Mobile Farm tap-through sheet: ONE huge fixed right-side button (tap or swipe up) drives everything in inline mode — Next, log in, answer, open pack, back to queue. Pack opening feels like a power-pack app: burst, cards dealt one at a time, highest value first, auto-flipped face-up as shown (toggleable, rarity glow); KEEP or SELL never locked — values read from the card before flipping — sell at the standing bid price — the Sell button itself becomes Confirm — + localid, disabled with no MV/bid. Optional inline-sell mode: big bar two-tap sells/gifts pack cards by per-rarity thresholds (gift when value is over 1.00 by default, legendaries always gift, gift beats sell), results pass back to queue. Only acts on URLs carrying mobilefarm=1. Never auto-clicks a restricted action — every login/answer/open/sell is your gesture (card flips are display-only; auto-flip clicks each shown card's own flip control once, sequentially).
 // @match        https://www.nationstates.net/*
 // @grant        GM_getValue
 // @grant        GM_setValue
@@ -556,6 +556,25 @@ function mfFlipTransition(state, action) {
   if (action === 'reset' && cur === 'flipping') return 'facedown';
   return cur;
 }
+/* Auto-flip decision (pure): flip a shown card face-up exactly once.
+   Already face-up (no face-down signal), already attempted (incl. a
+   card the user flipped back by hand), decided, or toggle off: never
+   click — clicking a face-up card could flip it back down. */
+function mfAutoFlipDecision(o) {
+  const c = o || {};
+  if (!c.enabled) return { flip: false, reason: 'disabled' };
+  if (c.state && c.state !== 'open') return { flip: false, reason: 'decided' };
+  if (c.attempted) return { flip: false, reason: 'already-attempted' };
+  if (c.flipState === 'faceup' || c.flipState === 'decided')
+    return { flip: false, reason: 'already-face-up' };
+  if (!c.faceDown) return { flip: false, reason: 'already-face-up' };
+  return { flip: true, reason: 'face-down' };
+}
+function mfAutoFlipKey(info, index) {
+  const i = info || {};
+  const base = (i.cardId && i.season) ? i.cardId + ':' + i.season : 'card';
+  return base + '#' + (index == null ? '?' : index);
+}
 /* Pack summary: kept/sold counts + totals + best card by value.
    Cards: {state, name, value, sellPrice}. Placed asks count as sold
    for the total but are reported separately (not matched yet). */
@@ -872,10 +891,20 @@ function mfResolveSellSync(paramMode, paramTs, storedMode, storedTs) {
     return { sellMode: mfResolveInlinePref(paramMode, null), ts: pTs, source: 'sheet' };
   return { sellMode: storedMode === true, ts: sTs, source: 'stored' };
 }
+/* Auto-flip is likewise one global setting for all puppets, default
+   ON: sheet mfAutoFlip + mfAutoFlipTs vs a ⚙ save's autoFlipTs,
+   newest change wins. Stored undefined (pre-feature) counts as ON. */
+function mfResolveAutoFlipSync(param, paramTs, stored, storedTs) {
+  const pTs = Number(paramTs) || 0, sTs = Number(storedTs) || 0;
+  const valid = ['0','1','true','false'].includes(param);
+  if (valid && pTs >= sTs)
+    return { autoFlip: mfResolveInlinePref(param, null), ts: pTs, source: 'sheet' };
+  return { autoFlip: stored !== false, ts: sTs, source: 'stored' };
+}
 function mfStripSyncParams(href) {
   try {
     const u = new URL(href);
-    for (const k of ['mfInline', 'mfSwipe', 'mfSellMode', 'mfSellCfg', 'mfSellTs', 'mfmain']) {
+    for (const k of ['mfInline', 'mfSwipe', 'mfSellMode', 'mfSellCfg', 'mfSellTs', 'mfAutoFlip', 'mfAutoFlipTs', 'mfmain']) {
       u.searchParams.delete(k);
     }
     return u.toString();
@@ -894,7 +923,7 @@ if (typeof module !== 'undefined' && module.exports) {
     mfResolveInlinePref, mfCountDeckCards,
     mfLooksLikeLogin,
     mfCardValue, mfSortCardsByValue, mfPickCardName,
-    mfRarityTier, mfFlipTransition, mfPackSummary, mfSortCardsForReveal,
+    mfRarityTier, mfFlipTransition, mfAutoFlipDecision, mfAutoFlipKey, mfPackSummary, mfSortCardsForReveal,
     MF_CARD_SWIPE_PX, mfSwipeDirection, mfSwipeAction, mfIsTap,
     mfShouldProcessPack,
     mfDeckNextIndex, mfDeckProgress,
@@ -904,7 +933,7 @@ if (typeof module !== 'undefined' && module.exports) {
     mfNormalizeSellCfg, mfEncodeSellCfg, mfDecodeSellCfg,
     mfInlineSellDecision, mfEncodeResults, mfDecodeResults,
     mfBuildReturnUrl, mfShouldActivate, MF_ACTIVE_WINDOW_MS,
-    mfWrapStored, mfUnwrapStored, mfPickStored, mfStripSyncParams, mfResolveSellSync,
+    mfWrapStored, mfUnwrapStored, mfPickStored, mfStripSyncParams, mfResolveSellSync, mfResolveAutoFlipSync,
   };
 }
 
@@ -966,6 +995,13 @@ function main() {
   } else if (loadPrefs().sellCfg) {
     sellCfg = mfDecodeSellCfg(loadPrefs().sellCfg);
   }
+  /* Auto-flip cards as shown: default ON, global for all puppets,
+     newest sheet/⚙ change wins (same sync as inline-sell). */
+  const autoFlipSync = mfResolveAutoFlipSync(params.get('mfAutoFlip'),
+    params.get('mfAutoFlipTs'), loadPrefs().autoFlip, loadPrefs().autoFlipTs);
+  const autoFlip = autoFlipSync.autoFlip;
+  const autoFlipTs = autoFlipSync.ts;
+  savePrefs({ autoFlip, autoFlipTs });
   const inlineEffective = inlinePacks || sellMode;
   /* Main nation for gift-to-main: sheet mfmain param wins (stored),
      else the ⚙ main nation. */
@@ -990,6 +1026,7 @@ function main() {
   let mfSellModeActive = false;
   let mfSellState = null;
   let mfSessionResults = null;
+  let mfAutoFlippedIds = new Set(); /* per pack: never re-flip */
   let mfBranch = 'init';
   /* Queue-item kind from the sheet (pack/deck/issue/…): a pack stop is
      guaranteed a pack, so the one button offers Open immediately. */
@@ -1149,6 +1186,8 @@ function main() {
       + '&mfSellMode=' + (sellMode ? '1' : '0')
       + '&mfSellCfg=' + encodeURIComponent(mfEncodeSellCfg(sellCfg))
       + '&mfSellTs=' + sellModeTs
+      + '&mfAutoFlip=' + (autoFlip ? '1' : '0')
+      + '&mfAutoFlipTs=' + autoFlipTs
       + '&mfmain=' + encodeURIComponent(mainNation || '')
       + '&script=MobileFarm__usedBy_' + encodeURIComponent(loadCreds().main || 'unknown')
       + '&userclick=' + Date.now();
@@ -1382,6 +1421,7 @@ function main() {
       mfSwipe: swipeDeck ? '1' : '0',
       mfSellMode: sellMode ? '1' : '0',
       mfSellCfg: mfEncodeSellCfg(sellCfg), mfSellTs: String(sellModeTs),
+      mfAutoFlip: autoFlip ? '1' : '0', mfAutoFlipTs: String(autoFlipTs),
       mfmain: mainNation || '',
       mfkind: mfkind || 'pack',
       script: 'MobileFarm__usedBy_' + (loadCreds().main || 'unknown'),
@@ -1546,7 +1586,7 @@ function main() {
       if (panel) { panel.remove(); return; }
       let ret = '(none)';
       try { const u = new URL(returnUrl); ret = u.host + u.pathname; } catch (e) {}
-      const text = 'Mobile Farm v3.11.0\nbranch: ' + mfBranch
+      const text = 'Mobile Farm v3.12.0\nbranch: ' + mfBranch
         + '\npage: ' + location.pathname
         + '\nitem: ' + (itemId || '(none)')
         + '\nreturn: ' + ret
@@ -1554,6 +1594,8 @@ function main() {
             mfActiveAt, Date.now()) ? 'yes' : 'no')
         + '\ninline sell: ' + (sellMode ? 'ON' : 'off')
         + ' (source ' + sellSync.source + ', ts ' + sellModeTs + ')'
+        + '\nauto-flip: ' + (autoFlip ? 'ON' : 'off')
+        + ' (source ' + autoFlipSync.source + ', ts ' + autoFlipTs + ')'
         + '\npack cards: ' + mfPackCards.length
         + '\nsettings backend: ' + mfStorageBackend()
         + '\nmain set: ' + (loadCreds().main ? 'yes' : 'no')
@@ -1593,6 +1635,8 @@ function main() {
       + '&mfSellMode=' + (sellMode ? '1' : '0')
       + '&mfSellCfg=' + encodeURIComponent(mfEncodeSellCfg(sellCfg))
       + '&mfSellTs=' + sellModeTs
+      + '&mfAutoFlip=' + (autoFlip ? '1' : '0')
+      + '&mfAutoFlipTs=' + autoFlipTs
       + '&mfmain=' + encodeURIComponent(mainNation || '')
       + '&mfkind=' + encodeURIComponent(mfkind || '');
     const add = (u) => u + (u.includes('?') ? '&' : '?') + extra;
@@ -1632,8 +1676,9 @@ function main() {
 
   /* ================= pack processing (power-pack overhaul) =====
      After a pack opens: burst, then cards dealt one at a time
-     FACE-DOWN (highest value first). Tap flips (real flip
-     control, display only) with rarity glow; then two options —
+     (highest value first) and auto-flipped face-up as shown
+     (toggleable; real flip control, display only, once per card,
+     sequential) with rarity glow; then two options —
      KEEP or SELL at the standing bid price; NO bid badge -> the
      button is 🗑 Junk (page ajax junk, one tap). Bid/MV labels read
      from DOM badges (no automatic
@@ -1717,20 +1762,7 @@ function main() {
     const statusEl = panel.querySelector('.mf-pack-status');
     const titleEl = panel.querySelector('.mf-pack-title');
 
-    /* Grid fallback only: pre-flip everything face-up. Reveal mode
-       deals cards FACE-DOWN; the user flips each one himself. */
-    if (!swipeDeck && !sellMode) {
-      let flipped = 0;
-      for (const c of containers) {
-        const control = mfFaceDownControl(c) ? mfFlipTarget(c) : null;
-        if (control) { try { control.click(); flipped++; } catch (e) { /* keep going */ } await mfSleep(150); }
-      }
-      if (flipped) await mfSleep(650);
-      if (!provided) {
-        const refreshed = findPackCards();
-        if (refreshed.length) containers = refreshed;
-      }
-    }
+    mfAutoFlippedIds = new Set(); /* new pack: fresh auto-flip tracking */
 
     /* The REAL cards, moved (not cloned — cloning rendered black).
        Reveal and grid both sort highest value first .
@@ -1758,6 +1790,10 @@ function main() {
     } else {
       titleEl.textContent = '🎁 Pack — keep or sell each card';
       mfUpdatePackTitle(cards, titleEl);
+      /* Grid: every card is shown, so auto-flip them all, staggered
+         sequentially (a flip may fire a page request per card). */
+      if (autoFlip) mfAutoFlipCards(cards, titleEl, statusEl);
+      else statusEl.textContent = 'Auto-flip off — tap a card to flip it.';
       if (cards.length && cards.every(c => !mfSellPricing(c.info.mvNum, c.badge).hasBid)) {
         const seen = Array.from(new Set(cards.flatMap(c => c.info.badgeClasses)))
           .slice(0, 24);
@@ -1897,7 +1933,7 @@ function main() {
       const prog = mfDeckProgress(cards.map(c => c.state), cur);
       const curCard = cards[cur];
       titleEl.textContent = '🎁 ' + prog.label
-        + ' — tap to flip · ← keep · sell →';
+        + (autoFlip ? ' — ← keep · sell →' : ' — tap to flip · ← keep · sell →');
     } else {
       titleEl.textContent = left
         ? '🎁 Pack — ' + left + ' card' + (left === 1 ? '' : 's') + ' to process'
@@ -1924,6 +1960,7 @@ function main() {
     }
   }
   function mfMarkCard(card, cards, titleEl, state, note) {
+    if (card.autoFlipTimer) { clearTimeout(card.autoFlipTimer); card.autoFlipTimer = null; }
     card.state = mfNextCardState(card.state, state === 'sold' ? 'sell' : state);
     card.flipState = mfFlipTransition(card.flipState, 'decide');
     if (card.flipState !== 'decided') card.flipState = 'decided';
@@ -1977,10 +2014,12 @@ function main() {
       keepBtn: wrap.querySelector('.mf-keep'),
       giftBtn: wrap.querySelector('.mf-gift'),
       noteEl: wrap.querySelector('.mf-card-note'),
-      flipState: swipeDeck ? 'facedown' : 'faceup',
+      flipState: mfFaceDownControl(container) ? 'facedown' : 'faceup',
       confirm: null, sellPhase: 'idle', submitting: false,
+      autoFlipKey: mfAutoFlipKey(info, index), autoFlipTimer: null,
+      deckAttached: false,
     };
-    if (!swipeDeck) wrap.classList.add('mf-faceup');
+    if (card.flipState === 'faceup') wrap.classList.add('mf-faceup');
     mfRefreshCardFace(card);
     mfRenderSellButton(card);
     card.keepBtn.addEventListener('click', () => {
@@ -1993,6 +2032,15 @@ function main() {
     card.sellBtn.addEventListener('click', () => {
       if (card.confirm) mfSubmitSellConfirm(card, mfAllCards(), titleEl, statusEl);
       else mfSellTap(card, mfAllCards(), titleEl, statusEl);
+    });
+    /* Manual tap-to-flip where the deck swipe handler is not attached
+       (grid, inline-sell, manual exit): page's own element flips it. */
+    wrap.addEventListener('click', (e) => {
+      if (card.deckAttached) return;
+      if (e.target.closest('.mf-card-actions button')) return;
+      if (card.flipState === 'facedown' && !card.confirm && card.state === 'open')
+        mfFlipCardUp(card, titleEl, statusEl,
+          !!e.target.closest('.deckcard-container'));
     });
     wrap._mfCard = card;
     return card;
@@ -2059,15 +2107,16 @@ function main() {
   }
 
   /* ===== power-pack reveal deck =====
-     One card at a time, dealt face-down (highest value first),
-     next peeking behind. Tap flips it (real flip control + 3D
+     One card at a time (highest value first), next peeking behind.
+     Auto-flip (default) flips the current card face-up as shown;
+     tap flips it too (real flip control + 3D
      animation + rarity glow/particles), then KEEP (← / button) or
      SELL (→ / button, price confirm). */
   function mfInitRevealDeck(cards, panel, grid, titleEl, statusEl) {
     mfDeckCards = cards; mfDeckIdx = 0;
     grid.classList.add('mf-swipe-deck');
     cards.forEach((card, i) => {
-      card.deckIndex = i;
+      card.deckIndex = i; card.deckAttached = true;
       mfAttachCardSwipe(card, cards, titleEl, statusEl);
     });
     mfSwipeShow(titleEl);
@@ -2086,6 +2135,14 @@ function main() {
       }
     });
     if (titleEl) mfUpdatePackTitle(mfDeckCards, titleEl);
+    /* Current card is now shown: auto-flip it (next peeking behind
+       flips when it becomes current). */
+    const cur = mfDeckCards[mfDeckIdx];
+    if (cur && cur.state === 'open') {
+      const panel = document.getElementById('mf-pack-panel');
+      mfScheduleAutoFlip(cur, titleEl,
+        panel ? panel.querySelector('.mf-pack-status') : null, 280);
+    }
   }
   function mfSwipeAdvance(cards, titleEl, doneCard) {
     const next = mfDeckNextIndex(cards.map(c => c.state), mfDeckIdx);
@@ -2103,11 +2160,12 @@ function main() {
      moment the card is dealt, values already read from the DOM.
      Tap clicks the page's own flip target so the page reveals it;
      we just animate/glow. No reveal detection, no gating. */
-  function mfFlipCardUp(card, titleEl, statusEl, naturalTap) {
-    if (card.flipState !== 'facedown' || mfBusy) return;
+  function mfFlipCardUp(card, titleEl, statusEl, naturalTap, opts) {
+    if (card.flipState !== 'facedown' || mfBusy) return false;
     card.flipState = 'faceup';
+    mfAutoFlippedIds.add(card.autoFlipKey); /* never auto re-flip */
     card.row.classList.add('mf-flipping', 'mf-faceup');
-    mfVibrate(20);
+    if (!opts || !opts.quiet) mfVibrate(20);
     if (!naturalTap) {
       try { mfFlipTarget(card.container).click(); } catch (e) { /* page handles it */ }
     }
@@ -2128,7 +2186,48 @@ function main() {
         (card.info.value.value != null ? ' — ' + mfFormatPrice(card.info.value.value) : '');
     }
     setTimeout(() => card.row.classList.remove('mf-flipping'), 650);
-    if (titleEl) mfUpdatePackTitle(mfDeckCards, titleEl);
+    if (titleEl && mfDeckCards.includes(card)) mfUpdatePackTitle(mfDeckCards, titleEl);
+    return true;
+  }
+  /* Auto-flip one shown card: only if still face-down, never attempted
+     before in this pack, toggle on. Waits (without clicking) while a
+     restricted action is in flight, so flips stay sequential with
+     everything else; a flip may fire a page request, so grid flips
+     are staggered one at a time. Buttons are never locked by this. */
+  function mfScheduleAutoFlip(card, titleEl, statusEl, delay) {
+    if (!autoFlip || !card || card.state !== 'open') return;
+    if (card.autoFlipTimer) return;
+    let waits = 0;
+    const attempt = () => {
+      card.autoFlipTimer = null;
+      if (card.state !== 'open') return;
+      if (mfBusy && waits++ < 20) {
+        card.autoFlipTimer = setTimeout(attempt, 300); return;
+      }
+      const d = mfAutoFlipDecision({ enabled: autoFlip, state: card.state,
+        flipState: card.flipState,
+        attempted: mfAutoFlippedIds.has(card.autoFlipKey),
+        faceDown: !!mfFaceDownControl(card.container) });
+      if (!d.flip) {
+        if (d.reason === 'already-face-up' && card.flipState === 'facedown') {
+          card.flipState = 'faceup';
+          card.row.classList.add('mf-faceup');
+          mfAutoFlippedIds.add(card.autoFlipKey);
+          mfRefreshCardFace(card); mfRenderSellButton(card);
+        }
+        return;
+      }
+      mfAutoFlippedIds.add(card.autoFlipKey);
+      mfFlipCardUp(card, titleEl, statusEl, false, { quiet: true });
+    };
+    card.autoFlipTimer = setTimeout(attempt, delay == null ? 200 : delay);
+  }
+  async function mfAutoFlipCards(cards, titleEl, statusEl) {
+    for (const card of cards) {
+      if (card.state !== 'open') continue;
+      mfScheduleAutoFlip(card, titleEl, statusEl, 0);
+      await mfSleep(220); /* stagger: sequential, rate-respecting */
+    }
   }
   function mfAttachCardSwipe(card, cards, titleEl, statusEl) {
     const el = card.row;
@@ -2622,6 +2721,8 @@ function main() {
     if (card) {
       card.row.style.transform = ''; card.row.style.opacity = '';
       mfRefreshCardFace(card); mfRenderSellButton(card);
+      /* Shown for selling: auto-flip face-up right away (once). */
+      mfScheduleAutoFlip(card, st.titleEl, st.statusEl, 150);
     }
   }
   function mfSellModeRender() {
@@ -2713,6 +2814,7 @@ function main() {
     const manual = document.getElementById('mf-manual');
     if (manual) manual.style.display = 'none';
     st.statusEl.textContent = 'Manual processing — Keep / Gift / Sell above each card.';
+    if (autoFlip) mfAutoFlipCards(st.cards, st.titleEl, st.statusEl);
     showPrimary('⬅ Back to queue', 'mf-back', backButton(returnUrl, itemId).fn);
     mfUpdatePackTitle(st.cards, st.titleEl);
   }
@@ -2984,7 +3086,7 @@ function main() {
   function saveCreds(c) { return mfStoreBoth('mf_creds', c); }
 
   function loadPrefs() {
-    let p = { inlinePacks: true, swipeDeck: true, sellMode: false, sellCfg: null };
+    let p = { inlinePacks: true, swipeDeck: true, sellMode: false, sellCfg: null, autoFlip: true, autoFlipTs: 0 };
     const data = mfPickStored(gmGet('mf_prefs'), safeLs('mf_prefs'));
     if (data && typeof data === 'object') p = Object.assign(p, data);
     return p;
@@ -3014,6 +3116,7 @@ function main() {
       '<label class="mf-check"><input type="checkbox" id="mf-set-inline"> Open packs inline & process</label>' +
       '<label class="mf-check"><input type="checkbox" id="mf-set-swipe"> Power-pack reveal (flip each card)</label>' +
       '<label class="mf-check"><input type="checkbox" id="mf-set-sellmode"> Inline sell mode — all puppets (big bar sells/gifts)</label>' +
+      '<label class="mf-check"><input type="checkbox" id="mf-set-autoflip"> Auto-flip cards as shown — all puppets</label>' +
       '<p class="mf-note">Same password in sheet + here. Stored on this phone only. ' +
       'Thresholds: sheet Setup. Priority: inline-sell &gt; inline process &gt; open-and-move-on.</p>' +
       '</div>' +
@@ -3028,6 +3131,7 @@ function main() {
     overlay.querySelector('#mf-set-inline').checked = inlinePacks;
     overlay.querySelector('#mf-set-swipe').checked = swipeDeck;
     overlay.querySelector('#mf-set-sellmode').checked = sellMode;
+    overlay.querySelector('#mf-set-autoflip').checked = autoFlip;
     overlay.querySelector('#mf-set-close').addEventListener('click', () => overlay.remove());
     overlay.querySelector('#mf-set-x').addEventListener('click', () => overlay.remove());
     overlay.querySelector('#mf-set-save').addEventListener('click', () => {
@@ -3038,10 +3142,13 @@ function main() {
           const i = line.indexOf(',');
           if (i > 0) overrides[line.slice(0, i).trim().toLowerCase().replace(/\s+/g, '_')] = line.slice(i + 1).trim();
         });
+        const autoFlipNext = overlay.querySelector('#mf-set-autoflip').checked;
         const okPrefs = savePrefs({ inlinePacks: overlay.querySelector('#mf-set-inline').checked,
           swipeDeck: overlay.querySelector('#mf-set-swipe').checked,
           sellMode: overlay.querySelector('#mf-set-sellmode').checked,
-          sellModeTs: Date.now() }); /* newest change wins for ALL puppets */
+          sellModeTs: Date.now(), /* newest change wins for ALL puppets */
+          autoFlip: autoFlipNext,
+          autoFlipTs: autoFlipNext !== autoFlip ? Date.now() : autoFlipTs });
         const okCreds = saveCreds({
           main: overlay.querySelector('#mf-set-main').value.trim(),
           shared: overlay.querySelector('#mf-set-shared').value,

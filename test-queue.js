@@ -383,7 +383,7 @@ for (const frag of ['initPackProcessing', 'mfFaceDownControl', 'mf-pack-panel',
   'mfAssembleSellFields', '🗑 Junk', 'Sell @ ']) {
   assert(user.includes(frag), 'pack processing wiring: ' + frag);
 }
-assert(user.includes('@version      3.11.0'), 'userscript version bumped');
+assert(user.includes('@version      3.12.0'), 'userscript version bumped');
 
 /* bid badge labeling: NO automatic auction fetches (10/min rule).
    .deckcard-card-buyers is the pack-reveal badge community scripts read. */
@@ -466,7 +466,7 @@ console.log('test-queue.js: bid-badge assertions passed');
 console.log('test-queue.js: pack-processing assertions passed');
 
 /* ---- inline pack opening: toggle + literal real-button click ---- */
-assert(user.includes('@version      3.11.0'), 'userscript version bumped');
+assert(user.includes('@version      3.12.0'), 'userscript version bumped');
 /* no fetch-based opening left: no constructed open URL, no form copying,
    no retry ladder */
 for (const gone of ['mfInlineOpenUrl', 'mfPlainDeckUrl', 'mfExtractOpenPackAction',
@@ -1138,4 +1138,69 @@ console.log('test-queue.js: compact settings assertions passed');
     assert(user.includes(frag), 'userscript all-puppets wiring: ' + frag);
   }
   console.log('test-queue.js: inline-sell all-puppets assertions passed');
+}
+
+/* ---- auto-flip cards as shown (default ON, all puppets) ---- */
+{
+  const U5 = require(path.join(__dirname, 'ns-mobile-farm.user.js'));
+  /* decision: face-down + enabled + never attempted -> flip once */
+  assert.deepStrictEqual(U5.mfAutoFlipDecision(
+    { enabled: true, state: 'open', flipState: 'facedown', attempted: false, faceDown: true }),
+    { flip: true, reason: 'face-down' });
+  /* already face-up: no signal, or flipState faceup -> never click */
+  assert.strictEqual(U5.mfAutoFlipDecision(
+    { enabled: true, state: 'open', flipState: 'facedown', attempted: false, faceDown: false }).flip,
+    false, 'already face-up not flipped');
+  assert.strictEqual(U5.mfAutoFlipDecision(
+    { enabled: true, state: 'open', flipState: 'faceup', attempted: false, faceDown: true }).reason,
+    'already-face-up');
+  /* flipped back by hand / attempted before -> never re-flip */
+  assert.strictEqual(U5.mfAutoFlipDecision(
+    { enabled: true, state: 'open', flipState: 'facedown', attempted: true, faceDown: true }).reason,
+    'already-attempted');
+  /* toggle off / decided -> no flip */
+  assert.strictEqual(U5.mfAutoFlipDecision(
+    { enabled: false, state: 'open', flipState: 'facedown', attempted: false, faceDown: true }).reason,
+    'disabled');
+  assert.strictEqual(U5.mfAutoFlipDecision(
+    { enabled: true, state: 'kept', flipState: 'facedown', attempted: false, faceDown: true }).flip,
+    false, 'decided card not flipped');
+  /* per-pack tracking keys: duplicates get distinct keys */
+  assert.strictEqual(U5.mfAutoFlipKey({ cardId: '42', season: '3' }, 0), '42:3#0');
+  assert.notStrictEqual(U5.mfAutoFlipKey({ cardId: '42', season: '3' }, 0),
+    U5.mfAutoFlipKey({ cardId: '42', season: '3' }, 1));
+  /* sync: default ON, newest sheet/gear change wins, all puppets */
+  assert.deepStrictEqual(U5.mfResolveAutoFlipSync(null, null, undefined, 0),
+    { autoFlip: true, ts: 0, source: 'stored' }, 'default ON');
+  assert.strictEqual(U5.mfResolveAutoFlipSync('1', 0, false, 200).autoFlip, false,
+    'gear OFF survives older sheet link');
+  assert.strictEqual(U5.mfResolveAutoFlipSync('0', 300, true, 200).autoFlip, false,
+    'later sheet OFF wins');
+  assert.strictEqual(U5.mfResolveAutoFlipSync('1', 300, false, 200).autoFlip, true,
+    'later sheet ON wins');
+  assert.strictEqual(U5.mfResolveAutoFlipSync(null, null, false, 200).autoFlip, false,
+    'dropped params keep stored OFF');
+  /* every queue link carries auto-flip + ts; default ON without opts */
+  for (const it of apiItems) {
+    const u = H.itemUrl(it, 'main_nation', 'https://example.com/farm/',
+      true, true, { autoFlip: false, autoFlipTs: 999 });
+    assert(u.includes('mfAutoFlip=0'), 'all links auto-flip: ' + it.type);
+    assert(u.includes('mfAutoFlipTs=999'), 'all links auto-flip ts: ' + it.type);
+  }
+  assert(H.itemUrl(apiItems[2], 'main_nation', 'https://example.com/farm/')
+    .includes('mfAutoFlip=1'), 'auto-flip default ON in links');
+  /* wiring: sheet toggle auto-saves; userscript flips current/shown
+     cards in sell mode + deck, staggered in grid, gear toggle syncs */
+  for (const frag of ['id="autoFlip"', 'Auto-flip cards as shown',
+    "$('autoFlip').addEventListener('change'", 'autoFlipTs:flipChanged?Date.now()',
+    'mfAutoFlip=']) {
+    assert(html.includes(frag), 'sheet auto-flip wiring: ' + frag);
+  }
+  for (const frag of ['mfAutoFlipDecision', 'mfScheduleAutoFlip', 'mfAutoFlipCards',
+    'mfAutoFlippedIds', 'mf-set-autoflip', 'mfResolveAutoFlipSync',
+    "'&mfAutoFlip=' + (autoFlip ? '1' : '0')", 'mfAutoFlipTs: String(autoFlipTs)',
+    'auto-flip: ']) {
+    assert(user.includes(frag), 'userscript auto-flip wiring: ' + frag);
+  }
+  console.log('test-queue.js: auto-flip assertions passed');
 }

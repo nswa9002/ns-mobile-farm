@@ -38,7 +38,9 @@ swipe up on it.
    the sheet's Setup — it auto-saves — or in ⚙; whichever you changed
    most recently wins and sticks across every puppet, login switch and
    back-to-queue. The queue header and the bottom bar both show
-   "💰 Inline sell ON — all puppets" while it's on.
+   "💰 Inline sell ON — all puppets" while it's on. **Auto-flip cards**
+   (default on) is the same kind of global setting: toggle it in the
+   sheet's Setup (auto-saves) or in ⚙; newest change wins, all puppets.
 4. Set your own main nation before sharing/forking: requests identify
    the tool as `MobileFarm__usedBy_<main nation>` with a `userclick`
    timestamp, per the NationStates script rules. If you redistribute a
@@ -60,14 +62,18 @@ swipe up on it.
 4. **Packs:** the bottom bar becomes "Open pack" and clicks the page's
    own open-pack button/form. Then, depending on mode:
    - **Inline process (default):** cards dealt one at a time, highest
-     value first, tap to flip. Buttons above the card: Keep, Gift to
+     value first, auto-flipped face-up as shown (tap flips too; grid
+     mode auto-flips all shown cards, staggered). Buttons above the
+     card: Keep, Gift to
      main, and Sell — or Junk when the card has no bid. Sell is at
      the standing bid price; tapping Sell fetches the current
      bid and `localid`, the same button becomes Confirm at that price,
      and only the Confirm tap submits. Junk and gift use the API
      (prepare/execute), with the page's junk button as fallback.
      Processed cards leave the list immediately.
-   - **Inline sell mode (all puppets):** the bottom bar offers each actionable card
+   - **Inline sell mode (all puppets):** each offered card auto-flips
+     face-up as shown, so you see what you're selling right away; the
+     bottom bar offers each actionable card
      by per-rarity knobs (Setup): sell on/off + minimum bid
      (default: any bid marker, sold at the bid price), gift on/off +
      "gift if value over" threshold, always-gift per rarity. Gift
@@ -106,7 +112,14 @@ Built to the NationStates script rules:
 
 - Every restricted action (login, issue answer, pack open, sell, junk,
   gift) is initiated by your own tap — nothing auto-clicks, queues, or
-  delays an action. Two taps per sale/gift in inline sell mode.
+  delays an action. Two taps per sale/gift in inline sell mode. The
+  one display-only exception is auto-flip (toggleable, default on):
+  it clicks each shown card's own flip control exactly once,
+  sequentially/staggered — if a flip fires a page request, flips
+  still happen one at a time and wait for any in-flight action.
+  Already-face-up cards and cards you flipped back are never
+  re-flipped, and Keep/Sell/Gift buttons are never locked by flip
+  state (values are read from the card before flipping).
 - Actions are sequential (simultaneity rule): buttons lock while one
   is in flight.
 - Tool-crafted requests identify the tool (`script=` + `userclick=`).

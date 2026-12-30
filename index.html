@@ -89,7 +89,7 @@ Every issue, pack and login is your own gesture — nothing fires on its own.</d
   to nationstates.net. There is no server.</p>
   <label style="display:flex;gap:10px;align-items:center;font-size:16px;color:var(--ink)">
     <input type="checkbox" id="inlinePacks" checked style="width:26px;height:26px">
-    Open packs inline &amp; process — flip, then Keep or Sell</label>
+    Open packs inline &amp; process — Keep or Sell each card</label>
   <p class="small">On (default): when a pack is available the big bottom bar itself
   becomes <b>🎁 Open pack</b> — press it and it literally clicks the page's own open-pack button
   (outlined on screen so you can see it; <b>🎁 Go to deck</b> first if that button isn't on the
@@ -100,13 +100,24 @@ Every issue, pack and login is your own gesture — nothing fires on its own.</d
   sheet setting wins when present.</p>
   <label style="display:flex;gap:10px;align-items:center;font-size:16px;color:var(--ink)">
     <input type="checkbox" id="swipeDeck" checked style="width:26px;height:26px">
-    Power-pack reveal — flip each card, then Keep or Sell</label>
+    Power-pack reveal — one card at a time, then Keep or Sell</label>
   <p class="small">On (default): opening a pack feels like a power-pack app — burst, cards dealt
-  <b>face-down one at a time</b> (highest value first), <b>tap to flip</b> with rarity glow,
+  <b>one at a time</b> (highest value first), <b>auto-flipped face-up</b> as shown
+  (toggle below; tap flips too) with rarity glow,
   then two options: <b>💎 Keep</b> or <b>Sell</b> at <b>the standing bid price</b> (the same Sell button becomes ✓ Confirm @ price; no bid badge = 🗑 Junk button; processed cards leave the list, next ready right away). Swipe left keep / right sell-or-junk, or
   use the buttons. Progress dots + running total, summary at the end. Off: all cards face-up in a
   grid with Keep/Sell buttons. Sent with every queue link (<code>mfSwipe</code>); the userscript ⚙
   has the same toggle, this sheet setting wins.</p>
+  <label style="display:flex;gap:10px;align-items:center;font-size:16px;color:var(--ink)">
+    <input type="checkbox" id="autoFlip" checked style="width:26px;height:26px">
+    Auto-flip cards as shown — all puppets</label>
+  <p class="small">On (default): each pack card flips face-up automatically as it's
+  shown — the current card in inline sell mode and the reveal deck, all cards
+  (staggered) in the grid — so you see what you're selling right away. Each card
+  flips once; a card you flip back stays. Off: tap a card to flip it. Buttons and
+  values work either way. Sent with every queue link (<code>mfAutoFlip</code>);
+  the userscript ⚙ has the same toggle; whichever you changed most recently wins
+  and applies to <b>all puppets</b>. Toggling here auto-saves.</p>
   <label style="display:flex;gap:10px;align-items:center;font-size:16px;color:var(--ink)">
     <input type="checkbox" id="sellMode" style="width:26px;height:26px">
     Inline sell mode — big bar sells/gifts pack cards</label>
@@ -235,6 +246,8 @@ function itemUrl(item, main, returnUrl, inlinePacks, swipeDeck, opts){
     +'&mfSellMode='+((opts&&opts.sellMode)?'1':'0')
     +'&mfSellCfg='+encodeURIComponent(mfEncodeSellCfg(opts&&opts.sellCfg))
     +'&mfSellTs='+((opts&&opts.sellTs)||0)
+    +'&mfAutoFlip='+((opts&&opts.autoFlip===false)?'0':'1')
+    +'&mfAutoFlipTs='+((opts&&opts.autoFlipTs)||0)
     +'&script='+encodeURIComponent(scriptId(main))+'&userclick='+Date.now();
 }
 /* Streaming queue building (like Hare): items for ONE puppet at a time,
@@ -464,7 +477,7 @@ var $=function(id){return document.getElementById(id);};
 var LS={setup:'mf_setup',queue:'mf_queue',stats:'mf_stats'};
 function lsGet(k,d){try{var v=localStorage.getItem(k);return v?JSON.parse(v):d;}catch(e){return d;}}
 function lsSet(k,v){try{localStorage.setItem(k,JSON.stringify(v));}catch(e){}}
-var setup=lsGet(LS.setup,{main:'',shared:'',puppets:'',inlinePacks:true,swipeDeck:true,sellMode:false,sellCfg:null,sellTs:0});
+var setup=lsGet(LS.setup,{main:'',shared:'',puppets:'',inlinePacks:true,swipeDeck:true,sellMode:false,sellCfg:null,sellTs:0,autoFlip:true,autoFlipTs:0});
 setup.sellCfg=mfNormalizeSellCfg(setup.sellCfg);
 var queue=lsGet(LS.queue,null); /* {items:[],idx:0,pendingId:null,builtAt} */
 var stats=lsGet(LS.stats,{issues:0,packs:0,startedAt:null,sold:0,gifted:0,sellTotal:0,lastPack:null});
@@ -492,7 +505,7 @@ function readSellCfg(){
       giftAlways:$('sc-always-'+k).checked};});
   return mfNormalizeSellCfg({rarities:r});
 }
-function fillSetup(){$('main').value=setup.main||'';$('shared').value=setup.shared||'';$('puppets').value=setup.puppets||'';$('inlinePacks').checked=setup.inlinePacks!==false;$('swipeDeck').checked=setup.swipeDeck!==false;$('sellMode').checked=!!setup.sellMode;renderSellCfg();}
+function fillSetup(){$('main').value=setup.main||'';$('shared').value=setup.shared||'';$('puppets').value=setup.puppets||'';$('inlinePacks').checked=setup.inlinePacks!==false;$('swipeDeck').checked=setup.swipeDeck!==false;$('sellMode').checked=!!setup.sellMode;$('autoFlip').checked=setup.autoFlip!==false;renderSellCfg();}
 function readSetup(){
   var prev=setup, cfg=readSellCfg();
   /* sellTs = when inline-sell (toggle or knobs) last CHANGED here. It rides
@@ -501,10 +514,15 @@ function readSetup(){
      change still wins. Reading setup without a change must NOT bump it. */
   var changed=!!prev.sellMode!==$('sellMode').checked
     ||JSON.stringify(mfNormalizeSellCfg(prev.sellCfg))!==JSON.stringify(cfg);
+  /* autoFlipTs likewise: only a real change stamps it (legacy setup
+     without autoFlip counts as ON, the default, so first read is no change). */
+  var flipChanged=(prev.autoFlip!==false)!==$('autoFlip').checked;
   setup={main:$('main').value.trim(),shared:$('shared').value,
     puppets:$('puppets').value.trim(),inlinePacks:$('inlinePacks').checked,swipeDeck:$('swipeDeck').checked,
     sellMode:$('sellMode').checked,sellCfg:cfg,
-    sellTs:changed?Date.now():(prev.sellTs||0)};
+    sellTs:changed?Date.now():(prev.sellTs||0),
+    autoFlip:$('autoFlip').checked,
+    autoFlipTs:flipChanged?Date.now():(prev.autoFlipTs||0)};
   lsSet(LS.setup,setup);return setup;
 }
 function returnUrl(){return location.href.split('?')[0].split('#')[0];}
@@ -834,7 +852,7 @@ async function openCurrent(){
   readSetup();
   queue.pendingId=cur.id;lsSet(LS.queue,queue);
   await pauseBuild(); /* pause + abort in-flight fetch BEFORE navigating */
-  location.href=itemUrl(cur,setup.main,returnUrl(),setup.inlinePacks,setup.swipeDeck,{sellMode:setup.sellMode,sellCfg:setup.sellCfg,sellTs:setup.sellTs});
+  location.href=itemUrl(cur,setup.main,returnUrl(),setup.inlinePacks,setup.swipeDeck,{sellMode:setup.sellMode,sellCfg:setup.sellCfg,sellTs:setup.sellTs,autoFlip:setup.autoFlip,autoFlipTs:setup.autoFlipTs});
 }
 
 /* return flow: userscript links back with ?done=<itemid> */
@@ -877,6 +895,8 @@ document.addEventListener('visibilitychange',function(){
    setting for every puppet, no Save tap needed for it to stick. */
 $('sellMode').addEventListener('change',function(){readSetup();
   log('Inline sell '+(setup.sellMode?'ON':'OFF')+' — saved for all puppets.');render();});
+$('autoFlip').addEventListener('change',function(){readSetup();
+  log('Auto-flip '+(setup.autoFlip?'ON':'OFF')+' — saved for all puppets.');});
 $('sellCfgBox').addEventListener('change',function(){readSetup();
   log('Inline-sell thresholds saved for all puppets.');});
 $('save').onclick=function(){readSetup();log('Saved on this phone.');};
@@ -885,7 +905,7 @@ $('clear').onclick=function(){
   if(!confirm('Delete setup, queue and stats from this phone?'))return;
   pauseBuildNow(); /* cancel any pending build */
   Object.values(LS).forEach(function(k){localStorage.removeItem(k);});
-  setup={main:'',shared:'',puppets:'',inlinePacks:true,swipeDeck:true,sellMode:false,sellCfg:mfDefaultSellCfg(),sellTs:0};queue=null;stats={issues:0,packs:0,startedAt:null,sold:0,gifted:0,sellTotal:0,lastPack:null};
+  setup={main:'',shared:'',puppets:'',inlinePacks:true,swipeDeck:true,sellMode:false,sellCfg:mfDefaultSellCfg(),sellTs:0,autoFlip:true,autoFlipTs:0};queue=null;stats={issues:0,packs:0,startedAt:null,sold:0,gifted:0,sellTotal:0,lastPack:null};
   view='setup';fillSetup();$('log').textContent='Cleared.';render();
 };
 $('editSetup').onclick=function(){pauseBuildNow();view='setup';fillSetup();render();};
