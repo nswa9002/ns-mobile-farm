@@ -383,7 +383,7 @@ for (const frag of ['initPackProcessing', 'mfFaceDownControl', 'mf-pack-panel',
   'mfAssembleSellFields', 'No bid', 'Sell @ ']) {
   assert(user.includes(frag), 'pack processing wiring: ' + frag);
 }
-assert(user.includes('@version      2.11.0'), 'userscript version bumped');
+assert(user.includes('@version      2.12.0'), 'userscript version bumped');
 
 /* bid badge labeling: NO automatic auction fetches (10/min rule).
    .deckcard-card-buyers is the pack-reveal badge community scripts read. */
@@ -429,7 +429,7 @@ console.log('test-queue.js: bid-badge assertions passed');
 console.log('test-queue.js: pack-processing assertions passed');
 
 /* ---- inline pack opening: toggle + literal real-button click ---- */
-assert(user.includes('@version      2.11.0'), 'userscript version bumped for inline packs');
+assert(user.includes('@version      2.12.0'), 'userscript version bumped for inline packs');
 /* no fetch-based opening left: no constructed open URL, no form copying,
    no retry ladder */
 for (const gone of ['mfInlineOpenUrl', 'mfPlainDeckUrl', 'mfExtractOpenPackAction',
@@ -602,3 +602,45 @@ for (const gone of ['mfBuildMiniCard', 'cloneNode(true)', 'mf-mini-card',
   assert(!user.includes(gone), 'mini-clone removed: ' + gone);
 }
 console.log('test-queue.js: on-card/value-sort assertions passed');
+
+/* ---- Tinder swipe deck: direction, gift form, deck advance ---- */
+assert.strictEqual(U.mfSwipeDirection(-120, 10, 300), 'left');
+assert.strictEqual(U.mfSwipeDirection(120, -10, 300), 'right');
+assert.strictEqual(U.mfSwipeDirection(10, -120, 300), 'up');
+assert.strictEqual(U.mfSwipeDirection(-10, 120, 300), 'down');
+assert.strictEqual(U.mfSwipeDirection(-79, 0, 300), null, 'below threshold');
+assert.strictEqual(U.mfSwipeDirection(-200, 0, 2000), null, 'slow drag');
+assert.strictEqual(U.mfSwipeDirection(-90, -100, 300), 'up', 'dominant axis');
+assert.deepStrictEqual(['left','up','right','down'].map(U.mfSwipeAction),
+  ['junk','gift','sell','keep']);
+assert.strictEqual(U.mfDeckNextIndex(['junked','open','open'], 0), 1);
+assert.strictEqual(U.mfDeckNextIndex(['junked','gifted','kept'], 1), -1, 'pack done');
+assert.strictEqual(U.mfDeckProgress(['junked','open','open','open','open'], 1).label, 'Card 2/5');
+const giftHtml = '<form action="/page=deck" method="post">' +
+  '<input type="hidden" name="localid" value="abc123">' +
+  '<input type="hidden" name="card" value="123">' +
+  '<input type="text" name="gift_to" value="">' +
+  '<input type="submit" name="gift" value="Gift"></form>';
+const gf = U.mfExtractGiftForm(giftHtml);
+assert.strictEqual(gf.recipientField, 'gift_to');
+assert.strictEqual(gf.fields.localid, 'abc123', 'localid copied');
+const gfields = U.mfAssembleGiftFields(gf, '9005');
+assert.strictEqual(gfields.gift_to, '9005');
+assert.strictEqual(gf.fields.gift_to, '', 'source form not mutated');
+assert.strictEqual(U.mfGiftResponseState('Card gifted!', 200), 'gifted');
+assert.strictEqual(U.mfGiftResponseState('security error', 200), 'error');
+assert.strictEqual(U.mfGiftResponseState('whatever', 200), 'unknown');
+assert.strictEqual(U.mfNextCardState('open', 'gift'), 'gifted');
+assert.strictEqual(U.mfNextCardState('gifted', 'junk'), 'gifted', 'terminal');
+/* sheet carries mfmain + mfSwipe; swipe wiring + face-down start */
+assert(H.itemUrl(apiItems[2], '9005', 'https://example.com/farm/', true, true)
+  .includes('mfmain=9005'));
+assert(H.itemUrl(apiItems[2], '9005', 'https://example.com/farm/', true, false)
+  .includes('mfSwipe=0'));
+for (const frag of ['mfInitSwipeDeck', 'mfAttachCardSwipe', 'mfFlipCardUp',
+  'mf-facedown', 'Tap to flip', 'mf-stamp-junk', 'mfGiftCard',
+  'deckcard-info-cardbuttons', 'mfSwipe', 'mfmain']) {
+  assert(user.includes(frag), 'swipe deck wiring: ' + frag);
+}
+assert(html.includes('id="swipeDeck"'), 'sheet swipe toggle');
+console.log('test-queue.js: swipe-deck/gift assertions passed');

@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         NS Mobile Farm
 // @namespace    mobilefarm.9003
-// @version      2.11.0
-// @description  Touch companion for the Mobile Farm tap-through sheet: ONE huge fixed right-side button (tap or swipe up) drives everything in inline mode — Next, log in, answer, open pack, back to queue. Inline pack opening = the giant button literally clicks the page's own open-pack button (toggleable; off = old bottom-left pack button) + pack processing (pre-flip, real cards sorted by value with on-card junk/sell/keep buttons, sell-at-bid with price confirm). Only acts on URLs carrying mobilefarm=1. Never auto-clicks a restricted action — every login/answer/open/junk/sell is your gesture (card flips are display-only).
+// @version      2.12.0
+// @description  Touch companion for the Mobile Farm tap-through sheet: ONE huge fixed right-side button (tap or swipe up) drives everything in inline mode — Next, log in, answer, open pack, back to queue. Inline pack opening = the giant button literally clicks the page's own open-pack button (toggleable; off = old bottom-left pack button) + pack processing (pre-flip, Tinder-style swipe deck sorted by value: left junk, up gift to main, right sell-at-bid with price confirm; grid fallback in settings). Only acts on URLs carrying mobilefarm=1. Never auto-clicks a restricted action — every login/answer/open/junk/sell is your gesture (card flips are display-only).
 // @match        https://www.nationstates.net/*
 // @grant        GM_getValue
 // @grant        GM_setValue
@@ -307,11 +307,12 @@ function mfParseCardLink(href) {
 
 /* Per-card processing state transitions. Terminal states never reopen. */
 function mfNextCardState(current, action) {
-  if (['junked', 'sold', 'kept'].includes(current)) return current;
+  if (['junked', 'sold', 'kept', 'gifted'].includes(current)) return current;
   if (action === 'junk') return 'junked';
   if (action === 'sell') return 'sold';
   if (action === 'placed') return 'placed';
   if (action === 'keep') return 'kept';
+  if (action === 'gift') return 'gifted';
   if (action === 'pending') return 'pending';
   return current || 'open';
 }
@@ -542,6 +543,102 @@ function mfPickCardName(cands) {
   return '';
 }
 
+
+/* ---- Tinder swipe deck (pure, unit-tested) ----
+   One card at a time: left = junk, up = gift to main, right = sell
+   for standing bid, down = keep. Threshold ~80px on the dominant
+   axis; slow drags and tiny movements are not swipes. */
+const MF_CARD_SWIPE_PX = 80;
+function mfSwipeDirection(dx, dy, ms) {
+  if (ms != null && ms > 1500) return null;
+  const ax = Math.abs(dx || 0), ay = Math.abs(dy || 0);
+  if (Math.max(ax, ay) < MF_CARD_SWIPE_PX) return null;
+  if (ax >= ay) return dx < 0 ? 'left' : 'right';
+  return dy < 0 ? 'up' : 'down';
+}
+function mfSwipeAction(dir) {
+  return { left: 'junk', up: 'gift', right: 'sell', down: 'keep' }[dir] || null;
+}
+/* Next open card index in the deck after `from` (wraps not allowed:
+   processed cards never come back). -1 when the pack is done. */
+function mfDeckNextIndex(states, from) {
+  for (let i = (from || 0) + 1; i < (states || []).length; i++) {
+    if (states[i] === 'open') return i;
+  }
+  return -1;
+}
+function mfDeckProgress(states, current) {
+  const total = (states || []).length;
+  const done = (states || []).filter(x => x !== 'open').length;
+  return { total, done, label: total
+    ? 'Card ' + Math.min(done + 1, total) + '/' + total : '' };
+}
+
+/* Gift form from HTML (the card's Gift link target or an inline gift
+   form): the form mentioning gift, with the recipient field identified
+   so it can be filled with the main nation. Copies every field incl.
+   localid, like the sell/junk forms. Returns
+   {action, method, fields, recipientField} or null. */
+const MF_RECIPIENT_FIELDS = ['gift_to', 'recipient', 'gift_nation',
+  'to_nation', 'send_to', 'nation', 'gift_recipient', 'target'];
+function mfExtractGiftForm(html) {
+  const s = String(html || '');
+  const formRe = /<form\b([^>]*)>([\s\S]*?)<\/form>/gi;
+  let m, fallback = null;
+  while ((m = formRe.exec(s)) !== null) {
+    const body = m[2];
+    const fields = {};
+    let submitField = null, recipientField = null;
+    for (const tag of body.match(/<input\b[^>]*>/gi) || []) {
+      const name = mfAttr(tag, 'name');
+      if (!name) continue;
+      const type = (mfAttr(tag, 'type') || 'text').toLowerCase();
+      const value = mfDecodeEntities(mfAttr(tag, 'value') || '');
+      if (type === 'submit' || type === 'button' || type === 'image') {
+        if (!submitField && type === 'submit') submitField = { name, value };
+        continue;
+      }
+      if ((type === 'checkbox' || type === 'radio') && !/\bchecked\b/i.test(tag)) continue;
+      fields[name] = value;
+      if (!recipientField && type !== 'hidden'
+        && MF_RECIPIENT_FIELDS.includes(name.toLowerCase())) recipientField = name;
+    }
+    for (const tag of body.match(/<button\b[^>]*>/gi) || []) {
+      const name = mfAttr(tag, 'name');
+      const type = (mfAttr(tag, 'type') || 'submit').toLowerCase();
+      if (name && type === 'submit' && !submitField) {
+        submitField = { name, value: mfDecodeEntities(mfAttr(tag, 'value') || '') };
+      }
+    }
+    if (submitField) fields[submitField.name] = submitField.value;
+    const action = mfDecodeEntities(mfAttr(m[1], 'action') || '');
+    const mentionsGift = /gift/i.test(body) || /gift/i.test(action)
+      || Object.keys(fields).some(k => /gift/i.test(k));
+    const found = { action, method: (mfAttr(m[1], 'method') || 'POST').toUpperCase(),
+      fields, recipientField };
+    if (mentionsGift && recipientField) return found;
+    if (mentionsGift && !fallback) fallback = found;
+    if (recipientField && !fallback) fallback = found;
+  }
+  return fallback;
+}
+/* Fields for the gift submit: copy with recipient = main nation.
+   Never mutates the source form. */
+function mfAssembleGiftFields(form, mainNation) {
+  const fields = Object.assign({}, form && form.fields);
+  const field = (form && form.recipientField) || 'gift_to';
+  fields[field] = mfCanonNationName(mainNation);
+  return fields;
+}
+function mfGiftResponseState(html, status) {
+  const s = String(html || '');
+  if (status && status >= 400) return 'error';
+  if (/security error|invalid localid/i.test(s)) return 'error';
+  if (/gifted|gift (?:has been |was )?(?:sent|given)|card (?:has been )?sent|successfully (?:gifted|sent)/i.test(s)) return 'gifted';
+  if (/an error occurred|could not (?:gift|send)|insufficient|no such nation|nation (?:does not|doesn't) exist/i.test(s)) return 'error';
+  return 'unknown';
+}
+
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     mfPickOpenPack, mfDeckIndicatesPacks, mfWithMarkers,
@@ -554,6 +651,9 @@ if (typeof module !== 'undefined' && module.exports) {
     mfResolveInlinePref, mfCountDeckCards,
     mfLooksLikeLogin, mfExtractJunkAction, mfJunkResponseState,
     mfCardValue, mfSortCardsByValue, mfPickCardName,
+    MF_CARD_SWIPE_PX, mfSwipeDirection, mfSwipeAction,
+    mfDeckNextIndex, mfDeckProgress, mfExtractGiftForm,
+    mfAssembleGiftFields, mfGiftResponseState,
   };
 }
 
@@ -586,6 +686,17 @@ function main() {
   const inlinePacks = mfResolveInlinePref(params.get('mfInline'),
     loadPrefs().inlinePacks);
   if (params.has('mfInline')) savePrefs({ inlinePacks });
+  /* Swipe deck preference: sheet mfSwipe param wins + syncs, else ⚙
+     setting, default ON (Tinder deck; off = grid buttons). */
+  const swipeDeck = mfResolveInlinePref(params.get('mfSwipe'),
+    loadPrefs().swipeDeck);
+  if (params.has('mfSwipe')) savePrefs({ swipeDeck });
+  /* Main nation for gift-to-main: sheet mfmain param wins (stored),
+     else the ⚙ main nation. */
+  const mfmainParam = params.get('mfmain');
+  try { if (mfmainParam) localStorage.setItem('mf_main', mfmainParam); } catch (e) {}
+  const mainNation = mfCanonNationName(mfmainParam || safeLs('mf_main')
+    || loadCreds().main || '');
   let openingBusy = false; /* a real-button click is in flight */
   let mfBusy = false; /* a junk/sell is in flight (sequential rule) */
   const mfSleep = (ms) => new Promise(r => setTimeout(r, ms));
@@ -734,6 +845,8 @@ function main() {
       + '/?mobilefarm=1&mfkind=pack&mfitem=' + encodeURIComponent(itemId || '')
       + '&mfreturn=' + encodeURIComponent(returnUrl || '')
       + '&mfInline=' + (inlinePacks ? '1' : '0')
+      + '&mfSwipe=' + (swipeDeck ? '1' : '0')
+      + '&mfmain=' + encodeURIComponent(mainNation || '')
       + '&script=MobileFarm__by_9003__usedBy_' + encodeURIComponent(loadCreds().main || 'unknown')
       + '&userclick=' + Date.now();
   }
@@ -949,6 +1062,8 @@ function main() {
       mfitem: itemId || '',
       mfreturn: returnUrl || '',
       mfInline: inlinePacks ? '1' : '0',
+      mfSwipe: swipeDeck ? '1' : '0',
+      mfmain: mainNation || '',
       mfkind: mfkind || 'pack',
       script: 'MobileFarm__by_9003__usedBy_' + (loadCreds().main || 'unknown'),
       userclick: String(Date.now()),
@@ -1085,6 +1200,8 @@ function main() {
     const extra = 'mobilefarm=1&mfitem=' + encodeURIComponent(itemId || '')
       + '&mfreturn=' + encodeURIComponent(returnUrl || '')
       + '&mfInline=' + (inlinePacks ? '1' : '0')
+      + '&mfSwipe=' + (swipeDeck ? '1' : '0')
+      + '&mfmain=' + encodeURIComponent(mainNation || '')
       + '&mfkind=' + encodeURIComponent(mfkind || '');
     const add = (u) => u + (u.includes('?') ? '&' : '?') + extra;
     if (el.tagName === 'A' && el.href) el.href = add(el.href);
@@ -1204,19 +1321,26 @@ function main() {
     const statusEl = panel.querySelector('.mf-pack-status');
     const titleEl = panel.querySelector('.mf-pack-title');
 
-    /* 1. Pre-flip all face-down cards, staggered. Display only. */
-    let flipped = 0;
-    for (const c of containers) {
-      const control = mfFaceDownControl(c);
-      if (control) { try { control.click(); flipped++; } catch (e) { /* keep going */ } await mfSleep(150); }
+    /* 1. GRID mode: pre-flip all face-down cards, staggered (display
+       only; Sitethief's Auto Flip Packs pattern — click each card).
+       SWIPE mode (Jeremy): cards START FLIPPED (face-down) — no
+       pre-flip; tap a card to flip it face-up, value hidden until
+       then. Sort order is still by value internally. */
+    if (!swipeDeck) {
+      let flipped = 0;
+      for (const c of containers) {
+        const control = mfFaceDownControl(c);
+        if (control) { try { control.click(); flipped++; } catch (e) { /* keep going */ } await mfSleep(150); }
+      }
+      if (flipped) await mfSleep(650);
+      if (!provided) {
+        const refreshed = findPackCards();
+        if (refreshed.length) containers = refreshed;
+      }
     }
-    if (flipped) await mfSleep(650);
-    /* Flip may re-render the containers; re-query before reading cards. */
-    if (!provided) {
-      const refreshed = findPackCards();
-      if (refreshed.length) containers = refreshed;
-    }
-    titleEl.textContent = '🎁 Pack — sorted by value, junk or sell each card';
+    titleEl.textContent = swipeDeck
+      ? '🎁 Pack — tap card to flip, then swipe'
+      : '🎁 Pack — sorted by value, junk or sell each card';
 
     /* 2. The REAL cards, moved to the top and sorted by value
        (highest first), with our Junk/Sell/Keep bar injected under
@@ -1234,6 +1358,7 @@ function main() {
     });
     const cards = mfSortCardsByValue(described).map(d =>
       mfAttachCardControls(d.container, d.info, d.index, panel, grid, statusEl));
+    if (swipeDeck) mfInitSwipeDeck(cards, panel, grid, titleEl, statusEl);
     mfUpdatePackTitle(cards, titleEl);
 
     /* 3. Standing bids come from the bid badge already on each card
@@ -1241,7 +1366,7 @@ function main() {
        (script rules: automatic non-API requests <= 10/min). The Sell
        tap fetches fresh bid+localid manually before confirming. */
     cards.forEach(card => mfRenderSellButton(card));
-    if (cards.length && cards.every(c => c.badge.kind === 'unknown')) {
+    if (!swipeDeck && cards.length && cards.every(c => c.badge.kind === 'unknown')) {
       const seen = Array.from(new Set(cards.flatMap(c => c.info.badgeClasses)))
         .slice(0, 24);
       statusEl.textContent = 'No bid badge found on any card — Sell is ' +
@@ -1307,17 +1432,26 @@ function main() {
   function mfSetBusy(cards, busy) {
     mfBusy = busy;
     for (const c of cards) {
-      const terminal = ['junked', 'sold', 'kept', 'placed', 'pending'].includes(c.state);
+      const terminal = ['junked', 'sold', 'kept', 'placed', 'pending', 'gifted'].includes(c.state);
       c.junkBtn.disabled = busy || terminal;
+      if (c.giftBtn) c.giftBtn.disabled = busy || terminal;
       c.keepBtn.disabled = busy || terminal;
       c.sellBtn.disabled = busy || terminal || !mfSellButtonState(c.badge, !!c.auctionUrl).enabled;
     }
   }
   function mfUpdatePackTitle(cards, titleEl) {
     const left = cards.filter(c => c.state === 'open').length;
-    titleEl.textContent = left
-      ? '🎁 Pack — ' + left + ' card' + (left === 1 ? '' : 's') + ' to process'
-      : '🎁 Pack done — ⬅ Back to queue (bottom-right)';
+    if (swipeDeck && left) {
+      const cur = cards.findIndex(c => c.state === 'open');
+      const prog = mfDeckProgress(cards.map(c => c.state), cur);
+      const curCard = cards[cur];
+      titleEl.textContent = '🎁 ' + prog.label + (curCard && !curCard.flippedUp
+        ? ' — tap to flip' : ' — ← junk · ↑ gift · sell → · ↓ keep');
+    } else {
+      titleEl.textContent = left
+        ? '🎁 Pack — ' + left + ' card' + (left === 1 ? '' : 's') + ' to process'
+        : '🎁 Pack done — ⬅ Back to queue (bottom-right)';
+    }
     /* Full pack processed and another is waiting: INLINE one-button —
        the RIGHT button becomes 🎁 Open next pack (its own press), with
        a small top-left escape back to queue. Non-inline keeps the left
@@ -1351,6 +1485,7 @@ function main() {
     card.noteEl.textContent = note || card.state;
     mfSetBusy(cards, false);
     mfUpdatePackTitle(cards, titleEl);
+    if (swipeDeck) mfSwipeAdvance(cards, titleEl, card);
   }
 
   /* Inject our controls onto the REAL card: wrap the actual
@@ -1368,8 +1503,13 @@ function main() {
       '<div class="mf-card-bar">' +
       '<div class="mf-card-name"></div>' +
       '<div class="mf-card-note"></div>' +
+      '<div class="mf-stamp mf-stamp-junk">JUNK</div>' +
+      '<div class="mf-stamp mf-stamp-gift">GIFT</div>' +
+      '<div class="mf-stamp mf-stamp-sell">SELL</div>' +
+      '<div class="mf-stamp mf-stamp-keep">KEEP</div>' +
       '<div class="mf-card-actions">' +
       '<button type="button" class="mf-junk">🗑 Junk</button>' +
+      '<button type="button" class="mf-gift">🎁 Gift</button>' +
       '<button type="button" class="mf-sell" disabled>Sell</button>' +
       '<button type="button" class="mf-keep">Keep</button>' +
       '</div></div>';
@@ -1384,10 +1524,19 @@ function main() {
       index, container, row: wrap, info, state: 'open', badge: info.badge,
       auctionUrl: info.href || '',
       junkBtn: wrap.querySelector('.mf-junk'),
+      giftBtn: wrap.querySelector('.mf-gift'),
       sellBtn: wrap.querySelector('.mf-sell'),
       keepBtn: wrap.querySelector('.mf-keep'),
       noteEl: wrap.querySelector('.mf-card-note'),
+      /* Swipe mode: starts flipped (face-down) until his tap flips it.
+         Face-up detection: no flip control = already face-up. */
+      flippedUp: !swipeDeck || !mfFaceDownControl(container),
     };
+    if (swipeDeck && !card.flippedUp) {
+      wrap.classList.add('mf-facedown');
+      wrap.querySelector('.mf-card-value').textContent = '🂠 Tap to flip';
+      wrap.querySelector('.mf-card-name').textContent = '';
+    }
     if (!info.junkBtn) { card.junkBtn.disabled = true; card.junkBtn.textContent = 'No junk btn'; }
     mfRenderSellButton(card);
 
@@ -1401,6 +1550,7 @@ function main() {
       mfMarkCard(card, mfAllCards(), titleEl, 'kept', 'Kept');
     });
     card.sellBtn.addEventListener('click', () => mfSellTap(card, mfAllCards(), titleEl, statusEl));
+    card.giftBtn.addEventListener('click', () => mfGiftCard(card, mfAllCards(), titleEl, statusEl));
     wrap._mfCard = card;
     return card;
   }
@@ -1498,6 +1648,246 @@ function main() {
     } finally {
       window.confirm = realConfirm;
     }
+  }
+
+
+  /* Gift to main: the card's own Gift control (RCES keybindings:
+     div.deckcard-info-cardbuttons > a.button with text "Gift").
+     His swipe/tap is the restricted action. Mechanism, in order:
+     (1) inline gift form in the container -> fill recipient=main,
+         submit a copy of its fields (localid included) via fetch;
+     (2) Gift link -> fetch its target (manual, identified), parse the
+         gift form, fill recipient, submit;
+     (3) Gift button with no href -> click it and watch for a
+         recipient form to appear, fill + submit it.
+     Fee = junk value (noted on the stamp). No main / no control ->
+     message, card stays. Never auto-retried. */
+  function mfFindGiftControl(container) {
+    const els = Array.from(container.querySelectorAll(
+      '.deckcard-info-cardbuttons a.button, .deckcard-info-cardbuttons a, ' +
+      '.deckcard-info-cardbuttons button, a, button'));
+    return els.find(el => !el.closest('#mf-pack-cards .mf-card-actions')
+      && /^gift$/i.test((el.textContent || '').trim()))
+      || els.find(el => /gift/i.test((el.className || '') + ' ' + (el.id || ''))) || null;
+  }
+  async function mfGiftCard(card, cards, titleEl, statusEl) {
+    if (mfBusy || card.state !== 'open') return false;
+    if (!mainNation) {
+      statusEl.textContent = '⚠️ No main nation set — add it in the sheet Setup (or ⚙ here), then gift again.';
+      return false;
+    }
+    if (mfCanonNationName(targetNation) === mainNation) {
+      statusEl.textContent = 'Already on your main nation — no gift needed.';
+      return false;
+    }
+    mfSetBusy(cards, true);
+    statusEl.textContent = 'Gifting ' + card.info.name + ' to ' + mainNation.replace(/_/g, ' ') + '…';
+    const submitForm = async (form, baseUrl) => {
+      const url = mfIdentified(new URL(form.action || baseUrl, location.href).href);
+      const fields = mfAssembleGiftFields(form, mainNation);
+      const { status, text } = await mfSpacedFetch(url, {
+        method: form.method || 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams(fields).toString(),
+      });
+      return mfGiftResponseState(text, status);
+    };
+    try {
+      let state = null;
+      const inlineForm = mfExtractGiftForm(card.container.outerHTML || '');
+      const ctrl = mfFindGiftControl(card.container);
+      if (inlineForm && inlineForm.recipientField) {
+        state = await submitForm(inlineForm, location.href);
+      } else if (ctrl && ctrl.tagName === 'A' && ctrl.href
+        && !/^(javascript:|#)/.test(ctrl.getAttribute('href') || '')) {
+        const { status, text } = await mfSpacedFetch(mfIdentified(ctrl.href));
+        if (status >= 400) throw new Error('HTTP ' + status);
+        const form = mfExtractGiftForm(text);
+        if (!form) throw new Error('no gift form on the gift page');
+        state = await submitForm(form, ctrl.href);
+      } else if (ctrl) {
+        /* Click and watch for a recipient form/modal. */
+        ctrl.click();
+        const deadline = Date.now() + 4000;
+        while (Date.now() < deadline && !state) {
+          await mfSleep(200);
+          const forms = Array.from(document.querySelectorAll('form'))
+            .filter(f => !f.closest('#mf-pack-panel, #mf-settings, #mf-login'));
+          for (const f of forms) {
+            const parsed = mfExtractGiftForm(f.outerHTML || '');
+            if (parsed && parsed.recipientField) {
+              const input = f.querySelector('[name="' + parsed.recipientField + '"]');
+              if (input) input.value = mainNation;
+              state = await submitForm(parsed, location.href);
+              break;
+            }
+          }
+          if (!document.contains(card.container)) state = 'gifted';
+        }
+        if (!state) throw new Error('gift form never appeared');
+      } else {
+        statusEl.textContent = '⚠️ No gift control found on this card — card kept. Screenshot the card if Gift should be there.';
+        mfSetBusy(cards, false);
+        return false;
+      }
+      if (state === 'gifted') {
+        statusEl.textContent = '';
+        mfMarkCard(card, cards, titleEl, 'gifted',
+          'Gifted to ' + mainNation.replace(/_/g, ' '));
+        return true;
+      }
+      if (state === 'error') {
+        statusEl.textContent = '⚠️ Gift rejected for ' + card.info.name +
+          ' (stale localid / fee / recipient?) — nothing auto-retried, card kept.';
+        mfSetBusy(cards, false);
+        return false;
+      }
+      statusEl.textContent = '⚠️ Gift submitted for ' + card.info.name +
+        ' but result unclear — verify before retrying.';
+      mfMarkCard(card, cards, titleEl, 'pending', 'Gift submitted — verify');
+      return true;
+    } catch (e) {
+      statusEl.textContent = '⚠️ Gift failed for ' + card.info.name + ': ' + e.message + ' — card kept.';
+      mfSetBusy(cards, false);
+      return false;
+    }
+  }
+
+  /* ===== Tinder swipe deck =====
+     One card at a time (next peeking behind), sorted by value.
+     Cards START FLIPPED (face-down): tap flips face-up with a flip
+     animation (clicking the card's flip control on his tap if the
+     page needs it), value/bid hidden until then, swipes disabled
+     until flipped. Then: ← junk · ↑ gift to main · sell → (only
+     with a bid; else rubber-band "No bid") · ↓ keep. Buttons under
+     the card remain as fallback. */
+  let mfDeckCards = [], mfDeckIdx = 0;
+  function mfInitSwipeDeck(cards, panel, grid, titleEl, statusEl) {
+    mfDeckCards = cards; mfDeckIdx = 0;
+    grid.classList.add('mf-swipe-deck');
+    cards.forEach((card, i) => {
+      card.deckIndex = i;
+      mfAttachCardSwipe(card, cards, titleEl, statusEl);
+    });
+    mfSwipeShow(titleEl);
+  }
+  function mfSwipeShow(titleEl) {
+    mfDeckCards.forEach((card, i) => {
+      const rel = i - mfDeckIdx;
+      card.row.classList.toggle('mf-deck-current', rel === 0);
+      card.row.classList.toggle('mf-deck-next', rel === 1);
+      card.row.classList.toggle('mf-deck-hidden', rel < 0 || rel > 1);
+      if (rel === 0) { card.row.style.transform = ''; card.row.style.opacity = ''; }
+    });
+    if (titleEl) mfUpdatePackTitle(mfDeckCards, titleEl);
+  }
+  function mfSwipeAdvance(cards, titleEl, doneCard) {
+    const next = mfDeckNextIndex(cards.map(c => c.state), mfDeckIdx);
+    if (next >= 0) mfDeckIdx = next;
+    else mfDeckIdx = cards.length; /* pack done */
+    mfSwipeShow(titleEl);
+  }
+  function mfFlipCardUp(card, titleEl) {
+    if (card.flippedUp) return;
+    card.flippedUp = true;
+    card.row.classList.add('mf-flipping');
+    const control = mfFaceDownControl(card.container);
+    if (control) { try { control.click(); } catch (e) { /* display only */ } }
+    setTimeout(() => {
+      card.row.classList.remove('mf-facedown', 'mf-flipping');
+      card.row.querySelector('.mf-card-value').textContent =
+        card.info.value.label + (card.info.rarity ? ' · ' + card.info.rarity : '');
+      card.row.querySelector('.mf-card-name').textContent = card.info.name;
+      /* Flip may have revealed badge/MV: re-read info for sell label. */
+      const fresh = mfCardInfo(card.container);
+      card.badge = fresh.badge; card.info = fresh;
+      mfRenderSellButton(card);
+      if (titleEl) mfUpdatePackTitle(mfDeckCards, titleEl);
+    }, 320);
+  }
+  function mfAttachCardSwipe(card, cards, titleEl, statusEl) {
+    const el = card.row;
+    let start = null;
+    const stamps = {
+      junk: el.querySelector('.mf-stamp-junk'),
+      gift: el.querySelector('.mf-stamp-gift'),
+      sell: el.querySelector('.mf-stamp-sell'),
+      keep: el.querySelector('.mf-stamp-keep'),
+    };
+    if (stamps.gift) stamps.gift.textContent =
+      'GIFT → ' + (mainNation ? mainNation.replace(/_/g, ' ') : 'main') + ' (fee = junk value)';
+    const setStamps = (dx, dy) => {
+      const dir = mfSwipeDirection(dx * 2, dy * 2, 0); /* preview at half threshold */
+      const act = mfSwipeAction(dir);
+      for (const k of Object.keys(stamps)) {
+        if (!stamps[k]) continue;
+        let label = k.toUpperCase();
+        if (k === 'sell' && !mfSellButtonState(card.badge, !!card.auctionUrl).enabled) label = 'NO BID';
+        if (k !== 'gift') stamps[k].textContent = label;
+        stamps[k].style.opacity = act === k
+          ? String(Math.min(1, Math.max(Math.abs(dx), Math.abs(dy)) / MF_CARD_SWIPE_PX)) : '0';
+      }
+    };
+    const reset = () => {
+      el.style.transition = 'transform .25s ease';
+      el.style.transform = '';
+      setStamps(0, 0);
+      setTimeout(() => { el.style.transition = ''; }, 260);
+    };
+    el.addEventListener('pointerdown', (e) => {
+      if (mfBusy || card.state !== 'open' || card.deckIndex !== mfDeckIdx) return;
+      if (e.target.closest('.mf-card-actions button')) return;
+      start = { id: e.pointerId, x: e.clientX, y: e.clientY, t: Date.now() };
+      try { el.setPointerCapture(e.pointerId); } catch (err) { /* optional */ }
+    });
+    el.addEventListener('pointermove', (e) => {
+      if (!start || e.pointerId !== start.id) return;
+      const dx = e.clientX - start.x, dy = e.clientY - start.y;
+      if (!card.flippedUp) return; /* face-down: no drag, tap flips */
+      el.style.transform = 'translate(' + dx + 'px,' + dy + 'px) rotate(' + (dx / 18) + 'deg)';
+      setStamps(dx, dy);
+    });
+    el.addEventListener('pointerup', async (e) => {
+      if (!start || e.pointerId !== start.id) return;
+      const dx = e.clientX - start.x, dy = e.clientY - start.y, ms = Date.now() - start.t;
+      start = null;
+      if (mfBusy || card.state !== 'open') { reset(); return; }
+      /* Face-down: tap (or any first swipe attempt) flips it. */
+      if (!card.flippedUp) { mfFlipCardUp(card, titleEl); reset(); return; }
+      const dir = mfSwipeDirection(dx, dy, ms);
+      const act = mfSwipeAction(dir);
+      if (!act) { reset(); return; }
+      if (act === 'sell' && !mfSellButtonState(card.badge, !!card.auctionUrl).enabled) {
+        statusEl.textContent = 'No standing bid on ' + card.info.name + ' — swipe ← junk, ↑ gift, or ↓ keep.';
+        reset(); return;
+      }
+      /* Fly off in the swipe direction, then run the action; on
+         failure the card comes back (reset in mfSwipeShow / below). */
+      const fly = { left: 'translate(-120vw,0) rotate(-18deg)',
+        right: 'translate(120vw,0) rotate(18deg)',
+        up: 'translate(0,-120vh)', down: 'translate(0,60vh)' }[dir];
+      el.style.transition = 'transform .28s ease, opacity .28s ease';
+      el.style.transform = fly; el.style.opacity = '0';
+      setStamps(0, 0);
+      await mfSleep(290);
+      let ok = false;
+      if (act === 'junk') ok = await mfJunkCard(card, cards, titleEl, statusEl);
+      else if (act === 'gift') ok = await mfGiftCard(card, cards, titleEl, statusEl);
+      else if (act === 'keep') {
+        mfMarkCard(card, cards, titleEl, 'kept', 'Kept'); ok = true;
+      } else if (act === 'sell') {
+        /* Sell needs its price confirm: card returns behind the
+           confirm; cancel puts it back in the deck, done advances
+           (mfMarkCard -> mfSwipeAdvance). */
+        el.style.transition = ''; el.style.transform = ''; el.style.opacity = '';
+        await mfSellTap(card, cards, titleEl, statusEl);
+        return;
+      }
+      if (!ok && card.state === 'open') {
+        el.style.opacity = ''; reset(); mfSwipeShow(titleEl);
+      }
+    });
+    el.addEventListener('pointercancel', () => { start = null; reset(); });
   }
 
   /* Sell tap = preparation only: fetch the auction page FRESH for the
@@ -1720,7 +2110,7 @@ function main() {
   }
 
   function loadPrefs() {
-    let p = { inlinePacks: true };
+    let p = { inlinePacks: true, swipeDeck: true };
     try {
       const raw = gmGet('mf_prefs') || safeLs('mf_prefs');
       if (raw) p = Object.assign(p, JSON.parse(raw));
@@ -1753,6 +2143,12 @@ function main() {
       '<label style="display:flex;gap:10px;align-items:center;font-size:16px;color:#f2f4fa">' +
       '<input type="checkbox" id="mf-set-inline" style="width:26px;height:26px"> ' +
       'Open packs inline — one button clicks the page\'s open-pack button</label>' +
+      '<label style="display:flex;gap:10px;align-items:center;font-size:16px;color:#f2f4fa">' +
+      '<input type="checkbox" id="mf-set-swipe" style="width:26px;height:26px"> ' +
+      'Swipe deck — one card at a time (left junk, up gift to main, right sell)</label>' +
+      '<p>On (default): pack cards start face-down; tap a card to flip it, then swipe. ' +
+      'Off: all cards pre-flipped in a grid with Junk/Gift/Sell/Keep buttons. ' +
+      'The sheet Setup checkbox sends this preference and wins when present.</p>' +
       '<p>On: the big bottom-right button becomes 🎁 Open pack and literally clicks the page\'s own open-pack button (🎁 Go to deck first if that button is not on the current page) — no bottom-left button. Off = old route: bottom-left pack button clicks the deck page\'s open-pack button. ' +
       'The sheet\'s Setup checkbox sends this preference with each link and wins when present.</p>' +
       '<button type="button" id="mf-set-save" class="mf-btn mf-go">Save</button>' +
@@ -1763,6 +2159,7 @@ function main() {
     overlay.querySelector('#mf-set-shared').value = creds.shared || '';
     overlay.querySelector('#mf-set-over').value = overrideText;
     overlay.querySelector('#mf-set-inline').checked = inlinePacks;
+    overlay.querySelector('#mf-set-swipe').checked = swipeDeck;
     overlay.querySelector('#mf-set-close').addEventListener('click', () => overlay.remove());
     overlay.querySelector('#mf-set-save').addEventListener('click', () => {
       const overrides = {};
@@ -1770,7 +2167,8 @@ function main() {
         const i = line.indexOf(',');
         if (i > 0) overrides[line.slice(0, i).trim().toLowerCase().replace(/\s+/g, '_')] = line.slice(i + 1).trim();
       });
-      savePrefs({ inlinePacks: overlay.querySelector('#mf-set-inline').checked });
+      savePrefs({ inlinePacks: overlay.querySelector('#mf-set-inline').checked,
+        swipeDeck: overlay.querySelector('#mf-set-swipe').checked });
       saveCreds({
         main: overlay.querySelector('#mf-set-main').value.trim(),
         shared: overlay.querySelector('#mf-set-shared').value,
@@ -1877,6 +2275,33 @@ function main() {
       /* done: collapse the card away, keep the bar + note */
       .mf-card-done{opacity:.55}
       .mf-card-done .mf-card-slot{display:none}
+
+      .mf-card-actions .mf-gift{background:#7b4fd0;color:#fff}
+      /* Tinder swipe deck: one card at a time, next peeking behind */
+      #mf-pack-cards.mf-swipe-deck{display:grid;grid-template-columns:1fr}
+      #mf-pack-cards.mf-swipe-deck .mf-card-wrap{grid-area:1/1;position:relative;
+        touch-action:none;-webkit-user-select:none;user-select:none;
+        -webkit-touch-callout:none;will-change:transform}
+      #mf-pack-cards.mf-swipe-deck .mf-deck-next{transform:scale(.94) translateY(14px);
+        opacity:.55;pointer-events:none;z-index:0}
+      #mf-pack-cards.mf-swipe-deck .mf-deck-current{z-index:2}
+      #mf-pack-cards.mf-swipe-deck .mf-deck-hidden{display:none}
+      #mf-pack-cards.mf-swipe-deck .mf-card-done .mf-card-slot{display:flex}
+      .mf-stamp{position:absolute;z-index:5;top:18px;font-size:26px;font-weight:900;
+        letter-spacing:2px;padding:6px 14px;border:4px solid;border-radius:12px;
+        opacity:0;pointer-events:none;background:rgba(10,12,18,.55)}
+      .mf-stamp-junk{left:14px;color:#ff6b5e;border-color:#ff6b5e;transform:rotate(-12deg)}
+      .mf-stamp-sell{right:14px;color:#37c978;border-color:#37c978;transform:rotate(12deg)}
+      .mf-stamp-gift{left:50%;transform:translateX(-50%) rotate(-4deg);
+        color:#c39bff;border-color:#c39bff;font-size:19px;text-align:center}
+      .mf-stamp-keep{left:50%;top:auto;bottom:96px;transform:translateX(-50%);
+        color:#9aa4bd;border-color:#9aa4bd}
+      /* face-down: no spoiling — value/name/actions hidden until flip */
+      .mf-facedown .mf-card-actions{visibility:hidden}
+      .mf-facedown .mf-card-note{display:none}
+      .mf-flipping{animation:mf-flip .32s ease}
+      @keyframes mf-flip{0%{transform:rotateY(0)}50%{transform:rotateY(90deg) scale(.96)}
+        100%{transform:rotateY(0)}}
       #mf-confirm{position:fixed;z-index:99998;left:12px;right:12px;
         bottom:calc(232px + env(safe-area-inset-bottom));background:#1b2030;color:#f2f4fa;
         border:3px solid #37c978;border-radius:18px;padding:18px;text-align:center;

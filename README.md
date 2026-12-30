@@ -103,13 +103,24 @@ Two pieces:
      open-pack button (a dropped pack's left button reads
      **🎁 Pack — go to deck** when the button isn't on that page);
      right stays back-to-queue.
-   - **Pack processing (v2.4.0):** when the pack opens, the userscript
-     **pre-flips every card** (display only, staggered ~150ms — the same
-     thing community Auto Flip scripts do), hides the page chrome, and
-     moves the **actual cards on the page** to the top, **sorted by
-     value** (v2.11.0: highest first, value = the higher of the standing
-     bid and market value, shown as a label on each card), with our
-     **Junk / Sell / Keep buttons injected directly under each card**.
+   - **Pack processing — Tinder swipe deck (v2.12.0, default):** one
+     card at a time (next peeking behind), **sorted by value** highest
+     first (value = higher of standing bid and market value), progress
+     "Card 2/5". Cards **start flipped (face-down)** — tap a card to
+     flip it face-up with a flip animation (clicking its flip control
+     on your tap); value/bid stay hidden until flipped, and swipes
+     don't enable until then. Then swipe the card (it follows your
+     finger with JUNK/GIFT/SELL/KEEP stamps): **← junk** (no confirm),
+     **↑ gift to your main nation** (sheet Setup main nation, sent as
+     `mfmain`; fee = junk value; uses the card's own Gift control/form
+     with recipient filled in), **sell →** for the standing bid if the
+     bid badge shows one (else it rubber-bands back "No bid"; sell
+     still goes through the fresh price + localid confirm below),
+     **↓ keep**. Junk/Gift/Sell/Keep buttons under the card work as a
+     fallback. Errors return the card with a message; nothing
+     auto-retries. Toggle **"Swipe deck"** off in the sheet Setup or
+     userscript ⚙ for the grid: pre-flipped cards sorted by value
+     with **Junk / Gift / Sell / Keep buttons under each card**.
      (A scaled-down clone of the card face was tried in v2.10.0 and
      rendered black on the phone, so it's gone — these are the real
      card elements, moved not copied.) A small sticky status line at
@@ -141,7 +152,7 @@ Two pieces:
        **nothing is ever auto-retried** (an unclear result locks the
        card as "verify" rather than risking a double-sell).
      - **Keep** — marks the card done without junking/selling.
-     While one junk/sell is in flight, every other card's buttons are
+     While one junk/gift/sell is in flight, every other card's buttons are
      disabled (nothing simultaneous). When all cards are processed the
      status line says so and **⬅ Back to queue** (bottom-right, as always)
      returns. A plain deck listing (no pack just opened) is left alone.
