@@ -383,7 +383,7 @@ for (const frag of ['initPackProcessing', 'mfFaceDownControl', 'mf-pack-panel',
   'mfAssembleSellFields', '🗑 Junk', 'Sell @ ']) {
   assert(user.includes(frag), 'pack processing wiring: ' + frag);
 }
-assert(user.includes('@version      3.14.0'), 'userscript version bumped');
+assert(user.includes('@version      3.15.0'), 'userscript version bumped');
 
 /* bid badge labeling: NO automatic auction fetches (10/min rule).
    .deckcard-card-buyers is the pack-reveal badge community scripts read. */
@@ -408,13 +408,19 @@ assert.strictEqual(U.mfBidBadge(
 assert.strictEqual(U.mfBidBadge(
   [{ className: 'deckcard-junk-button', text: 'Junk bid' }]).kind, 'unknown',
   'junk button never counts as badge');
-/* sell pricing: AT THE BID PRICE with a bid (even if MV higher);
-   NO bid -> Junk */
+/* sell pricing: AT THE BID PRICE with a bid, but bid below MV NEVER
+   sells (blocked, not junk); NO bid -> Junk */
 let pr = U.mfSellPricing(2.00, { kind: 'amount', amount: 1.20 });
-assert.strictEqual(pr.price, 1.20, 'MV higher still asks the bid price');
-assert.strictEqual(pr.source, 'bid');
-assert(/bid price \(below MV/.test(pr.note), 'note says bid price below MV');
-assert.strictEqual(pr.label, 'Sell @ 1.20');
+assert.strictEqual(pr.canSell, false, 'bid below MV never sells');
+assert.strictEqual(pr.action, 'blocked');
+assert.strictEqual(pr.belowMv, true);
+assert.strictEqual(pr.price, null, 'no sell price when blocked');
+assert.strictEqual(pr.bid, 1.20);
+assert(/below MV/.test(pr.note), 'note says bid below MV');
+assert.strictEqual(pr.label, 'Bid < MV — no sell');
+pr = U.mfSellPricing(1.20, { kind: 'amount', amount: 1.20 });
+assert.strictEqual(pr.action, 'sell', 'bid equal to MV sells');
+assert.strictEqual(pr.price, 1.20);
 pr = U.mfSellPricing(0.50, { kind: 'amount', amount: 1.20 });
 assert.strictEqual(pr.price, 1.20, 'bid higher sells at bid');
 assert.strictEqual(pr.source, 'bid');
@@ -442,10 +448,21 @@ assert.strictEqual(pr.bid, null);
 pr = U.mfSellPricing(3.00, { kind: 'unknown' }, 4.50);
 assert.strictEqual(pr.price, 4.50, 'fresh bid is the price');
 pr = U.mfSellPricing(9.00, { kind: 'amount', amount: 9.99 }, 4.50);
-assert.strictEqual(pr.price, 4.50, 'fresh bid below MV still the price');
+assert.strictEqual(pr.action, 'blocked', 'fresh bid dropped below MV aborts');
+assert.strictEqual(pr.canSell, false);
+assert.strictEqual(pr.price, null);
+pr = U.mfSellPricing(4.50, { kind: 'amount', amount: 9.99 }, 4.50);
+assert.strictEqual(pr.price, 4.50, 'fresh bid equal to MV sells');
 pr = U.mfSellPricing(null, { kind: 'amount', amount: 1.20 }, null);
 assert.strictEqual(pr.action, 'junk', 'bid gone + no MV -> Junk');
-assert.strictEqual(U.mfSellButtonState({ kind: 'amount', amount: 1.2 }, true, 2).label, 'Sell @ 1.20', 'manual Sell label is bid price');
+const blockedBtn = U.mfSellButtonState({ kind: 'amount', amount: 1.2 }, true, 2);
+assert.strictEqual(blockedBtn.label, 'Bid < MV — no sell', 'manual Sell disabled label');
+assert.strictEqual(blockedBtn.enabled, false, 'manual Sell disabled when bid < MV');
+assert.strictEqual(blockedBtn.action, 'blocked', 'blocked is not junk');
+assert.strictEqual(U.mfSellButtonState({ kind: 'amount', amount: 1.2 }, true, 1.2).label,
+  'Sell @ 1.20', 'bid = MV manual Sell live');
+assert.strictEqual(U.mfSellButtonState({ kind: 'amount', amount: 1.2 }, true, null).label,
+  'Sell @ 1.20', 'no MV badge manual Sell live');
 assert.strictEqual(U.mfSellButtonState({ kind: 'unknown' }, true, null).label, '🗑 Junk');
 assert.strictEqual(U.mfSellButtonState({ kind: 'unknown' }, true, null).enabled, true,
   'Junk never locked');
@@ -466,7 +483,7 @@ console.log('test-queue.js: bid-badge assertions passed');
 console.log('test-queue.js: pack-processing assertions passed');
 
 /* ---- inline pack opening: toggle + literal real-button click ---- */
-assert(user.includes('@version      3.14.0'), 'userscript version bumped');
+assert(user.includes('@version      3.15.0'), 'userscript version bumped');
 /* no fetch-based opening left: no constructed open URL, no form copying,
    no retry ladder */
 for (const gone of ['mfInlineOpenUrl', 'mfPlainDeckUrl', 'mfExtractOpenPackAction',
@@ -862,8 +879,41 @@ for (const M of [H, U]) {
     'common under the gift line sells');
   const mvHigher = M.mfInlineSellDecision(
     { rarity: 'common', mv: 0.05, badge: badge(0.01) }, dflt);
-  assert.strictEqual(mvHigher.action, 'sell', 'value max(MV,bid) still under 1');
-  assert.strictEqual(mvHigher.price, 0.01, 'MV higher than bid still asks bid');
+  assert.strictEqual(mvHigher.action, 'skip', 'bid below MV never sells');
+  assert.strictEqual(mvHigher.reason, 'bid-below-mv');
+  /* bid<MV: gift rules first (value over threshold gifts), else skip */
+  assert.strictEqual(M.mfInlineSellDecision(
+    { rarity: 'epic', mv: 2.00, badge: badge(0.50) }, dflt).action, 'gift',
+    'bid<MV but value over gift threshold gifts');
+  assert.strictEqual(M.mfInlineSellDecision(
+    { rarity: 'legendary', mv: 0.50, badge: badge(0.10) }, dflt).action, 'gift',
+    'bid<MV legendary always gifts');
+  const belowSkip = M.mfInlineSellDecision(
+    { rarity: 'epic', mv: 0.80, badge: badge(0.50) }, dflt);
+  assert.strictEqual(belowSkip.action, 'skip', 'bid<MV under gift line skips');
+  assert.strictEqual(belowSkip.reason, 'bid-below-mv');
+  /* bid=MV sells, bid>MV sells, no MV sells — all at bid price */
+  const eqMv = M.mfInlineSellDecision(
+    { rarity: 'epic', mv: 0.80, badge: badge(0.80) }, dflt);
+  assert.strictEqual(eqMv.action, 'sell', 'bid equal MV sells');
+  assert.strictEqual(eqMv.price, 0.80);
+  assert.strictEqual(M.mfInlineSellDecision(
+    { rarity: 'epic', mv: 0.50, badge: badge(0.80) }, dflt).action, 'sell',
+    'bid above MV sells');
+  assert.strictEqual(M.mfInlineSellDecision(
+    { rarity: 'epic', mv: null, badge: badge(0.80) }, dflt).action, 'sell',
+    'no MV badge sells');
+  /* fresh-bid drop below MV (tap-1 recheck): decision flips to
+     gift/skip, never sell */
+  assert.strictEqual(M.mfInlineSellDecision(
+    { rarity: 'epic', mv: 0.80, badge: badge(0.90) }, dflt).action, 'sell',
+    'badge bid above MV would sell');
+  assert.strictEqual(M.mfInlineSellDecision(
+    { rarity: 'epic', mv: 0.80, badge: badge(0.70) }, dflt).reason,
+    'bid-below-mv', 'fresh bid below MV aborts to skip');
+  assert.strictEqual(M.mfInlineSellDecision(
+    { rarity: 'epic', mv: 2.00, badge: badge(1.50) }, dflt).action, 'gift',
+    'fresh bid below MV but over gift line gifts');
   /* over 1 gifts every rarity; exactly 1.00 sells if it has a bid */
   for (const k of M.MF_RARITIES) {
     assert.strictEqual(M.mfInlineSellDecision(

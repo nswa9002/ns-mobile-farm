@@ -66,7 +66,10 @@ swipe up on it.
      mode auto-flips all shown cards). Buttons above the
      card: Keep, Gift to
      main, and Sell — or Junk when the card has no bid. Sell is at
-     the standing bid price; tapping Sell fetches the current
+     the standing bid price, but **bid below MV never sells**: the
+     Sell button is disabled ("Bid < MV — no sell"; Keep/Gift still
+     work, and it is not junked). Bid equal to MV sells; no MV badge
+     sells. Tapping Sell fetches the current
      bid and `localid`, the same button becomes Confirm at that price,
      and only the Confirm tap submits. Junk and gift use the API
      (prepare/execute), with the page's junk button as fallback.
@@ -77,7 +80,11 @@ swipe up on it.
      by per-rarity knobs (Setup): sell on/off + minimum bid
      (default: any bid marker, sold at the bid price), gift on/off +
      "gift if value over" threshold, always-gift per rarity. Gift
-     beats sell. Two taps fire exactly one sale or gift: tap 1
+     beats sell. **Bid below MV never sells** — gift rules apply
+     first, otherwise the card is skipped (left in the deck); if the
+     fresh bid fetched on tap 1 has dropped below MV, the sale
+     aborts, nothing submits, and the card is re-evaluated for
+     gift/skip. Two taps fire exactly one sale or gift: tap 1
      fetches `localid`/prepares, tap 2 submits.
 
      Default gift knobs (value = max of market value and bid):
@@ -91,7 +98,7 @@ swipe up on it.
      | epic | 1.00 | no |
      | legendary | 1.00 | **yes** |
 
-     Exactly 1.00 does not gift — it sells if it has a bid. Saved
+     Exactly 1.00 does not gift — it sells if it has a bid at or above MV. Saved
      settings from the older defaults (gift at ≥ 2× junk value)
      migrate automatically: knobs you never changed take the new
      defaults, knobs you customized are kept. (A knob deliberately

@@ -104,7 +104,7 @@ Every issue, pack and login is your own gesture — nothing fires on its own.</d
   <p class="small">On (default): opening a pack feels like a power-pack app — burst, cards dealt
   <b>one at a time</b> (highest value first), <b>auto-flipped face-up</b> as shown
   (toggle below; tap flips too) with rarity glow,
-  then two options: <b>💎 Keep</b> or <b>Sell</b> at <b>the standing bid price</b> (the same Sell button becomes ✓ Confirm @ price; no bid badge = 🗑 Junk button; processed cards leave the list, next ready right away). Swipe left keep / right sell-or-junk, or
+  then two options: <b>💎 Keep</b> or <b>Sell</b> at <b>the standing bid price</b> (the same Sell button becomes ✓ Confirm @ price; <b>bid below MV never sells</b> — Sell is disabled "Bid &lt; MV — no sell", Keep/Gift instead; no bid badge = 🗑 Junk button; processed cards leave the list, next ready right away). Swipe left keep / right sell-or-junk, or
   use the buttons. Progress dots + running total, summary at the end. Off: all cards face-up in a
   grid with Keep/Sell buttons. Sent with every queue link (<code>mfSwipe</code>); the userscript ⚙
   has the same toggle, this sheet setting wins.</p>
@@ -130,9 +130,11 @@ Every issue, pack and login is your own gesture — nothing fires on its own.</d
   (left in the deck). Results come back in the return URL and show in the
   queue stats. Thresholds per rarity below (sent as <code>mfSellMode</code> +
   <code>mfSellCfg</code>; userscript ⚙ mirrors the toggle; whichever you changed most recently — sheet or ⚙ — wins and applies to <b>all puppets</b>. Toggling here auto-saves).
-  Default: sell any bid marker at the bid price; gift to main when the
-  card's value is <b>over 1.00</b> (exactly 1.00 sells), and legendaries
-  always gift (gift beats sell). "Gift if value over" and "Always gift"
+  Default: sell any bid marker at the bid price — but <b>bid below MV
+  never sells</b>: gift rules apply first, otherwise the card is skipped
+  (left in the deck). Bid equal to MV sells; no MV badge sells. Gift to
+  main when the card's value is <b>over 1.00</b> (exactly 1.00 sells if
+  bid &gt;= MV), and legendaries always gift (gift beats sell). "Gift if value over" and "Always gift"
   are per-rarity knobs below.</p>
   <div id="sellCfgBox" class="sellcfg"></div>
   <div class="row">
@@ -329,7 +331,8 @@ function appendItems(items,newItems){
 }
 /* ---- inline-sell mode config ----
    Per-rarity sell/gift knobs. Defaults (cfg v2): sell any bid marker
-   (sellMin 0) at the bid price; gift to main when value (max of MV
+   (sellMin 0) at the bid price, but never when bid < MV;
+   gift to main when value (max of MV
    and bid) is OVER the gift threshold — default 1.00 for every
    rarity, so exactly 1.00 does not gift — and legendaries always
    gift regardless of value. Gift takes precedence over sell.
@@ -392,9 +395,12 @@ function mfDecodeSellCfg(str){if(!str)return mfDefaultSellCfg();
 /* Decide one card in inline-sell mode from DOM badge data only.
    card: {rarity, mv, badge} or {rarity, mv, bid, hasBid}.
    Gift (enabled and always, or value OVER giftMin) beats sell.
-   Sell needs a bid marker and bid>=sellMin (presence-only bid can
-   only sell when sellMin is 0, since its price is unknown), and
-   sells AT THE BID PRICE, even when MV is higher. */
+   Bid below MV NEVER sells: gift rules first (above), else skip
+   (left in deck). Sell needs a bid marker, bid>=sellMin, and
+   bid>=MV when an MV badge is present (presence-only bid can only
+   sell when sellMin is 0, since its price is unknown; the fresh
+   fetch on tap 1 rechecks bid<MV before Confirm), and sells AT
+   THE BID PRICE. Equal bid = MV sells; no MV badge sells. */
 function mfInlineSellDecision(card,cfg){
   var c=card||{},rarity=mfCanonRarity(c.rarity);
   var mv=(c.mv!=null&&isFinite(c.mv)&&c.mv>0)?c.mv:null;
@@ -413,6 +419,8 @@ function mfInlineSellDecision(card,cfg){
     return Object.assign(base,{action:'gift',
       reason:rule.giftAlways?'gift-always':'gift-threshold'});
   if(!hasBid)return Object.assign(base,{action:'skip',reason:'no-bid'});
+  if(mv!=null&&bid!=null&&bid<mv)
+    return Object.assign(base,{action:'skip',reason:'bid-below-mv'});
   if(!rule.sellEnabled)return Object.assign(base,{action:'skip',reason:'sell-disabled'});
   if(rule.sellMin>0&&bid==null)
     return Object.assign(base,{action:'skip',reason:'bid-price-unknown'});
