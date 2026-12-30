@@ -114,11 +114,13 @@ Built to the NationStates script rules:
   gift) is initiated by your own tap — nothing auto-clicks, queues, or
   delays an action. Two taps per sale/gift in inline sell mode. The
   one display-only exception is auto-flip (toggleable, default on):
-  it forces each shown card face-up directly in the DOM/CSS
-  (face-down classes removed, flipper and front face turned to
-  rotateY(180deg) — the flipped end state — back face hidden) —
-  no clicks and no requests, so it cannot flip a card back down or
-  fire anything. A card you flipped back by hand is never
+  it sets each shown card face-up directly in the DOM. Real card
+  semantics: a div with classes `flipped ready` shows the card
+  back, `ready` alone shows the face — so auto-flip removes
+  `flipped`, ensures `ready`, and clears any inline styles an
+  earlier version forced, letting the page's own CSS render the
+  face. No clicks and no requests, so it cannot flip a card back
+  down or fire anything. A card you flipped back by hand is never
   re-flipped, and Keep/Sell/Gift buttons are never locked by flip
   state (values are read from the card before flipping). If a card
   still shows backwards, tap **i** and copy the diagnostics: the

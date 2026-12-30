@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         NS Mobile Farm
 // @namespace    ns-mobile-farm
-// @version      3.13.1
-// @description  Touch companion for the Mobile Farm tap-through sheet: ONE huge fixed right-side button (tap or swipe up) drives everything in inline mode — Next, log in, answer, open pack, back to queue. Pack opening feels like a power-pack app: burst, cards dealt one at a time, highest value first, auto-flipped face-up as shown (toggleable, rarity glow); KEEP or SELL never locked — values read from the card before flipping — sell at the standing bid price — the Sell button itself becomes Confirm — + localid, disabled with no MV/bid. Optional inline-sell mode: big bar two-tap sells/gifts pack cards by per-rarity thresholds (gift when value is over 1.00 by default, legendaries always gift, gift beats sell), results pass back to queue. Only acts on URLs carrying mobilefarm=1. Never auto-clicks a restricted action — every login/answer/open/sell is your gesture (card flips are display-only; auto-flip forces each shown card face-up in the DOM/CSS, display-only, no clicks or requests).
+// @version      3.14.0
+// @description  Touch companion for the Mobile Farm tap-through sheet: ONE huge fixed right-side button (tap or swipe up) drives everything in inline mode — Next, log in, answer, open pack, back to queue. Pack opening feels like a power-pack app: burst, cards dealt one at a time, highest value first, auto-flipped face-up as shown (toggleable, rarity glow); KEEP or SELL never locked — values read from the card before flipping — sell at the standing bid price — the Sell button itself becomes Confirm — + localid, disabled with no MV/bid. Optional inline-sell mode: big bar two-tap sells/gifts pack cards by per-rarity thresholds (gift when value is over 1.00 by default, legendaries always gift, gift beats sell), results pass back to queue. Only acts on URLs carrying mobilefarm=1. Never auto-clicks a restricted action — every login/answer/open/sell is your gesture (card flips are display-only; auto-flip removes the page's "flipped" class (flipped+ready = back showing; ready alone = face showing) in the DOM, display-only, no clicks or requests).
 // @match        https://www.nationstates.net/*
 // @grant        GM_getValue
 // @grant        GM_setValue
@@ -575,7 +575,19 @@ function mfAutoFlipDecision(o) {
    Descriptor: {tag, className, id, src, alt, transform, isContainer,
    hasOtherImg}. Returns {remove:[classes], add:[classes],
    style:{prop:value}, isBack, isFront, isFlipper}. */
-const MF_FACE_DOWN_CLASS = /(facedown|face-down|unflipped|cardback|card-back|backwards|back-facing)/;
+/* Real NationStates card semantics (observed on device): a div with
+   classes "flipped ready" shows the card BACK; "ready" alone shows
+   the face correctly. So face-up = REMOVE "flipped" and keep/ensure
+   "ready" — adding "flipped" (our earlier guess) is exactly wrong.
+   The page's own CSS does the rendering once the class is right, so
+   we set no transforms of our own; we only clear inline styles an
+   earlier version forced, which would fight the page CSS. */
+/* Exact state tokens only: structural classes like
+   deckcard-card-back are page markup and must stay. */
+const MF_FACE_DOWN_CLASS = /^(flipped|facedown|face-down|unflipped|backwards|back-facing)$/;
+const MF_FLIP_CLEAR_PROPS = ['transform', 'transform-style',
+  'backface-visibility', '-webkit-backface-visibility', 'visibility',
+  'opacity', 'display', 'pointer-events', 'animation', 'transition'];
 function mfFlipClassPlan(className) {
   const tokens = String(className || '').toLowerCase().split(/\s+/).filter(Boolean);
   const joined = tokens.join(' ');
@@ -585,72 +597,34 @@ function mfFlipClassPlan(className) {
     || tokens.includes('deckcard');
   const remove = tokens.filter(t => MF_FACE_DOWN_CLASS.test(t));
   const add = [];
-  if (remove.length || isFlipper || isFront) add.push('flipped', 'face-up');
+  /* Elements carrying the page's flip state (flipped and/or ready),
+     or a face-down marker we stripped, end up "ready" alone. */
+  if ((remove.length || tokens.includes('ready')) && !tokens.includes('ready')) {
+    add.push('ready');
+  }
   return { remove, add, isBack, isFront, isFlipper };
 }
 function mfFlipStylePlan(d) {
   const c = d || {};
   const plan = mfFlipClassPlan(c.className);
-  const style = {};
-  const backImg = String(c.tag || '').toUpperCase() === 'IMG'
-    && /(cardback|card-back|facedown|face-down)/i.test((c.src || '') + ' ' + (c.alt || ''));
-  const isBack = plan.isBack || backImg;
-  /* Standard card flip geometry: the inner flipper sits at
-     rotateY(0) showing the BACK face (rotateY(0), backface hidden);
-     flipped = flipper rotateY(180deg) revealing the FRONT face,
-     which is itself pre-rotated rotateY(180deg) with backface
-     hidden. Forcing anything to rotateY(0) therefore shows the
-     back — that was the bug: adding .flipped started the page
-     animation, then re-applying the plan un-rotated the flipper
-     back to 0 and the back stayed. The only element that belongs
-     at rotateY(0) is the back face itself. */
-  if (isBack) {
-    /* Hide the back face — unless it is a lone back image with no
-       other image to reveal (hiding it would blank the card). */
-    if (!(backImg && !c.hasOtherImg)) {
-      style.display = 'none'; style.visibility = 'hidden';
-      style.opacity = '0'; style['pointer-events'] = 'none';
-    }
-    style.transform = 'rotateY(0deg)';
-    style['backface-visibility'] = 'hidden';
-    style['-webkit-backface-visibility'] = 'hidden';
-    style.animation = 'none'; style.transition = 'none';
-  } else if (plan.isFront) {
-    style.transform = 'rotateY(180deg)';
-    style['backface-visibility'] = 'hidden';
-    style['-webkit-backface-visibility'] = 'hidden';
-    style.visibility = 'visible'; style.opacity = '1';
-    style.animation = 'none'; style.transition = 'none';
-  } else if (plan.isFlipper || c.containerIsFlipper) {
-    style.transform = 'rotateY(180deg)';
-    style['transform-style'] = 'preserve-3d';
-    style['backface-visibility'] = 'visible';
-    style['-webkit-backface-visibility'] = 'visible';
-    style.visibility = 'visible'; style.opacity = '1';
-    /* Instant end state: no page flip animation to fight or to
-       be caught mid-turn by a re-apply. */
-    style.animation = 'none'; style.transition = 'none';
-  } else if (c.isContainer) {
-    /* Outer perspective wrapper: never rotate it — rotating the
-       wrapper to 0 (or 180) mirrors/undoes the flipper inside. */
-    style.visibility = 'visible'; style.opacity = '1';
-  } else {
-    /* Unclassified element already turned by page CSS (rotateY /
-       matrix3d 180): it is a flipper or a front face in markup we
-       did not recognise, and both belong at 180 in the flipped
-       state. Mirrored scaleX(-1) is not flip geometry: clear it. */
-    const t = String(c.transform || '');
-    if ((/rotateY\(/.test(t) && !/rotateY\(\s*-?(0|360)(\.0+)?deg\s*\)/.test(t))
-        || /matrix3d\(\s*-1/.test(t)) {
-      style.transform = 'rotateY(180deg)';
-      style.animation = 'none'; style.transition = 'none';
-    } else if (/scaleX\(\s*-/.test(t) || /scale\(\s*-1/.test(t)) {
-      style.transform = 'none';
-      style.animation = 'none';
-    }
-  }
-  return { remove: plan.remove, add: plan.add, style,
-    isBack, isFront: plan.isFront, isFlipper: plan.isFlipper };
+  /* No forced styles: class fix only, plus clearing inline props an
+     earlier version may have set on this element. Only clear on
+     elements involved in the flip (state carriers, faces, flipper,
+     container) so unrelated inline styles are untouched. */
+  const involved = plan.remove.length > 0 || plan.add.length > 0
+    || String(c.className || '').toLowerCase().split(/\s+/).includes('ready')
+    || plan.isBack || plan.isFront || plan.isFlipper || c.isContainer;
+  return { remove: plan.remove, add: plan.add, style: {},
+    clear: involved ? MF_FLIP_CLEAR_PROPS.slice() : [],
+    isBack: plan.isBack, isFront: plan.isFront, isFlipper: plan.isFlipper };
+}
+/* Observer check (pure): does any of these class lists carry the
+   back-showing "flipped" token (or another face-down marker) again?
+   After mfApplyDomFlip none do, so re-applying cannot loop. */
+function mfFlipNeedsFix(classNames) {
+  return (classNames || []).some(cn =>
+    String(cn || '').toLowerCase().split(/\s+/)
+      .some(t => MF_FACE_DOWN_CLASS.test(t)));
 }
 function mfAutoFlipKey(info, index) {
   const i = info || {};
@@ -1006,7 +980,7 @@ if (typeof module !== 'undefined' && module.exports) {
     mfLooksLikeLogin,
     mfCardValue, mfSortCardsByValue, mfPickCardName,
     mfRarityTier, mfFlipTransition, mfAutoFlipDecision, mfAutoFlipKey,
-    mfFlipClassPlan, mfFlipStylePlan, mfPackSummary, mfSortCardsForReveal,
+    mfFlipClassPlan, mfFlipStylePlan, mfFlipNeedsFix, mfPackSummary, mfSortCardsForReveal,
     MF_CARD_SWIPE_PX, mfSwipeDirection, mfSwipeAction, mfIsTap,
     mfShouldProcessPack,
     mfDeckNextIndex, mfDeckProgress,
@@ -1812,6 +1786,9 @@ function main() {
       'button[class*="flip"], [class*="deckcard-flip"], [data-flip], ' +
       'button[class*="facedown"], button[class*="face-down"], [class*="card-back"]');
     if (control && control.tagName !== 'A') return control;
+    if (/(^|\s)flipped(\s|$)/.test(cls)) return container;
+    const flippedEl = container.querySelector('.flipped');
+    if (flippedEl) return flippedEl;
     if (/(facedown|face-down|unflipped|cardback)/.test(cls)) return container;
     const img = container.querySelector('img');
     if (img && /(cardback|card-back|facedown|face-down)/i.test((img.src || '') + ' ' + (img.alt || ''))) {
@@ -2238,7 +2215,7 @@ function main() {
      requests — display only. Keep/Sell never gated by flip state. */
   function mfCardSnapshot(container) {
     const els = [container].concat(Array.from(container.querySelectorAll('*'))
-      .filter(el => /(deckcard|flip|front|back|face)/i.test(
+      .filter(el => /(deckcard|flip|ready|front|back|face)/i.test(
         (el.className || '') + ' ' + (el.id || ''))).slice(0, 10));
     return els.map(el => {
       let cs = {};
@@ -2250,52 +2227,33 @@ function main() {
         + ' visibility=' + (cs.visibility || '?');
     }).join('\n');
   }
-  /* Apply the DOM flip plan to the container and everything inside:
-     strip face-down classes, add flipped/face-up, turn the flipper
-     and front face to rotateY(180deg) (the flipped end state —
-     rotateY(0) is the back), hide the back face — inline
-     !important so page CSS cannot win. Idempotent. */
+  /* Apply the DOM flip: remove "flipped" (back showing) and any
+     face-down markers, ensure "ready" (face showing) on the elements
+     that carry the page's flip state, and clear inline styles an
+     earlier version forced so the page's own ready-state CSS
+     renders the face. No transforms of our own. Idempotent. */
   function mfApplyDomFlip(container) {
     if (!container) return;
-    const imgs = container.querySelectorAll('img');
     const inner = Array.from(container.querySelectorAll('*')).slice(0, 120);
-    /* If faces exist but no recognised flipper element, the
-       container itself is the flipper. With only front/back images
-       (swap-by-class markup) nothing rotates: images toggle. */
-    let hasFlipper = false, hasFace = false;
-    for (const el of inner) {
-      const p = mfFlipClassPlan(el.className);
-      if (p.isFlipper) hasFlipper = true;
-      if (p.isFront || p.isBack) hasFace = true;
-    }
-    const containerIsFlipper = !hasFlipper && hasFace;
     for (const el of [container].concat(inner)) {
-      let transform = '';
-      try { transform = getComputedStyle(el).transform || ''; } catch (e) {}
-      if (transform === 'none') transform = el.style.transform || '';
       const plan = mfFlipStylePlan({ tag: el.tagName,
         className: el.className, id: el.id,
-        src: el.src || '', alt: el.alt || '', transform,
-        isContainer: el === container,
-        containerIsFlipper: el === container && containerIsFlipper,
-        hasOtherImg: imgs.length > 1 });
+        isContainer: el === container });
       for (const c of plan.remove) el.classList.remove(c);
       for (const c of plan.add) el.classList.add(c);
-      for (const prop of Object.keys(plan.style)) {
-        /* Skip no-op writes so the MutationObserver holding the
-           flip does not retrigger on our own styles. */
-        if (el.style.getPropertyValue(prop) === plan.style[prop]
-            && el.style.getPropertyPriority(prop) === 'important') continue;
-        try { el.style.setProperty(prop, plan.style[prop], 'important'); }
-        catch (e) {}
+      for (const prop of plan.clear) {
+        if (el.style.getPropertyValue(prop)) {
+          try { el.style.removeProperty(prop); } catch (e) {}
+        }
       }
     }
-    container.classList.add('mf-dom-faceup', 'flipped', 'face-up');
+    container.classList.remove('flipped', 'face-up');
+    container.classList.add('mf-dom-faceup');
     if (container.dataset) container.dataset.mfDomFaceup = '1';
   }
   /* Force face-up and hold it: if page JS re-renders or re-adds
-     face-down classes, re-apply. Observer ignores our own writes by
-     only reacting when a face-down signal reappears. */
+     "flipped", remove it again. Observer ignores our own writes by
+     only reacting when a back-showing marker reappears. */
   function mfForceFaceUp(card) {
     const first = !mfFlipDiag;
     const before = first ? mfCardSnapshot(card.container) : '';
@@ -2311,10 +2269,14 @@ function main() {
         /* Reverted = face-down class back, or our marker gone.
            Not mfFaceDownControl: the hidden back element stays in
            the DOM, so that would re-apply (and re-trigger) forever. */
-        const cls = ' ' + String(card.container.className || '').toLowerCase() + ' ';
-        const reverted = /(facedown|face-down|unflipped)/.test(cls)
-          || !card.container.classList.contains('mf-dom-faceup')
-          || !card.container.classList.contains('flipped');
+        /* Page re-added "flipped" (back showing) somewhere, or our
+           marker is gone: re-apply. After applying, no element
+           carries "flipped", so this cannot loop on our own writes. */
+        const classNames = [card.container.className].concat(
+          Array.from(card.container.querySelectorAll('*'))
+            .slice(0, 120).map(el => el.className));
+        const reverted = mfFlipNeedsFix(classNames)
+          || !card.container.classList.contains('mf-dom-faceup');
         if (reverted) mfApplyDomFlip(card.container);
       });
       try {
@@ -3456,28 +3418,9 @@ function main() {
       .mf-glow .mf-card-slot{box-shadow:0 0 34px 6px var(--mf-rarity),
         0 0 90px 18px color-mix(in srgb,var(--mf-rarity) 45%,transparent)}
       .mf-flipping .mf-card-slot{animation:mf-flip .38s ease}
-      /* DOM-forced face-up: backstop against page CSS re-hiding the
-         front or re-showing the back (inline !important does most).
-         Flipped geometry: flipper + front face at rotateY(180deg),
-         back face hidden — rotateY(0) is the back-showing state. */
-      .mf-dom-faceup .deckcard-container .deckcard,
-      .mf-dom-faceup .deckcard-container [class*="flipper"],
-      .mf-dom-faceup .deckcard-container [class*="flip-inner"],
-      .mf-dom-faceup .deckcard-container [class*="card-inner"]{
-        transform:rotateY(180deg)!important;
-        transform-style:preserve-3d!important;transition:none!important}
-      .mf-dom-faceup .deckcard-container [class*="card-back"],
-      .mf-dom-faceup .deckcard-container [class*="cardback"],
-      .mf-dom-faceup .deckcard-container [class*="back-face"],
-      .mf-dom-faceup .deckcard-container [class*="face-back"]{display:none!important}
-      .mf-dom-faceup .deckcard-container [class*="card-front"],
-      .mf-dom-faceup .deckcard-container [class*="cardfront"],
-      .mf-dom-faceup .deckcard-container [class*="front-face"],
-      .mf-dom-faceup .deckcard-container [class*="face-front"]{
-        visibility:visible!important;opacity:1!important;
-        transform:rotateY(180deg)!important;
-        backface-visibility:hidden!important;
-        -webkit-backface-visibility:hidden!important}
+      /* DOM face-up is a class fix only ("flipped ready" = back,
+         "ready" = face): no CSS backstop here, because forced
+         transforms/hiding fought the page's own ready-state CSS. */
       @keyframes mf-flip{0%{transform:rotateY(90deg) scale(.94)}100%{transform:rotateY(0) scale(1)}}
       /* holo shine sweep on reveal */
       .mf-card-shine{position:absolute;inset:0;z-index:3;pointer-events:none;opacity:0;

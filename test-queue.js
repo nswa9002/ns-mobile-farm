@@ -383,7 +383,7 @@ for (const frag of ['initPackProcessing', 'mfFaceDownControl', 'mf-pack-panel',
   'mfAssembleSellFields', '🗑 Junk', 'Sell @ ']) {
   assert(user.includes(frag), 'pack processing wiring: ' + frag);
 }
-assert(user.includes('@version      3.13.1'), 'userscript version bumped');
+assert(user.includes('@version      3.14.0'), 'userscript version bumped');
 
 /* bid badge labeling: NO automatic auction fetches (10/min rule).
    .deckcard-card-buyers is the pack-reveal badge community scripts read. */
@@ -466,7 +466,7 @@ console.log('test-queue.js: bid-badge assertions passed');
 console.log('test-queue.js: pack-processing assertions passed');
 
 /* ---- inline pack opening: toggle + literal real-button click ---- */
-assert(user.includes('@version      3.13.1'), 'userscript version bumped');
+assert(user.includes('@version      3.14.0'), 'userscript version bumped');
 /* no fetch-based opening left: no constructed open URL, no form copying,
    no retry ladder */
 for (const gone of ['mfInlineOpenUrl', 'mfPlainDeckUrl', 'mfExtractOpenPackAction',
@@ -1156,64 +1156,43 @@ console.log('test-queue.js: compact settings assertions passed');
   assert.strictEqual(U5.mfAutoFlipDecision(
     { enabled: true, state: 'open', flipState: 'faceup', attempted: false, faceDown: true }).flip,
     true, 'faceup state still DOM-forced once');
-  /* DOM flip plan: strip face-down classes, add flipped/face-up */
+  /* Real semantics: "flipped ready" = back showing, "ready" alone =
+     face showing. Face-up = remove flipped, ensure ready. */
+  assert.deepStrictEqual(U5.mfFlipClassPlan('flipped ready'),
+    { remove: ['flipped'], add: [],
+      isBack: false, isFront: false, isFlipper: false },
+    'flipped ready -> ready');
+  assert.deepStrictEqual(U5.mfFlipClassPlan('ready'),
+    { remove: [], add: [], isBack: false, isFront: false, isFlipper: false },
+    'ready alone unchanged');
+  assert.deepStrictEqual(U5.mfFlipClassPlan('flipped').remove, ['flipped']);
+  assert.deepStrictEqual(U5.mfFlipClassPlan('flipped').add, ['ready'],
+    'flipped without ready gains ready');
   assert.deepStrictEqual(U5.mfFlipClassPlan('deckcard-container facedown'),
-    { remove: ['facedown'], add: ['flipped', 'face-up'],
+    { remove: ['facedown'], add: ['ready'],
       isBack: false, isFront: false, isFlipper: false });
+  /* structural classes are page markup, never stripped */
+  assert.deepStrictEqual(U5.mfFlipClassPlan('deckcard-card-back').remove, []);
   assert.strictEqual(U5.mfFlipClassPlan('deckcard-card-back').isBack, true);
   assert.strictEqual(U5.mfFlipClassPlan('deckcard-card-front').isFront, true);
-  assert.strictEqual(U5.mfFlipClassPlan('deckcard').isFlipper, true);
-  /* Flipped geometry: flipper + front at rotateY(180deg), back
-     hidden at rotateY(0) — rotateY(0) on the flipper IS the
-     back-showing state (the v3.13.0 bug: animation played, back
-     stayed). Nothing but the back face may sit at 0. */
-  const backPlan = U5.mfFlipStylePlan({ tag: 'DIV', className: 'deckcard-card-back' });
-  assert.strictEqual(backPlan.style.display, 'none', 'back face hidden');
-  assert.strictEqual(backPlan.style.transform, 'rotateY(0deg)',
-    'back face is the only rotateY(0)');
-  assert.strictEqual(backPlan.style['backface-visibility'], 'hidden');
-  const frontPlan = U5.mfFlipStylePlan({ tag: 'DIV',
-    className: 'deckcard-card-front', transform: 'rotateY(180deg)' });
-  assert.strictEqual(frontPlan.style.transform, 'rotateY(180deg)',
-    'front face pre-rotated 180');
-  assert.strictEqual(frontPlan.style['backface-visibility'], 'hidden');
-  assert.strictEqual(frontPlan.style.visibility, 'visible');
-  assert.strictEqual(frontPlan.style.opacity, '1');
-  const flipPlan = U5.mfFlipStylePlan({ tag: 'DIV', className: 'deckcard',
-    transform: 'matrix3d(-1, 0, 0, 0, 0, 1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1)' });
-  assert.strictEqual(flipPlan.style.transform, 'rotateY(180deg)',
-    'flipper held at flipped 180, not un-rotated to the back');
-  assert.strictEqual(flipPlan.style['transform-style'], 'preserve-3d');
-  assert.strictEqual(flipPlan.style.transition, 'none',
-    'instant end state, no animation to catch mid-turn');
-  /* flipper starting face-down (no transform yet) still goes to 180 */
-  assert.strictEqual(U5.mfFlipStylePlan({ tag: 'DIV', className: 'deckcard' })
-    .style.transform, 'rotateY(180deg)');
-  /* container-as-flipper (faces but no inner flipper) goes to 180;
-     plain perspective wrapper is never rotated */
-  assert.strictEqual(U5.mfFlipStylePlan({ tag: 'DIV',
-    className: 'deckcard-container', isContainer: true,
-    containerIsFlipper: true }).style.transform, 'rotateY(180deg)');
-  assert.strictEqual(U5.mfFlipStylePlan({ tag: 'DIV',
-    className: 'deckcard-container', isContainer: true }).style.transform,
-    undefined, 'perspective wrapper not rotated');
-  /* unclassified turned element: 180 (flipper/front in unknown
-     markup), never un-rotated to the back */
-  assert.strictEqual(U5.mfFlipStylePlan({ tag: 'DIV', className: 'mystery',
-    transform: 'rotateY(180deg)' }).style.transform, 'rotateY(180deg)');
-  /* lone back image kept (nothing to reveal); with a front image, hidden */
-  assert.strictEqual(U5.mfFlipStylePlan({ tag: 'IMG', className: '',
-    src: '/images/cardback.png', hasOtherImg: false }).style.display,
-    undefined, 'lone back image not blanked');
-  assert.strictEqual(U5.mfFlipStylePlan({ tag: 'IMG', className: '',
-    src: '/images/cardback.png', hasOtherImg: true }).style.display,
-    'none', 'back image hidden when front image exists');
-  /* container forced visible; unrelated element untouched */
-  assert.strictEqual(U5.mfFlipStylePlan({ tag: 'DIV',
-    className: 'deckcard-container', isContainer: true }).style.visibility,
-    'visible');
+  /* No forced styles: class fix only + clear inline props an earlier
+     version set, on flip-involved elements only. */
+  const flipPlan = U5.mfFlipStylePlan({ tag: 'DIV', className: 'flipped ready' });
+  assert.deepStrictEqual(flipPlan.style, {}, 'no forced transforms');
+  assert(flipPlan.clear.includes('transform')
+    && flipPlan.clear.includes('visibility')
+    && flipPlan.clear.includes('display'),
+    'clears earlier forced inline styles');
   assert.deepStrictEqual(U5.mfFlipStylePlan({ tag: 'SPAN',
-    className: 'deckcard-card-mv' }).style, {}, 'info spans untouched');
+    className: 'deckcard-card-mv' }).clear, [], 'info spans untouched');
+  assert.deepStrictEqual(U5.mfFlipStylePlan({ tag: 'SPAN',
+    className: 'deckcard-card-mv' }).style, {});
+  /* observer: page re-adding flipped needs re-fix; ready alone and
+     structural back classes do not (no loop on our own writes) */
+  assert.strictEqual(U5.mfFlipNeedsFix(['flipped ready']), true);
+  assert.strictEqual(U5.mfFlipNeedsFix(['ready', 'deckcard-card-back']), false);
+  assert.strictEqual(U5.mfFlipNeedsFix(['ready']), false);
+  assert.strictEqual(U5.mfFlipNeedsFix([]), false);
   /* flipped back by hand / attempted before -> never re-flip */
   assert.strictEqual(U5.mfAutoFlipDecision(
     { enabled: true, state: 'open', flipState: 'facedown', attempted: true, faceDown: true }).reason,
@@ -1256,13 +1235,15 @@ console.log('test-queue.js: compact settings assertions passed');
     'mfAutoFlip=']) {
     assert(html.includes(frag), 'sheet auto-flip wiring: ' + frag);
   }
-  assert(!user.includes('.mf-dom-faceup .deckcard-container{transform:rotateY(0deg)'),
-    'CSS backstop must not un-rotate container to the back');
-  assert(user.includes('transform:rotateY(180deg)!important'),
-    'CSS backstop holds flipper/front at 180');
+  assert(!user.includes('rotateY(180deg)!important'),
+    'no forced rotateY CSS fighting page ready state');
+  assert(!user.includes("classList.add('mf-dom-faceup', 'flipped'"),
+    'never adds flipped (that shows the back)');
+  assert(user.includes("container.classList.remove('flipped', 'face-up')"),
+    'container flipped removed');
   for (const frag of ['mfAutoFlipDecision', 'mfScheduleAutoFlip', 'mfAutoFlipCards',
     'mfAutoFlippedIds', 'mf-set-autoflip', 'mfResolveAutoFlipSync',
-    'mfApplyDomFlip', 'mfForceFaceUp', 'mf-dom-faceup', 'MutationObserver',
+    'mfApplyDomFlip', 'mfForceFaceUp', 'mf-dom-faceup', 'MutationObserver', 'mfFlipNeedsFix',
     'flip diag (first card)',
     "'&mfAutoFlip=' + (autoFlip ? '1' : '0')", 'mfAutoFlipTs: String(autoFlipTs)',
     'auto-flip: ']) {
