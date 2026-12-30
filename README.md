@@ -1,5 +1,9 @@
 # NS Mobile Farm
 
+Clean NationStates-themed design: parchment and cream surfaces, deep navy
+with gold accents, serif headings, flat simple controls. Function first —
+one large fixed bottom bar drives the whole flow.
+
 A mobile (iPhone Safari) NationStates card-farming flow: a tap-through
 sheet that streams each puppet's exact unanswered issues and unopened
 packs into a queue (via the NationStates API), plus a companion
@@ -38,7 +42,7 @@ swipe up on it.
    the sheet's Setup — it auto-saves — or in ⚙; whichever you changed
    most recently wins and sticks across every puppet, login switch and
    back-to-queue. The queue header and the bottom bar both show
-   "💰 Inline sell ON — all puppets" while it's on. **Auto-flip cards**
+   "Inline sell ON — all puppets" while it's on. **Auto-flip cards**
    (default on) is the same kind of global setting: toggle it in the
    sheet's Setup (auto-saves) or in ⚙; newest change wins, all puppets.
    **Template none / ultra-light** (default off) is the same kind of
@@ -147,7 +151,7 @@ swipe up on it.
    the current session and overall (lifetime on this phone). The
    sheet shows session/overall totals, taps per puppet, taps per
    processed card, and the per-action breakdown (queue panel and
-   Setup); the bottom bar carries a small "👆 N session · M overall
+   Setup); the bottom bar carries a small "N session · M overall
    taps" line, and the **i** diagnostics list the breakdown.
    Building a queue starts a new session, as does 30 minutes without
    a tap; **Reset tap session** / **Reset overall tap stats** are in
@@ -156,7 +160,7 @@ swipe up on it.
    by session id so revisiting a return link never double-counts).
 7. **Bar lockout (request-only):** tapping or swiping the big bar
    does **not** lock it, and pages never arrive with a "Loading…"
-   lock. The bar locks (greyed "⏳ Working…") only once a request
+   lock. The bar locks (greyed "Working…") only once a request
    has actually been dispatched — a fetch sent (sell fetch/submit,
    API gift/junk prepare and execute each lock separately, with the
    bar unlocked in between), a form submit fired (login, issue
@@ -171,7 +175,7 @@ swipe up on it.
    lock and restores the actionable bar (captcha lock exempt; the
    **i** diagnostics count watchdog fires).
 8. **Captcha ("Paperwork Inspection"):** if NationStates interposes
-   a captcha page, the big bar locks as **🔒 Complete captcha
+   a captcha page, the big bar locks as **Complete captcha
    above** (greyed, taps do nothing) and the captcha is scrolled
    into view. Solve it yourself — the tool never solves or bypasses
    a captcha. Once solved (response token present, captcha checkbox

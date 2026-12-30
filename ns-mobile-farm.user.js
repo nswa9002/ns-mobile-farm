@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NS Mobile Farm
 // @namespace    ns-mobile-farm
-// @version      3.20.2
+// @version      3.21.0
 // @description  Touch companion for the Mobile Farm tap-through sheet: ONE huge fixed right-side button (tap or swipe up) drives everything in inline mode — Next, log in, answer, open pack, back to queue. Pack opening feels like a power-pack app: burst, cards dealt one at a time, highest value first, auto-flipped face-up as shown (toggleable, rarity glow); KEEP or SELL never locked — values read from the card before flipping — sell at the standing bid price only when bid >= MV (bid below MV never sells — gift rules or skip; manual Sell disabled) — the Sell button itself becomes Confirm — + localid, disabled with no MV/bid. Optional inline-sell mode: big bar two-tap sells and one-tap gifts pack cards by per-rarity thresholds (gift when value is over 1.00 by default, legendaries always gift, gift beats sell; bid below MV never sells), results pass back to queue. Captcha ("Paperwork Inspection") pages lock the big bar until you solve the captcha yourself, then the bar becomes Proceed and clicks the page's own Proceed control — never solved or bypassed for you. Tap stats count every action tap by type per session and overall (sheet panel + bar line). The big bar does NOT lock on tap or on page arrival/navigation; it locks only once a request has actually been dispatched (fetch sent, form submit fired, page ajax clicked) and unlocks immediately when that response returns or errors, with a 15s watchdog auto-release if a dispatched request never returns (captcha lock exempt); per-action spent flags prevent double-taps/double submits without a grey lockout. Skip-queue-between-puppets (default on): after a stop finishes the bar goes straight to the next puppet in the chain, Back to queue stays as the small escape; gift is API c=giftcard prepare+execute in one tap, no page form. Only acts on URLs carrying mobilefarm=1. Never auto-clicks a restricted action — every login/answer/open/sell is your gesture (card flips are display-only; auto-flip removes the page's "flipped" class (flipped+ready = back showing; ready alone = face showing) in the DOM, display-only, no clicks or requests).
 // @match        https://www.nationstates.net/*
 // @grant        GM_getValue
@@ -208,7 +208,7 @@ function mfSellPricing(mv, badge, freshBid) {
   return { canSell, action, price, source, mv: mvN, bid: bidN, hasBid,
     belowMv, note,
     label: belowMv ? 'Bid < MV — no sell'
-      : !hasBid ? '🗑 Junk'
+      : !hasBid ? 'Junk'
       : price != null ? 'Sell @ ' + mfFormatPrice(price) : 'Sell (has bid)' };
 }
 function mfSellButtonState(badge, hasAuctionUrl, mv) {
@@ -445,12 +445,12 @@ function mfOneButtonState(ctx) {
 function mfOneButtonLabel(state, nation) {
   const pretty = String(nation || '').replace(/_/g, ' ');
   switch (state) {
-    case 'login': return '👆 Log in as ' + pretty;
+    case 'login': return 'Log in as ' + pretty;
     case 'answer': return '▶ Answer (highlighted)';
-    case 'open-pack': return '🎁 Open pack';
-    case 'open-next-pack': return '🎁 Open next pack';
-    case 'opening': return '🎁 Opening…';
-    case 'go-to-deck': return '🎁 Go to deck';
+    case 'open-pack': return 'Open pack';
+    case 'open-next-pack': return 'Open next pack';
+    case 'opening': return 'Opening…';
+    case 'go-to-deck': return 'Go to deck';
     default: return '⬅ Back to queue';
   }
 }
@@ -602,16 +602,16 @@ function mfRarityTier(rarity, value) {
   const r = String(rarity || '').toLowerCase().replace(/[\s_]+/g, '-');
   const table = {
     'legendary': { key: 'legendary', label: 'LEGENDARY', celebration: 3, color: '#ffd23e' },
-    'epic': { key: 'epic', label: 'EPIC', celebration: 3, color: '#c39bff' },
-    'ultra-rare': { key: 'ultra-rare', label: 'ULTRA RARE', celebration: 2, color: '#ff8a5e' },
-    'rare': { key: 'rare', label: 'RARE', celebration: 2, color: '#5ec8ff' },
+    'epic': { key: 'epic', label: 'EPIC', celebration: 3, color: '#6b4e9e' },
+    'ultra-rare': { key: 'ultra-rare', label: 'ULTRA RARE', celebration: 2, color: '#b05a2a' },
+    'rare': { key: 'rare', label: 'RARE', celebration: 2, color: '#2c4470' },
     'uncommon': { key: 'uncommon', label: 'UNCOMMON', celebration: 1, color: '#7ee787' },
     'common': { key: 'common', label: 'COMMON', celebration: 0, color: '#9aa4bd' },
   };
   if (table[r]) return table[r];
   const v = value == null ? 0 : value;
-  if (v >= 10) return { key: 'epic', label: 'BIG PULL', celebration: 3, color: '#c39bff' };
-  if (v >= 2) return { key: 'rare', label: 'NICE PULL', celebration: 2, color: '#5ec8ff' };
+  if (v >= 10) return { key: 'epic', label: 'BIG PULL', celebration: 3, color: '#6b4e9e' };
+  if (v >= 2) return { key: 'rare', label: 'NICE PULL', celebration: 2, color: '#2c4470' };
   if (v >= 0.5) return { key: 'uncommon', label: '', celebration: 1, color: '#7ee787' };
   return { key: 'common', label: '', celebration: 0, color: '#9aa4bd' };
 }
@@ -845,10 +845,10 @@ function mfJunkRoute(hasPassword, cardId, season) {
 }
 function mfGiftButtonState(main, current) {
   const m = mfCanonNationName(main), c = mfCanonNationName(current);
-  if (!m) return { label: '🎁 Gift → main', enabled: false, reason: 'no-main' };
-  if (m === c) return { label: '🎁 Gift → ' + m.replace(/_/g, ' '),
+  if (!m) return { label: 'Gift → main', enabled: false, reason: 'no-main' };
+  if (m === c) return { label: 'Gift → ' + m.replace(/_/g, ' '),
     enabled: false, reason: 'already-main' };
-  return { label: '🎁 Gift → ' + m.replace(/_/g, ' '), enabled: true, reason: '' };
+  return { label: 'Gift → ' + m.replace(/_/g, ' '), enabled: true, reason: '' };
 }
 
 /* ---- inline-sell mode config ----
@@ -1546,8 +1546,8 @@ function main() {
     catch (e) { /* stats are a bonus; never block the flow */ }
   }
   function mfTapTagText() {
-    return (sellMode ? '💰 inline sell ON · ' : '')
-      + '👆 ' + mfTapTotal(tapState.session) + ' session · '
+    return (sellMode ? 'inline sell ON · ' : '')
+      + '' + mfTapTotal(tapState.session) + ' session · '
       + mfTapTotal(tapState.overall) + ' overall taps';
   }
   function mfTap(action, nation) {
@@ -1687,7 +1687,7 @@ function main() {
      triggered. */
   if (isDeck) {
     mfBranch = 'deck';
-    /* INLINE (one button): the fixed RIGHT button is 🎁 Open pack and
+    /* INLINE (one button): the fixed RIGHT button is Open pack and
        pressing it literally clicks the deck page's OWN open-pack
        button (scrolled into view + outlined so it is visible). The
        page then does whatever it does — navigate or reveal in place —
@@ -1719,7 +1719,7 @@ function main() {
       }
     } else if (openPack) {
       revealRealOpenButton(openPack.el);
-      showPack('🎁 Open pack', () => triggerOpenPack(openPack));
+      showPack('Open pack', () => triggerOpenPack(openPack));
       showPrimary('⬅ Back to queue', 'mf-back', backButton(returnUrl, itemId).fn);
     } else if (mfDeckIndicatesPacks(document.body && document.body.textContent)) {
       showNoOpenButton(targetNation);
@@ -1737,10 +1737,10 @@ function main() {
     mfBranch = isEnact ? 'enact' : 'loot';
     /* Issue answered. INLINE (one button): if a pack dropped and the
        page has its real open-pack button, the fixed RIGHT button is
-       🎁 Open pack and pressing it clicks that real button. If a pack
+       Open pack and pressing it clicks that real button. If a pack
        dropped but there's no real button on THIS page, the button is
-       🎁 Go to deck — the deck is where the real button lives, and
-       there the same spot becomes 🎁 Open pack. No left button; small
+       Go to deck — the deck is where the real button lives, and
+       there the same spot becomes Open pack. No left button; small
        top-left escape leaves without opening.
        NON-inline: left button goes to the deck / clicks the real
        button, right is back. */
@@ -1758,9 +1758,9 @@ function main() {
     } else if ((lootBtn || openPack) && targetNation) {
       if (openPack) {
         revealRealOpenButton(openPack.el);
-        showPack('🎁 Open pack', () => triggerOpenPack(openPack));
+        showPack('Open pack', () => triggerOpenPack(openPack));
       } else {
-        showPack('🎁 Pack — go to deck', () => { location.href = deckUrl(targetNation); });
+        showPack('Pack — go to deck', () => { location.href = deckUrl(targetNation); });
       }
       showPrimary('⬅ Back to queue', 'mf-back', backButton(returnUrl, itemId).fn);
     } else {
@@ -1949,7 +1949,7 @@ function main() {
       showPrimary(mfOneButtonLabel('opening'), 'mf-packgold', () => {},
         { locked: true });
     } else {
-      mfLockBar('🎁 Opening…');
+      mfLockBar('Opening…');
     }
     /* The real control is spent: no second direct tap on it while
        the reveal/navigation is in flight. */
@@ -1981,7 +1981,7 @@ function main() {
     restoreOpenButton(nation);
   }
 
-  /* Put the giant button back to 🎁 Open pack after a click that
+  /* Put the giant button back to Open pack after a click that
      didn't take (inline) or re-enable the left button (non-inline). */
   function restoreOpenButton(nation) {
     if (inlineEffective) {
@@ -1991,7 +1991,7 @@ function main() {
       showBackEscape();
     } else if (packBtn) {
       packBtn.disabled = false;
-      packBtn.textContent = '🎁 Open pack';
+      packBtn.textContent = 'Open pack';
     }
   }
 
@@ -2001,7 +2001,7 @@ function main() {
     try { sessionStorage.removeItem('mf_open_pending'); } catch (e) {}
     hidePack(); hideEscape();
     const panel = ensurePackPanel();
-    panel.querySelector('.mf-pack-title').textContent = '🎁 Pack opened';
+    panel.querySelector('.mf-pack-title').textContent = 'Pack opened';
     panel.querySelector('.mf-pack-status').textContent =
       'Inline packs are off, so no processing — cards are in the deck. ' +
       'Hit the bottom bar to move right on.';
@@ -2013,7 +2013,7 @@ function main() {
   function showNoOpenButton(nation, note) {
     const panel = ensurePackPanel();
     panel.querySelector('.mf-pack-title').textContent =
-      '🎁 No open-pack button on this page';
+      'No open-pack button on this page';
     panel.querySelector('.mf-pack-status').textContent =
       (note ? note + '. ' : '') +
       'The big button only ever clicks the page\'s own open-pack button, ' +
@@ -2026,7 +2026,7 @@ function main() {
     diagEl.innerHTML = '<pre class="mf-diag"></pre>' +
       '<div class="mf-diag-actions">' +
       '<button type="button" class="mf-secondary" id="mf-copy-diag">Copy diagnostics</button>' +
-      (isDeck ? '' : '<button type="button" class="mf-secondary" id="mf-deck-route">🎁 Go to deck</button>') +
+      (isDeck ? '' : '<button type="button" class="mf-secondary" id="mf-deck-route">Go to deck</button>') +
       '</div>';
     diagEl.querySelector('.mf-diag').textContent = diag.text;
     const deckBtn = diagEl.querySelector('#mf-deck-route');
@@ -2180,7 +2180,7 @@ function main() {
      nothing overlaps; extra body padding while it shows. Answer,
      Open pack, Sell, Gift, Back — the button never changes size
      between states.
-     Inline mode is ONE button: the bar itself becomes 🎁 Open pack.
+     Inline mode is ONE button: the bar itself becomes Open pack.
      Tap OR swipe up on either button fires it (see attachSwipe). */
   /* Swipe-up gesture, same rule as the sheet: deliberate upward swipe
      (>=48px, mostly vertical, within 1.2s) fires the same action as a tap;
@@ -2259,7 +2259,7 @@ function main() {
       mfLoginSubmit.disabled = false;
       mfLoginSubmit.classList.remove('mf-locked');
       mfLoginSubmit.textContent =
-        mfLoginSubmit.dataset.mfPrevLabel || '👆 Log in';
+        mfLoginSubmit.dataset.mfPrevLabel || 'Log in';
       mfBarLocked = false; mfClearLockWatchdog();
       return;
     }
@@ -2298,7 +2298,7 @@ function main() {
       }
       btn.disabled = true;
       btn.classList.add('mf-locked');
-      btn.textContent = label || '⏳ Working…';
+      btn.textContent = label || 'Working…';
       const tag = document.createElement('span');
       tag.className = 'mf-inlinesell-tag mf-tap-tag';
       tag.textContent = mfTapTagText();
@@ -2673,7 +2673,7 @@ function main() {
       solved: false, via: '',
     };
     const lockBar = () => {
-      const b = showPrimary('🔒 Complete captcha above',
+      const b = showPrimary('Complete captcha above',
         'mf-locked mf-captcha-locked', () => {}, { locked: true, noWatchdog: true });
       showBackEscape();
       return b;
@@ -2799,7 +2799,7 @@ function main() {
      (highest value first) and auto-flipped face-up as shown
      (toggleable; DOM/CSS forced face-up, display only, no clicks) with rarity glow; then two options —
      KEEP or SELL at the standing bid price; NO bid badge -> the
-     button is 🗑 Junk (page ajax junk, one tap). Bid/MV labels read
+     button is Junk (page ajax junk, one tap). Bid/MV labels read
      from DOM badges (no automatic
      fetches); Sell tap fetches fresh bid+localid and that same
      button becomes ✓ Confirm @ fresh bid price (Keep becomes
@@ -2881,7 +2881,7 @@ function main() {
 
     const panel = document.createElement('div');
     panel.id = 'mf-pack-panel';
-    panel.innerHTML = '<div class="mf-pack-title">🎁 Opening pack…</div>' +
+    panel.innerHTML = '<div class="mf-pack-title">Opening pack…</div>' +
       '<div class="mf-pack-dots"></div>' +
       '<div class="mf-pack-total"></div>' +
       '<div class="mf-pack-status"></div>' +
@@ -2916,7 +2916,7 @@ function main() {
       mfInitRevealDeck(cards, panel, grid, titleEl, statusEl);
       mfPackBurst(panel);
     } else {
-      titleEl.textContent = '🎁 Pack — keep or sell each card';
+      titleEl.textContent = 'Pack — keep or sell each card';
       mfUpdatePackTitle(cards, titleEl);
       /* Grid: every card is shown, so DOM-flip them all face-up. */
       if (autoFlip) mfAutoFlipCards(cards, titleEl, statusEl);
@@ -2925,7 +2925,7 @@ function main() {
         const seen = Array.from(new Set(cards.flatMap(c => c.info.badgeClasses)))
           .slice(0, 24);
         statusEl.textContent = 'No bid badge found on any card — buttons read ' +
-          '🗑 Junk. Card element classes seen: ' + (seen.join(', ') || '(none)') +
+          'Junk. Card element classes seen: ' + (seen.join(', ') || '(none)') +
           ' — screenshot this if a card actually has a bid.';
       }
     }
@@ -2938,7 +2938,7 @@ function main() {
     if (ultraLight) return; /* ultra-light: no burst/particles/vibrate */
     const burst = document.createElement('div');
     burst.className = 'mf-pack-burst';
-    burst.innerHTML = '<div class="mf-burst-pack">🎁</div>' +
+    burst.innerHTML = '<div class="mf-burst-pack"></div>' +
       '<div class="mf-burst-text">PACK OPENED</div>';
     panel.appendChild(burst);
     mfParticles(burst, 26, '#ffd23e');
@@ -3051,19 +3051,19 @@ function main() {
       }
       const sumEl = panel.querySelector('.mf-pack-summary');
       if (sumEl && !left) {
-        sumEl.innerHTML = '<div class="mf-summary-title">🎉 Pack complete</div>';
+        sumEl.innerHTML = '<div class="mf-summary-title">Pack complete</div>';
       }
     }
     if (swipeDeck && left) {
       const cur = cards.findIndex(c => c.state === 'open');
       const prog = mfDeckProgress(cards.map(c => c.state), cur);
       const curCard = cards[cur];
-      titleEl.textContent = '🎁 ' + prog.label
+      titleEl.textContent = '' + prog.label
         + (autoFlip ? ' — ← keep · sell →' : ' — tap to flip · ← keep · sell →');
     } else {
       titleEl.textContent = left
-        ? '🎁 Pack — ' + left + ' card' + (left === 1 ? '' : 's') + ' to process'
-        : '🎁 Pack done — bottom bar moves on';
+        ? 'Pack — ' + left + ' card' + (left === 1 ? '' : 's') + ' to process'
+        : 'Pack done — bottom bar moves on';
     }
     if (mfSellModeActive) return; /* sell-mode render owns the big bar */
     const nextCtrl = !left && targetNation && !openingBusy
@@ -3126,8 +3126,8 @@ function main() {
       '<div class="mf-card-value"></div>' +
       '<div class="mf-card-name"></div>' +
       '<div class="mf-card-actions">' +
-      '<button type="button" class="mf-keep">💎 Keep</button>' +
-      '<button type="button" class="mf-gift">🎁 Gift → main</button>' +
+      '<button type="button" class="mf-keep">Keep</button>' +
+      '<button type="button" class="mf-gift">Gift → main</button>' +
       '<button type="button" class="mf-sell">Sell</button>' +
       '</div>' +
       '<div class="mf-card-note"></div>' +
@@ -3209,10 +3209,10 @@ function main() {
       card.keepBtn.textContent = '✕ Cancel';
     } else if (card.sellPhase === 'fetching') {
       card.sellBtn.textContent = 'Fetching price…';
-      card.keepBtn.textContent = '💎 Keep';
+      card.keepBtn.textContent = 'Keep';
     } else {
       card.sellBtn.textContent = st.label;
-      card.keepBtn.textContent = '💎 Keep';
+      card.keepBtn.textContent = 'Keep';
     }
     card.sellBtn.classList.toggle('mf-confirming', confirming);
     card.keepBtn.classList.toggle('mf-canceling', confirming);
@@ -3238,7 +3238,7 @@ function main() {
     mfTap('keep');
     statusEl.textContent = '';
     mfVibrate(15);
-    mfMarkCard(card, cards, titleEl, 'kept', 'Kept 💎');
+    mfMarkCard(card, cards, titleEl, 'kept', 'Kept ');
     return true;
   }
 
@@ -3436,7 +3436,7 @@ function main() {
           const pr = mfSellPricing(card.info.mvNum, card.badge);
           stamps[k].textContent = card.confirm
             ? '✓ CONFIRM @ ' + mfFormatPrice(card.confirm.price)
-            : pr.action === 'junk' ? '🗑 JUNK'
+            : pr.action === 'junk' ? 'JUNK'
               : pr.action === 'blocked' ? 'BID < MV — NO SELL'
               : (pr.price != null ? 'SELL @ ' + mfFormatPrice(pr.price) : 'SELL');
         }
@@ -3483,7 +3483,7 @@ function main() {
       if (!act) { reset(); return; }
       if (act === 'sell' && !card.confirm
         && mfSellPricing(card.info.mvNum, card.badge).action === 'junk') {
-        /* No bid: swipe right junks (same as the 🗑 Junk button). */
+        /* No bid: swipe right junks (same as the Junk button). */
         el.style.transition = 'transform .3s ease, opacity .3s ease';
         el.style.transform = 'translate(120vw,6vh) rotate(18deg)';
         el.style.opacity = '0';
@@ -3631,16 +3631,16 @@ function main() {
     const hasPw = !!(creds.overrides[nation] || creds.shared);
     if (mfJunkRoute(hasPw, card.info.cardId, card.info.season) === 'api') {
       mfSetBusy(cards, true);
-      statusEl.textContent = '🗑 Junking ' + card.info.name + ' via API…';
+      statusEl.textContent = 'Junking ' + card.info.name + ' via API…';
       const r = await mfApiCardCommand('junkcard', card, {});
       if (r.ok) {
-        statusEl.textContent = '🗑 Junked ' + card.info.name + ' via API — next card ready.';
+        statusEl.textContent = 'Junked ' + card.info.name + ' via API — next card ready.';
         mfVibrate(20);
-        mfMarkCard(card, cards, titleEl, 'junked', 'Junked 🗑 (API)');
+        mfMarkCard(card, cards, titleEl, 'junked', 'Junked (API)');
         return true;
       }
       mfSetBusy(cards, false);
-      statusEl.textContent = '⚠️ API junk failed (' + r.message
+      statusEl.textContent = 'API junk failed (' + r.message
         + ') — falling back to page junk button…';
     }
     return mfPageJunkCard(card, cards, titleEl, statusEl);
@@ -3658,19 +3658,19 @@ function main() {
     }
     mfTap('gift');
     mfSetBusy(cards, true);
-    statusEl.textContent = '🎁 Gifting ' + card.info.name + ' to '
+    statusEl.textContent = 'Gifting ' + card.info.name + ' to '
       + mainNation.replace(/_/g, ' ') + '…';
     const r = await mfApiCardCommand('giftcard', card, { to: mainNation });
     if (r.ok) {
-      statusEl.textContent = '🎁 Gifted ' + card.info.name + ' to '
+      statusEl.textContent = 'Gifted ' + card.info.name + ' to '
         + mainNation.replace(/_/g, ' ') + ' — next card ready.';
       mfVibrate([25, 40, 25]);
       mfMarkCard(card, cards, titleEl, 'gifted',
-        'Gifted 🎁 → ' + mainNation.replace(/_/g, ' '));
+        'Gifted → ' + mainNation.replace(/_/g, ' '));
       return true;
     }
     mfSetBusy(cards, false);
-    statusEl.textContent = '⚠️ Gift failed (' + r.message
+    statusEl.textContent = 'Gift failed (' + r.message
       + ') — card stays, nothing auto-retried.';
     return false;
   }
@@ -3680,12 +3680,12 @@ function main() {
     const junkBtn = card.container.querySelector('.deckcard-junk-button')
       || card.info.junkBtn;
     if (!junkBtn) {
-      statusEl.textContent = '⚠️ No junk button found on ' + card.info.name +
+      statusEl.textContent = 'No junk button found on ' + card.info.name +
         ' — Keep it, or junk it on the deck page.';
       return false;
     }
     mfSetBusy(cards, true);
-    statusEl.textContent = '🗑 Junking ' + card.info.name + '…';
+    statusEl.textContent = 'Junking ' + card.info.name + '…';
     const before = {
       cls: card.container.className || '',
       text: (card.container.textContent || '').length,
@@ -3718,13 +3718,13 @@ function main() {
     window.confirm = origConfirm;
     mfUnlockBar(); /* ajax settled (or timed out): unlock now */
     if (done) {
-      statusEl.textContent = '🗑 Junked ' + card.info.name + ' — next card ready.';
+      statusEl.textContent = 'Junked ' + card.info.name + ' — next card ready.';
       mfVibrate(20);
-      mfMarkCard(card, cards, titleEl, 'junked', 'Junked 🗑');
+      mfMarkCard(card, cards, titleEl, 'junked', 'Junked ');
       return true;
     }
-    statusEl.textContent = '⚠️ Junk showed no change for ' + card.info.name +
-      ' — it may not have junked. Nothing auto-retried; tap 🗑 Junk again or Keep.';
+    statusEl.textContent = 'Junk showed no change for ' + card.info.name +
+      ' — it may not have junked. Nothing auto-retried; tap Junk again or Keep.';
     mfSetBusy(cards, false);
     return false;
   }
@@ -3732,7 +3732,7 @@ function main() {
   /* Sell tap = preparation only: fetch the auction page FRESH for the
      current bid + localid, price = the fresh bid price, then the SAME
      button becomes ✓ Confirm @ price (Keep becomes ✕ Cancel).
-     No bid badge -> 🗑 Junk instead (mfJunkCard). Bid below MV never
+     No bid badge -> Junk instead (mfJunkCard). Bid below MV never
      sells (button disabled; swipe guarded here too). Fresh bid gone ->
      button reverts to Junk; fresh bid below MV aborts with no Confirm.
      Submit only on Confirm, with that localid.
@@ -3762,7 +3762,7 @@ function main() {
       freshBid = mfHighestBidFromHtml(text);
       form = mfExtractSellForm(text);
     } catch (e) {
-      statusEl.textContent = '⚠️ Could not fetch auction page for ' + card.info.name +
+      statusEl.textContent = 'Could not fetch auction page for ' + card.info.name +
         ' (' + e.message + ') — tap Sell to re-fetch.';
       card.sellPhase = mfSellFlowTransition(card.sellPhase, 'fetch-failed');
       mfSetBusy(cards, false);
@@ -3776,19 +3776,19 @@ function main() {
     const pricing = mfSellPricing(card.info.mvNum, card.badge, freshBid);
     if (!pricing.canSell || pricing.price == null) {
       /* Fresh bid below MV: abort, nothing submits, no Confirm.
-         Bid vanished since the badge: button is now 🗑 Junk. */
+         Bid vanished since the badge: button is now Junk. */
       statusEl.textContent = pricing.belowMv
         ? 'Fresh bid ' + mfFormatPrice(pricing.bid) + ' is below MV '
           + mfFormatPrice(pricing.mv) + ' for ' + card.info.name
           + ' — sale aborted, nothing submitted. Keep or Gift instead.'
-        : 'Bid gone for ' + card.info.name + ' — tap 🗑 Junk or Keep.';
+        : 'Bid gone for ' + card.info.name + ' — tap Junk or Keep.';
       card.sellPhase = mfSellFlowTransition(card.sellPhase, 'fetch-failed');
       mfSetBusy(cards, false);
       mfRenderSellButton(card);
       return;
     }
     if (!form || !form.localid) {
-      statusEl.textContent = '⚠️ No sell form/localid found for ' + card.info.name +
+      statusEl.textContent = 'No sell form/localid found for ' + card.info.name +
         ' — tap Sell to re-fetch.';
       card.sellPhase = mfSellFlowTransition(card.sellPhase, 'fetch-failed');
       mfSetBusy(cards, false);
@@ -3841,7 +3841,7 @@ function main() {
         card.sellPhase = mfSellFlowTransition(card.sellPhase, 'submitted');
         card.sellPrice = price;
         if (state === 'sold') {
-          statusEl.textContent = '💰 Sold ' + card.info.name + ' @ ' + mfFormatPrice(price)
+          statusEl.textContent = 'Sold ' + card.info.name + ' @ ' + mfFormatPrice(price)
             + ' — next card ready.';
           mfVibrate([30, 40, 60]);
           mfMarkCard(card, cards, titleEl, 'sold', 'Sold @ ' + mfFormatPrice(price));
@@ -3850,7 +3850,7 @@ function main() {
             + pricing.note + '. Next card ready.';
           mfMarkCard(card, cards, titleEl, 'placed', 'Ask placed @ ' + mfFormatPrice(price));
         } else {
-          statusEl.textContent = '⚠️ Sell submitted but result unclear — verify on the card page before trying again.';
+          statusEl.textContent = 'Sell submitted but result unclear — verify on the card page before trying again.';
           mfMarkCard(card, cards, titleEl, 'pending', 'Sell submitted — verify');
         }
       } else {
@@ -3859,14 +3859,14 @@ function main() {
         card.confirm = null;
         card.noteEl.textContent = '';
         card.noteEl.classList.remove('mf-confirm-note');
-        statusEl.textContent = '⚠️ Sell rejected (stale localid / security). '
+        statusEl.textContent = 'Sell rejected (stale localid / security). '
           + 'Nothing auto-retried — tap Sell to re-fetch price + localid.';
         mfSetBusy(cards, false);
       }
     } catch (e) {
       card.submitting = false;
       card.sellPhase = mfSellFlowTransition(card.sellPhase, 'submitted');
-      statusEl.textContent = '⚠️ Sell submit failed (' + e.message
+      statusEl.textContent = 'Sell submit failed (' + e.message
         + ') — result unknown, verify before retrying. Nothing auto-retried.';
       mfMarkCard(card, cards, titleEl, 'pending', 'Sell unknown — verify');
     }
@@ -3958,7 +3958,7 @@ function main() {
       const manual = document.getElementById('mf-manual');
       if (manual) manual.style.display = 'none';
       const sum = mfPackTotals(st.cards);
-      st.titleEl.textContent = '🎉 Inline sell done';
+      st.titleEl.textContent = 'Inline sell done';
       st.statusEl.textContent = '';
       let nextCtrl = null;
       try {
@@ -3977,7 +3977,7 @@ function main() {
     mfSellModeShowCard(card);
     const d = st.decision;
     const left = st.cards.filter(c => c.state === 'open').length;
-    st.titleEl.textContent = '💰 Inline sell — ' + left + ' to go · '
+    st.titleEl.textContent = 'Inline sell — ' + left + ' to go · '
       + card.info.name + (card.info.rarity ? ' (' + card.info.rarity + ')' : '');
     if (st.phase === 'confirm-sell' && st.pending) {
       showPrimary('✓ Confirm sell @ ' + mfFormatPrice(st.pending.price),
@@ -3986,7 +3986,7 @@ function main() {
     } else if (st.phase === 'fetching' || st.phase === 'submitting') {
       /* Not locked yet: the request locks the bar when it is
          actually dispatched; mfBusy stops a double-tap meanwhile. */
-      showPrimary(st.phase === 'fetching' ? '⏳ Fetching…' : '⏳ Submitting…',
+      showPrimary(st.phase === 'fetching' ? 'Fetching…' : 'Submitting…',
         'mf-packgold', () => {}, { transient: true });
       showBackEscape();
     } else if (d.action === 'gift') {
@@ -4000,7 +4000,7 @@ function main() {
           + '. One tap gifts it via API (fee = junk value), no confirm.'
         : 'Gift rule hit but ' + (gs.reason === 'already-main'
           ? 'already on main' : 'no main set') + ' — Skip or Manual.';
-      showPrimary('🎁 Gift ' + card.info.name + ' → '
+      showPrimary('Gift ' + card.info.name + ' → '
         + (mainNation || 'main').replace(/_/g, ' '),
         'mf-packgold', () => mfSellModeTap());
       showEscape('Skip card', () => mfSellModeSkip());
@@ -4089,19 +4089,19 @@ function main() {
          this tap, no confirm step. Card stays shown until done. */
       mfTap('gift');
       st.phase = 'submitting'; mfSetBusy(st.cards, true);
-      st.statusEl.textContent = '🎁 Gifting ' + card.info.name + ' to '
+      st.statusEl.textContent = 'Gifting ' + card.info.name + ' to '
         + mainNation.replace(/_/g, ' ') + ' via API…';
       mfSellModeRender();
       const r = await mfApiCardCommand('giftcard', card, { to: mainNation });
       st.pending = null; st.phase = 'idle';
       if (r.ok) {
-        st.statusEl.textContent = '🎁 Gifted ' + card.info.name + ' ✓ to '
+        st.statusEl.textContent = 'Gifted ' + card.info.name + ' ✓ to '
           + mainNation.replace(/_/g, ' ') + ' — next.';
         mfVibrate([25, 40, 25]);
         mfMarkCard(card, st.cards, st.titleEl, 'gifted',
-          'Gifted 🎁 → ' + mainNation.replace(/_/g, ' '));
+          'Gifted → ' + mainNation.replace(/_/g, ' '));
       } else {
-        st.statusEl.textContent = '⚠️ Gift failed (' + r.message
+        st.statusEl.textContent = 'Gift failed (' + r.message
           + ') — card stays; tap to retry, Skip, or Manual. '
           + 'Nothing auto-retried.';
         mfSetBusy(st.cards, false); mfSellModeRender();
@@ -4119,7 +4119,7 @@ function main() {
       form = mfExtractSellForm(text);
     } catch (e) {
       mfSetBusy(st.cards, false); st.phase = 'idle';
-      st.statusEl.textContent = '⚠️ Fetch failed (' + e.message
+      st.statusEl.textContent = 'Fetch failed (' + e.message
         + ') — tap to re-fetch. Nothing auto-retried.';
       mfSellModeRender(); return;
     }
@@ -4146,7 +4146,7 @@ function main() {
     }
     if (!form || !form.localid) {
       st.phase = 'idle';
-      st.statusEl.textContent = '⚠️ No sell form/localid found — tap to re-fetch.';
+      st.statusEl.textContent = 'No sell form/localid found — tap to re-fetch.';
       mfSellModeRender(); return;
     }
     const pricing = mfSellPricing(card.info.mvNum, card.badge, freshBid);
@@ -4173,22 +4173,22 @@ function main() {
       if (state === 'sold' || state === 'placed' || state === 'unknown') {
         card.sellPrice = price;
         st.statusEl.textContent = state === 'sold'
-          ? '💰 Sold ' + card.info.name + ' @ ' + mfFormatPrice(price) + ' — next.'
+          ? 'Sold ' + card.info.name + ' @ ' + mfFormatPrice(price) + ' — next.'
           : state === 'placed'
             ? 'Ask placed @ ' + mfFormatPrice(price) + ' — ' + pricing.note
-            : '⚠️ Submitted, result unclear — verify on card page.';
+            : 'Submitted, result unclear — verify on card page.';
         mfMarkCard(card, st.cards, st.titleEl,
           state === 'sold' ? 'sold' : state,
           (state === 'sold' ? 'Sold @ ' : 'Ask @ ') + mfFormatPrice(price));
       } else {
-        st.statusEl.textContent = '⚠️ Sell rejected (stale localid/security) — '
+        st.statusEl.textContent = 'Sell rejected (stale localid/security) — '
           + 'tap to re-fetch. Nothing auto-retried.';
         mfSetBusy(st.cards, false); mfSellModeRender();
       }
     } catch (e) {
       card.submitting = false; st.pending = null; st.phase = 'idle';
       card.sellPrice = price;
-      st.statusEl.textContent = '⚠️ Submit failed (' + e.message
+      st.statusEl.textContent = 'Submit failed (' + e.message
         + ') — result unknown, verify. Nothing auto-retried.';
       mfMarkCard(card, st.cards, st.titleEl, 'pending', 'Sell unknown — verify');
     }
@@ -4201,7 +4201,7 @@ function main() {
     if (!panel) {
       panel = document.createElement('div');
       panel.id = 'mf-pack-panel';
-      panel.innerHTML = '<div class="mf-pack-title">🎁 Pack</div>' +
+      panel.innerHTML = '<div class="mf-pack-title">Pack</div>' +
         '<div class="mf-pack-status"></div><div class="mf-pack-diag"></div>';
       document.body.insertBefore(panel, document.body.firstChild);
       document.body.classList.add('mf-packmode');
@@ -4266,7 +4266,7 @@ function main() {
     submit.type = 'submit';
     submit.id = 'mf-primary';
     submit.className = 'mf-go';
-    submit.textContent = '👆 Log in as ' + nation.replace(/_/g, ' ');
+    submit.textContent = 'Log in as ' + nation.replace(/_/g, ' ');
     const tapTag = document.createElement('span');
     tapTag.className = 'mf-inlinesell-tag mf-tap-tag';
     tapTag.textContent = mfTapTagText();
@@ -4285,7 +4285,7 @@ function main() {
       mfArmLockWatchdog(false);
       submit.disabled = true;
       submit.classList.add('mf-locked');
-      submit.textContent = '⏳ Logging in…';
+      submit.textContent = 'Logging in…';
       const tag2 = document.createElement('span');
       tag2.className = 'mf-inlinesell-tag mf-tap-tag';
       tag2.textContent = mfTapTagText();
@@ -4443,7 +4443,7 @@ function main() {
         setTimeout(() => { overlay.remove(); location.reload(); }, 700);
       } catch (e) {
         saveBtn.textContent = 'Save failed \u2014 tap i for diagnostics';
-        saveBtn.style.background = '#e05252';
+        saveBtn.style.background = '#a33b3b';
       }
     });
   }
@@ -4489,116 +4489,116 @@ function main() {
         white-space:nowrap!important;overflow:hidden!important;text-overflow:ellipsis!important;
         -webkit-text-size-adjust:100%!important;text-size-adjust:100%!important;
         appearance:none!important;-webkit-appearance:none!important;
-        border:0!important;border-radius:22px!important;padding:12px 16px!important;
-        box-shadow:0 6px 24px rgba(0,0,0,.5);
+        border:2px solid #c9a227!important;border-radius:16px!important;padding:12px 16px!important;
+        box-shadow:0 2px 10px rgba(27,42,74,.25);
         touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;
         will-change:transform}
       #mf-primary{bottom:calc(12px + env(safe-area-inset-bottom))!important;
-        background:#37c978;color:#06240f}
+        background:#1b2a4a;color:#f7efdb}
       #mf-pack{bottom:calc(144px + env(safe-area-inset-bottom))!important;
-        background:#e0a02b;color:#2b1a02}
+        background:#c9a227;color:#2b2620}
       .mf-inlinesell-tag{display:block;font-size:14px;font-weight:700;opacity:.85;margin-top:2px}
       #mf-primary::after,#mf-pack::after{content:"tap or swipe ↑";display:block;margin-top:4px;
         font-size:15px;font-weight:600;opacity:.75}
       #mf-primary:active,#mf-pack:active{filter:brightness(1.25)}
       #mf-primary.mf-swiping,#mf-pack.mf-swiping{filter:brightness(1.3)}
-      #mf-primary.mf-back{background:#2b8fe0;color:#04182b}
-      #mf-primary.mf-go{background:#37c978;color:#06240f}
-      #mf-primary.mf-packgold{background:#e0a02b;color:#2b1a02}
-      #mf-primary.mf-locked{background:#4a4f5a;color:#d7dbe3;box-shadow:none;opacity:.92}
+      #mf-primary.mf-back{background:#2c4470;color:#f7efdb}
+      #mf-primary.mf-go{background:#1b2a4a;color:#f7efdb}
+      #mf-primary.mf-packgold{background:#c9a227;color:#2b2620}
+      #mf-primary.mf-locked{background:#8a8172;color:#fffaf0;box-shadow:none;opacity:.92}
       #mf-primary.mf-locked::after,#mf-pack.mf-locked::after{content:"locked — working…"}
       #mf-primary.mf-captcha-locked::after{content:"solve the captcha above — this unlocks"}
-      #mf-pack.mf-locked{background:#4a4f5a;color:#d7dbe3;box-shadow:none;opacity:.92}
-      html.mf-ultralight #mf-primary.mf-locked{background:#333842;color:#d7dbe3}
-      .mf-real-open{outline:5px solid #e0a02b!important;outline-offset:3px;
+      #mf-pack.mf-locked{background:#8a8172;color:#fffaf0;box-shadow:none;opacity:.92}
+      html.mf-ultralight #mf-primary.mf-locked{background:#8a8172;color:#fffaf0}
+      .mf-real-open{outline:5px solid #c9a227!important;outline-offset:3px;
         scroll-margin-top:40vh;scroll-margin-bottom:40vh;position:relative;z-index:1}
-      .mf-diag{white-space:pre-wrap;word-break:break-word;background:#0d1119;color:#ffd479;
+      .mf-diag{white-space:pre-wrap;word-break:break-word;background:#1b2a4a;color:#e8d9ae;
         border-radius:12px;padding:12px;font-size:13px;line-height:1.5;margin:10px 0}
       .mf-diag-actions{display:flex;gap:8px}
       .mf-secondary{flex:1;min-height:56px;font-size:16px;font-weight:700;border:0;
-        border-radius:12px;background:#2a3350;color:#f2f4fa;padding:12px}
+        border-radius:10px;background:#1b2a4a;color:#f7efdb;padding:12px}
       .mf-gear{position:fixed;z-index:99999;top:calc(10px + env(safe-area-inset-top));
         right:calc(10px + env(safe-area-inset-right));width:52px;height:52px;font-size:24px;
-        border:0;border-radius:14px;background:#2a3350;color:#f2f4fa}
-      #mf-login{position:fixed;inset:0;z-index:99998;background:rgba(16,19,26,.97);color:#f2f4fa;
+        border:1px solid #c9a227;border-radius:12px;background:#1b2a4a;color:#f7efdb}
+      #mf-login{position:fixed;inset:0;z-index:99998;background:rgba(241,232,210,.98);color:#1b2a4a;
         display:flex;flex-direction:column;justify-content:center;padding:24px 24px calc(156px + env(safe-area-inset-bottom));
         font-family:-apple-system,system-ui,sans-serif}
-      .mf-login-title{font-size:28px;font-weight:700;margin-bottom:20px;text-align:center}
-      .mf-auto{display:block;text-align:center;margin:12px;color:#9aa4bd}
+      .mf-login-title{font-family:Georgia,'Times New Roman',serif;font-size:28px;font-weight:700;margin-bottom:20px;text-align:center}
+      .mf-auto{display:block;text-align:center;margin:12px;color:#6f6455}
       .mf-diag{position:fixed;top:calc(64px + env(safe-area-inset-top));right:calc(10px + env(safe-area-inset-right));z-index:99999;width:40px;height:40px;border-radius:50%;border:0;background:rgba(20,30,45,.85);color:#fff;font-size:18px;font-style:italic}
-      .mf-diag-panel{position:fixed;top:calc(112px + env(safe-area-inset-top));right:calc(10px + env(safe-area-inset-right));z-index:99999;background:#101826;color:#e8f0fa;border-radius:14px;padding:14px;max-width:86vw;box-shadow:0 6px 24px rgba(0,0,0,.5)}
+      .mf-diag-panel{position:fixed;top:calc(112px + env(safe-area-inset-top));right:calc(10px + env(safe-area-inset-right));z-index:99999;background:#fffaf0;color:#2b2620;border:1px solid #d8c9a3;border-radius:12px;padding:14px;max-width:86vw;box-shadow:0 2px 10px rgba(27,42,74,.25)}
       .mf-diag-panel pre{margin:0 0 10px;font-size:14px;white-space:pre-wrap}
       .mf-diag-panel button{width:100%;min-height:48px;border-radius:10px;border:0;font-size:16px;font-weight:700}
       a.mf-escape{text-decoration:none}
       .mf-escape{position:fixed;top:calc(10px + env(safe-area-inset-top));left:calc(10px + env(safe-area-inset-left));z-index:99999;
-        background:#2a3350;color:#f2f4fa;border:0;border-radius:12px;padding:14px 16px;font-size:16px}
+        background:#1b2a4a;color:#f7efdb;border:1px solid #c9a227;border-radius:10px;padding:14px 16px;font-size:16px}
       /* compact dilemma: giant touch options, fluff hidden (CompactorRand, touch-sized) */
       body.mf-compact > *:not(#dilemma):not(#main):not(.mf-escape):not(#mf-primary):not(#mf-pack):not(.mf-gear){display:none!important}
       body.mf-compact .dilemmapaper,body.mf-compact .smalltext{display:none!important}
       body.mf-compact ol{list-style:none;padding:0;margin:0}
       body.mf-compact{padding-bottom:calc(156px + env(safe-area-inset-bottom))} body.mf-compact button.mf-option{display:block;width:100%;min-height:76px;font-size:20px;
         margin:12px 0;border-radius:16px;white-space:normal;text-align:left;padding:18px}
-      body.mf-compact button.mf-chosen{outline:4px solid #37c978;font-weight:700}
+      body.mf-compact button.mf-chosen{outline:4px solid #1b2a4a;font-weight:700}
       body.mf-compact button.mf-dismiss{opacity:.55;min-height:56px;width:100%;margin-top:24px;border-radius:12px}
       #mf-settings{position:fixed;inset:0;z-index:100000;background:rgba(0,0,0,.65);
         display:flex;align-items:center;justify-content:center;padding:10px;
         font-family:-apple-system,system-ui,sans-serif;box-sizing:border-box}
-      .mf-modal{background:#1b2030;color:#f2f4fa;border-radius:16px;width:100%;max-width:440px;
+      .mf-modal{background:#fffaf0;color:#2b2620;border:1px solid #d8c9a3;border-radius:12px;width:100%;max-width:440px;
         max-height:92dvh;display:flex;flex-direction:column;overflow:hidden;box-sizing:border-box}
       .mf-modal-head{position:sticky;top:0;display:flex;align-items:center;justify-content:space-between;
-        padding:10px 14px;background:#1b2030;border-bottom:1px solid #333c55;flex:0 0 auto}
-      .mf-modal-head h2{margin:0;font-size:19px}
+        padding:10px 14px;background:#fffaf0;border-bottom:1px solid #d8c9a3;flex:0 0 auto}
+      .mf-modal-head h2{margin:0;font-size:20px;font-family:Georgia,'Times New Roman',serif;color:#1b2a4a}
       #mf-set-x{width:44px;height:44px;min-height:44px;border:0;border-radius:12px;
-        background:#2a3350;color:#f2f4fa;font-size:18px}
+        background:#1b2a4a;color:#f7efdb;font-size:18px}
       .mf-modal-body{overflow-y:auto;-webkit-overflow-scrolling:touch;padding:6px 14px 10px}
-      .mf-modal label{display:block;margin:9px 0 3px;font-size:13px;color:#9aa4bd}
+      .mf-modal label{display:block;margin:9px 0 3px;font-size:13px;color:#6f6455}
       .mf-modal input,.mf-modal textarea{width:100%;font-size:16px;padding:10px;border-radius:10px;
-        border:1px solid #333c55;background:#121625;color:#f2f4fa;box-sizing:border-box}
+        border:1px solid #d8c9a3;background:#ffffff;color:#2b2620;box-sizing:border-box}
       .mf-modal label.mf-check{display:flex;gap:10px;align-items:center;min-height:44px;
-        margin:2px 0;font-size:15px;color:#f2f4fa}
+        margin:2px 0;font-size:15px;color:#2b2620}
       .mf-modal label.mf-check input{width:26px;height:26px;flex:0 0 auto}
-      .mf-note{font-size:12px;line-height:1.4;color:#9aa4bd;margin:8px 0 2px}
+      .mf-note{font-size:12px;line-height:1.4;color:#6f6455;margin:8px 0 2px}
       .mf-modal-foot{position:sticky;bottom:0;display:flex;gap:10px;flex:0 0 auto;
         padding:10px 14px calc(10px + env(safe-area-inset-bottom));
-        background:#1b2030;border-top:1px solid #333c55}
+        background:#fffaf0;border-top:1px solid #d8c9a3}
       .mf-modal .mf-btn{flex:1;min-height:52px;font-size:18px;font-weight:700;border:0;
-        border-radius:14px;background:#2a3350;color:#f2f4fa}
-      .mf-modal .mf-go{background:#37c978;color:#06240f}
+        border-radius:10px;background:#f7efdb;color:#1b2a4a;border:1px solid #d8c9a3}
+      .mf-modal .mf-go{background:#1b2a4a;color:#f7efdb}
       /* pack processing: power-pack stage, chrome minimized */
       body.mf-packmode #banner,body.mf-packmode #header,body.mf-packmode header,
       body.mf-packmode nav,body.mf-packmode .banner{display:none!important}
-      body.mf-packmode{padding-bottom:calc(156px + env(safe-area-inset-bottom));background:#0b0e16}
+      body.mf-packmode{padding-bottom:calc(156px + env(safe-area-inset-bottom));background:#f1e8d2}
       body.mf-packbtn-shown{padding-bottom:calc(288px + env(safe-area-inset-bottom))}
       .mf-original-hidden{display:none!important}
       #mf-pack-panel{position:sticky;top:calc(6px + env(safe-area-inset-top));z-index:99990;
         margin:calc(8px + env(safe-area-inset-top)) 8px 12px;overflow:hidden;
-        background:radial-gradient(120% 160% at 50% 0%,#26335c 0%,#141926 60%);
-        color:#f2f4fa;border-radius:18px;padding:14px;text-align:center;
-        font-family:-apple-system,system-ui,sans-serif;box-shadow:0 6px 24px rgba(0,0,0,.5)}
-      .mf-pack-title{font-size:23px;font-weight:900;margin-bottom:6px;letter-spacing:.3px}
+        background:#fffaf0;
+        color:#2b2620;border:1px solid #d8c9a3;border-radius:12px;padding:14px;text-align:center;
+        font-family:-apple-system,system-ui,sans-serif;box-shadow:0 2px 10px rgba(27,42,74,.25)}
+      .mf-pack-title{font-family:Georgia,'Times New Roman',serif;font-size:23px;font-weight:700;color:#1b2a4a;margin-bottom:6px;letter-spacing:.3px}
       .mf-pack-dots{display:flex;gap:8px;justify-content:center;margin:6px 0}
-      .mf-dot{width:12px;height:12px;border-radius:50%;background:#39466b;
+      .mf-dot{width:12px;height:12px;border-radius:50%;background:#d8c9a3;
         transition:transform .25s ease,background .25s ease}
-      .mf-dot-current{background:#ffd23e;transform:scale(1.45);
-        box-shadow:0 0 12px #ffd23e}
-      .mf-dot-done{background:#37c978}
-      .mf-pack-total{font-size:16px;font-weight:800;color:#7ee787;min-height:20px}
-      .mf-pack-status{font-size:16px;color:#ffd479;min-height:20px;margin:4px 0}
-      .mf-summary-title{font-size:26px;font-weight:900;margin-top:6px}
-      .mf-summary-line{font-size:17px;color:#cfe3ff;margin-top:4px;line-height:1.45}
+      .mf-dot-current{background:#b8860b;transform:scale(1.45);
+        box-shadow:none}
+      .mf-dot-done{background:#1b2a4a}
+      .mf-pack-total{font-size:16px;font-weight:800;color:#2e7d4f;min-height:20px}
+      .mf-pack-status{font-size:16px;color:#8a6408;min-height:20px;margin:4px 0}
+      .mf-summary-title{font-family:Georgia,'Times New Roman',serif;font-size:26px;font-weight:700;color:#1b2a4a;margin-top:6px}
+      .mf-summary-line{font-size:17px;color:#6f6455;margin-top:4px;line-height:1.45}
       /* pack burst overlay */
-      .mf-pack-burst{position:absolute;inset:0;z-index:6;display:flex;flex-direction:column;
+      .mf-pack-burst{display:none;position:absolute;inset:0;z-index:6;display:flex;flex-direction:column;
         align-items:center;justify-content:center;gap:4px;pointer-events:none;
-        background:radial-gradient(circle at 50% 45%,rgba(255,210,62,.5),rgba(20,25,38,.92) 65%);
+        background:#fffaf0;
         animation:mf-burst-in .35s ease}
       .mf-burst-pack{font-size:64px;animation:mf-burst-pop .5s ease}
-      .mf-burst-text{font-size:30px;font-weight:900;letter-spacing:3px;color:#ffd23e;
+      .mf-burst-text{font-size:30px;font-weight:900;letter-spacing:3px;color:#b8860b;
         text-shadow:0 0 24px rgba(255,210,62,.8)}
       .mf-burst-out{opacity:0;transition:opacity .35s ease}
       @keyframes mf-burst-in{from{opacity:0}to{opacity:1}}
       @keyframes mf-burst-pop{0%{transform:scale(.4) rotate(-10deg)}
         60%{transform:scale(1.25) rotate(6deg)}100%{transform:scale(1)}}
-      .mf-particles{position:absolute;left:50%;top:45%;width:0;height:0;
+      .mf-particles{display:none;position:absolute;left:50%;top:45%;width:0;height:0;
         pointer-events:none;z-index:7}
       .mf-particles span{position:absolute;width:9px;height:13px;border-radius:2px;
         animation:mf-particle 1.15s ease-out forwards}
@@ -4607,49 +4607,47 @@ function main() {
       #mf-pack-cards{display:grid;grid-template-columns:1fr;gap:14px;
         margin:0 8px 16px;padding-bottom:24px;font-family:-apple-system,system-ui,sans-serif}
       @media (min-width:640px){#mf-pack-cards{grid-template-columns:1fr 1fr}}
-      .mf-card-wrap{--mf-rarity:#9aa4bd;background:linear-gradient(180deg,#1a2138,#141926);
-        border-radius:18px;padding:12px;box-shadow:0 6px 24px rgba(0,0,0,.5);min-width:0}
-      .mf-card-value{font-size:18px;font-weight:900;color:#ffd479;
+      .mf-card-wrap{--mf-rarity:#6f6455;background:#fffaf0;border:1px solid #d8c9a3;
+        border-radius:12px;padding:12px;box-shadow:0 2px 10px rgba(27,42,74,.25);min-width:0}
+      .mf-card-value{font-size:18px;font-weight:900;color:#8a6408;
         text-align:center;margin-bottom:8px;min-height:22px}
       .mf-card-stage{position:relative;display:flex;justify-content:center;
         perspective:900px;min-height:180px}
       .mf-card-slot{display:flex;justify-content:center;overflow:hidden;
         border-radius:14px;transition:box-shadow .4s ease}
       .mf-card-slot .deckcard-container{max-width:100%}
-      .mf-glow .mf-card-slot{box-shadow:0 0 34px 6px var(--mf-rarity),
-        0 0 90px 18px color-mix(in srgb,var(--mf-rarity) 45%,transparent)}
+      .mf-glow .mf-card-slot{box-shadow:0 0 0 3px var(--mf-rarity)}
       .mf-flipping .mf-card-slot{animation:mf-flip .38s ease}
       /* DOM face-up is a class fix only ("flipped ready" = back,
          "ready" = face): no CSS backstop here, because forced
          transforms/hiding fought the page's own ready-state CSS. */
       @keyframes mf-flip{0%{transform:rotateY(90deg) scale(.94)}100%{transform:rotateY(0) scale(1)}}
       /* holo shine sweep on reveal */
-      .mf-card-shine{position:absolute;inset:0;z-index:3;pointer-events:none;opacity:0;
-        background:linear-gradient(115deg,transparent 30%,rgba(255,255,255,.55) 48%,
-        rgba(140,220,255,.35) 54%,transparent 72%);transform:translateX(-120%)}
+      .mf-card-shine{display:none;position:absolute;inset:0;z-index:3;pointer-events:none;opacity:0;
+        background:#1b2a4a;transform:translateX(-120%)}
       .mf-faceup .mf-card-shine{animation:mf-shine .9s ease .1s}
       @keyframes mf-shine{0%{opacity:0;transform:translateX(-120%)}
         25%{opacity:1}100%{opacity:0;transform:translateX(120%)}}
       #mf-pack-cards .deckcard-info-cardbuttons{display:none!important}
       .mf-card-bar{margin-top:10px}
       .mf-card-actions{margin:8px 0 10px}
-      .mf-card-actions .mf-gift{background:linear-gradient(180deg,#b07fe8,#7d4fc9);
-        color:#fff;box-shadow:0 6px 20px rgba(140,90,220,.45);font-size:20px}
-      .mf-card-name{font-size:19px;font-weight:800;color:#f2f4fa;text-align:center;
+      .mf-card-actions .mf-gift{background:#6b4e9e;
+        color:#fff;box-shadow:none;font-size:20px}
+      .mf-card-name{font-size:19px;font-weight:800;color:#2b2620;text-align:center;
         white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-      .mf-card-note{font-size:15px;color:#ffd479;min-height:19px;text-align:center}
+      .mf-card-note{font-size:15px;color:#8a6408;min-height:19px;text-align:center}
       .mf-card-actions{display:flex;gap:10px;margin-top:8px}
       .mf-card-actions button{flex:1;min-height:86px;font-size:22px;font-weight:900;
         border:0;border-radius:16px;padding:10px 4px;letter-spacing:.4px}
-      .mf-card-actions .mf-sell{background:linear-gradient(180deg,#4be38a,#25a85c);
-        color:#04180b;box-shadow:0 6px 20px rgba(55,201,120,.4)}
-      .mf-card-actions .mf-keep{background:linear-gradient(180deg,#3a4a7d,#27335c);
-        color:#eaf0ff;box-shadow:0 6px 20px rgba(58,74,125,.45)}
+      .mf-card-actions .mf-sell{background:#2e7d4f;
+        color:#fff;box-shadow:none}
+      .mf-card-actions .mf-keep{background:#1b2a4a;
+        color:#f7efdb;box-shadow:none}
       .mf-card-actions button:active{filter:brightness(1.25)}
       .mf-card-actions button:disabled{opacity:.35;box-shadow:none}
-      .mf-card-actions .mf-nobid{background:#2a3350;color:#9aa4bd}
-      .mf-card-actions .mf-junking{background:linear-gradient(180deg,#e05252,#b23a3a);
-        color:#fff;box-shadow:0 6px 20px rgba(224,82,82,.4)}
+      .mf-card-actions .mf-nobid{background:#f7efdb;color:#6f6455;border:1px solid #d8c9a3}
+      .mf-card-actions .mf-junking{background:#a33b3b;
+        color:#fff;box-shadow:none}
       .mf-card-done{opacity:.55}
       .mf-card-done .mf-card-slot{display:none}
       /* reveal deck: one card at a time, next peeking behind */
@@ -4667,21 +4665,21 @@ function main() {
         to{transform:translateY(0) scale(1);opacity:1}}
       .mf-stamp{position:absolute;z-index:5;top:16px;font-size:27px;font-weight:900;
         letter-spacing:2px;padding:6px 14px;border:4px solid;border-radius:12px;
-        opacity:0;pointer-events:none;background:rgba(10,12,18,.55)}
-      .mf-stamp-keep{left:14px;color:#8fb7ff;border-color:#8fb7ff;transform:rotate(-12deg)}
-      .mf-stamp-sell{right:14px;color:#37c978;border-color:#37c978;transform:rotate(12deg)}
-      .mf-stamp-gift{left:50%;margin-left:-52px;color:#c9a6ff;border-color:#c9a6ff}
+        opacity:0;pointer-events:none;background:rgba(255,250,240,.88)}
+      .mf-stamp-keep{left:14px;color:#2c4470;border-color:#2c4470;transform:rotate(-12deg)}
+      .mf-stamp-sell{right:14px;color:#1b2a4a;border-color:#1b2a4a;transform:rotate(12deg)}
+      .mf-stamp-gift{left:50%;margin-left:-52px;color:#6b4e9e;border-color:#6b4e9e}
       #mf-pack-cards.mf-sellmode .mf-card-actions{display:none!important}
       #mf-pack-cards.mf-sellmode .mf-card-wrap{grid-area:1/1}
       #mf-pack-cards.mf-sellmode{display:grid;grid-template-columns:1fr}
       #mf-pack-cards.mf-sellmode .mf-deck-hidden{display:none}
-      .mf-card-actions .mf-confirming{background:linear-gradient(180deg,#ffd23e,#e0a02b);
-        color:#2b1a02;box-shadow:0 6px 22px rgba(255,210,62,.55);
-        outline:3px solid #fff3c4;outline-offset:-3px}
-      .mf-card-actions .mf-canceling{background:linear-gradient(180deg,#5a2b3a,#40202c);
-        color:#ffd7de;box-shadow:0 6px 20px rgba(90,43,58,.5)}
-      .mf-card-note.mf-confirm-note{color:#ffe9a8;font-weight:700;
-        background:rgba(255,210,62,.12);border:1px solid rgba(255,210,62,.45);
+      .mf-card-actions .mf-confirming{background:#c9a227;
+        color:#2b2620;box-shadow:none;
+        outline:3px solid #c9a227;outline-offset:-3px}
+      .mf-card-actions .mf-canceling{background:#f3e2e2;
+        color:#a33b3b;box-shadow:none}
+      .mf-card-note.mf-confirm-note{color:#8a6408;font-weight:700;
+        background:#f7efdb;border:1px solid #c9a227;
         border-radius:10px;padding:8px;line-height:1.4}
       /* Template none / ultra-light: no images anywhere, no animation,
          gradients, shadows or shine — flat, fast. Card name/value/
@@ -4699,12 +4697,12 @@ function main() {
       html.mf-ultralight #mf-pack-panel,html.mf-ultralight .mf-card-wrap,
       html.mf-ultralight .mf-card-actions button,
       html.mf-ultralight #mf-primary,html.mf-ultralight #mf-pack{
-        background:#141926;border-radius:6px}
-      html.mf-ultralight .mf-card-actions .mf-sell{background:#37c978}
-      html.mf-ultralight .mf-card-actions .mf-keep{background:#27335c}
-      html.mf-ultralight .mf-card-actions .mf-gift{background:#7d4fc9}
+        background:#fffaf0;border-radius:6px}
+      html.mf-ultralight .mf-card-actions .mf-sell{background:#2e7d4f}
+      html.mf-ultralight .mf-card-actions .mf-keep{background:#1b2a4a}
+      html.mf-ultralight .mf-card-actions .mf-gift{background:#6b4e9e}
       html.mf-ultralight .mf-card-stage{min-height:0}
-      html.mf-ultralight .mf-glow .mf-card-slot{box-shadow:none!important}
+      html.mf-ultralight .mf-glow .mf-card-slot{box-shadow:0 0 0 3px var(--mf-rarity)}
     `;
     document.head.appendChild(style);
   }

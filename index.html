@@ -8,54 +8,74 @@
      extensions (the Userscripts app) do not run inside standalone
      home-screen web apps. -->
 <title>NS Mobile Farm</title>
-<!-- sheet v3.20.0 (tap stats) -->
+<!-- sheet v3.21.0 (NationStates theme) -->
 <style>
-  :root{--bg:#10131a;--card:#1b2030;--ink:#f2f4fa;--mut:#9aa4bd;--acc:#37c978;--acc2:#2b8fe0;--warn:#e0a02b;--bad:#e05252;
-    /* ==== SHARED BUTTON GEOMETRY — mirrored exactly in ns-mobile-farm.user.js ====
-       Primary (proceed): FULL-WIDTH bar across the bottom , 120px tall;
-       body padding reserves its height so it never covers content/Keep/Sell. */
+  /* NationStates theme: parchment, deep navy, gold. Simple and flat. */
+  :root{--bg:#f1e8d2;--card:#fffaf0;--ink:#2b2620;--mut:#6f6455;--navy:#1b2a4a;
+    --gold:#b8860b;--gold-soft:#c9a227;--line:#d8c9a3;--acc:#2e7d4f;--acc2:#1b2a4a;
+    --warn:#9a6a00;--bad:#a33b3b;
     --mf-btn-w:calc(100vw - 24px - env(safe-area-inset-left) - env(safe-area-inset-right));
     --mf-btn-h:120px;
     --mf-btn-bottom:calc(12px + env(safe-area-inset-bottom));
     --mf-btn-right:calc(12px + env(safe-area-inset-right));
     --mf-btn-left:calc(12px + env(safe-area-inset-left));}
   *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-  body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.45 -apple-system,system-ui,sans-serif;
-    padding:16px 16px calc(var(--mf-btn-h) + 56px)}
-  h1{font-size:24px;margin:4px 0 2px} .sub{color:var(--mut);font-size:14px;margin-bottom:16px}
-  .card{background:var(--card);border-radius:16px;padding:16px;margin-bottom:14px}
-  label{display:block;font-size:14px;color:var(--mut);margin:12px 0 4px}
-  input,textarea{width:100%;font-size:17px;padding:12px;border-radius:10px;border:1px solid #333c55;background:#121625;color:var(--ink)}
+  body{margin:0;background:var(--bg);color:var(--ink);
+    font:17px/1.5 -apple-system,system-ui,sans-serif;
+    padding:20px 16px calc(var(--mf-btn-h) + 56px)}
+  h1{font-family:Georgia,'Times New Roman',serif;font-size:30px;font-weight:700;
+    color:var(--navy);margin:0 0 4px;letter-spacing:.01em}
+  h1::after{content:"";display:block;width:64px;height:3px;background:var(--gold-soft);
+    margin-top:8px;border-radius:2px}
+  .sub{color:var(--mut);font-size:15px;margin:12px 0 18px;max-width:640px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;
+    padding:18px;margin-bottom:14px;box-shadow:0 1px 3px rgba(43,38,32,.08)}
+  .item{font-family:Georgia,'Times New Roman',serif;font-size:22px;font-weight:700;color:var(--navy)}
+  .item .type{text-transform:uppercase;letter-spacing:.08em;font-size:13px;color:var(--gold);
+    font-family:-apple-system,system-ui,sans-serif}
+  label{display:block;font-size:14px;font-weight:600;color:var(--navy);margin:14px 0 5px}
+  input,textarea{width:100%;font-size:17px;padding:12px;border-radius:8px;
+    border:1px solid var(--line);background:#fff;color:var(--ink)}
+  input:focus,textarea:focus{outline:2px solid var(--gold-soft);outline-offset:1px;border-color:var(--gold)}
+  input[type=checkbox]{accent-color:var(--navy)}
   textarea{min-height:150px;font-family:ui-monospace,monospace;font-size:15px}
-  button{font:inherit;border:0;border-radius:14px;padding:16px 18px;background:#2a3350;color:var(--ink);cursor:pointer}
-  button:active{filter:brightness(1.25)} button:disabled{opacity:.45}
+  button{font:inherit;font-weight:600;border:1px solid var(--line);border-radius:10px;
+    padding:15px 18px;background:#f7efdb;color:var(--navy);cursor:pointer}
+  button:active{filter:brightness(.96)} button:disabled{opacity:.45}
   .row{display:flex;gap:10px}.row>*{flex:1}
   .small{font-size:14px;color:var(--mut)} .warn{color:var(--warn)} .bad{color:var(--bad)}
-  .bar{height:14px;background:#262e47;border-radius:7px;overflow:hidden;margin:8px 0}
-  .bar>i{display:block;height:100%;background:var(--acc);width:0%}
-  .item{font-size:22px;font-weight:600}.item .type{text-transform:uppercase;letter-spacing:.08em;font-size:14px;color:var(--acc)}
+  .bar{height:10px;background:#e6dcc2;border-radius:5px;overflow:hidden;margin:8px 0}
+  .bar>i{display:block;height:100%;background:var(--gold-soft);width:0%}
   .hidden{display:none!important}
-  .sellcfg{display:grid;grid-template-columns:1.2fr .7fr .8fr .7fr .8fr .7fr;gap:6px;align-items:center;font-size:13px}
+  h2{font-family:Georgia,'Times New Roman',serif;font-size:18px;color:var(--navy);
+    margin:22px 0 2px;padding-top:16px;border-top:1px solid var(--line)}
+  #sellModeBadge{color:var(--navy)}
+  .sellcfg{display:grid;grid-template-columns:1.2fr .7fr .8fr .7fr .8fr .7fr;gap:6px;
+    align-items:center;font-size:13px;margin-top:10px}
   .sellcfg input{padding:8px;font-size:15px}
   .sellcfg input[type=checkbox]{width:24px;height:24px}
-  .sellcfg .hd{color:var(--mut);font-size:12px}
+  .sellcfg .hd{color:var(--mut);font-size:12px;font-weight:600}
   #log{white-space:pre-wrap;font-size:13px;color:var(--mut);max-height:180px;overflow:auto}
-  .stats{display:flex;gap:8px;flex-wrap:wrap}.stats div{background:#121625;border-radius:10px;padding:8px 12px;font-size:14px}
-  .tapstats{background:#121625;border-radius:12px;padding:12px;margin:10px 0;font-size:14px}
+  .stats{display:flex;gap:8px;flex-wrap:wrap}
+  .stats div{background:#f7efdb;border:1px solid var(--line);border-radius:8px;
+    padding:8px 12px;font-size:14px}
+  .tapstats{background:#f7efdb;border:1px solid var(--line);border-radius:10px;
+    padding:12px;margin:10px 0;font-size:14px}
   .tapstats table{width:100%;border-collapse:collapse;margin-top:8px}
-  .tapstats th,.tapstats td{padding:4px 6px;text-align:right;border-top:1px solid #262e47}
+  .tapstats th,.tapstats td{padding:5px 6px;text-align:right;border-top:1px solid var(--line)}
   .tapstats th:first-child,.tapstats td:first-child{text-align:left}
-  /* THE primary button: full-width bottom bar, always here. Proceed. */
+  /* Primary bar: full-width, fixed, same spot/size in every state. */
   #primary{position:fixed;z-index:99999;width:var(--mf-btn-w);height:var(--mf-btn-h);
     left:var(--mf-btn-left);right:var(--mf-btn-right);bottom:var(--mf-btn-bottom);
-    font-size:28px;font-weight:700;border-radius:22px;background:var(--acc);color:#06240f;
-    padding:12px 16px;box-shadow:0 6px 24px rgba(0,0,0,.5);
+    font-size:28px;font-weight:700;border-radius:16px;background:var(--navy);color:#f7efdb;
+    border:2px solid var(--gold-soft);padding:12px 16px;
+    box-shadow:0 4px 16px rgba(27,42,74,.35);
     touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;
     will-change:transform}
-  #primary::after{content:"tap or swipe ↑";display:block;margin-top:4px;
+  #primary::after{content:"tap or swipe \2191";display:block;margin-top:4px;
     font-size:15px;font-weight:600;opacity:.75}
-  #primary.mf-swiping{filter:brightness(1.3)}
-  #primary.blue{background:var(--acc2);color:#04182b}
+  #primary.mf-swiping{filter:brightness(1.2)}
+  #primary.blue{background:var(--navy);color:#f7efdb}
   /* Template none / ultra-light: no images, no decoration, flat + fast. */
   body.mf-ultralight img,body.mf-ultralight picture,body.mf-ultralight video,
   body.mf-ultralight canvas,body.mf-ultralight svg{display:none!important}
@@ -64,15 +84,12 @@
     background-image:none!important;text-shadow:none!important}
   body.mf-ultralight .card,body.mf-ultralight button,body.mf-ultralight input,
   body.mf-ultralight textarea{border-radius:4px}
-  /* Left mirror spot stays empty on the sheet. Inline mode (default) is
-     ONE button everywhere: the right button itself becomes 🎁 Open pack.
-     Only with inline off does a pack button appear bottom-left on NS. */
 </style>
 </head>
 <body>
 <h1>NS Mobile Farm</h1>
 <div id="standaloneWarn" class="card hidden" style="border:2px solid var(--warn)">
-  <div class="item">⚠️ Opened as a home-screen app — the userscript can't run here</div>
+  <div class="item">Opened as a home-screen app — the userscript can't run here</div>
   <p class="small" style="color:var(--ink)">This page is running in iOS standalone (home-screen app)
   mode, and Safari extensions like the Userscripts app <b>do not run</b> in that mode — so
   NationStates pages opened from here never get the giant buttons / login switching.</p>
@@ -84,12 +101,13 @@
 <div class="sub">Tap-through card farming. The huge bottom bar is always “proceed” — same spot on
 every screen, here and on NationStates. <b>Tap it, or swipe up on it</b> — either fires it.
 In inline mode that one button does everything in sequence — Next, log in, answer,
-<b>🎁 Open pack</b> when a pack is available, then straight to the next
+<b>Open pack</b> when a pack is available, then straight to the next
 puppet (skip-queue, default on) or back to queue. No second button to hunt for.
 Every issue, pack and login is your own gesture — nothing fires on its own.</div>
 
 <section id="setup" class="card">
   <div class="item">Setup</div>
+  <h2 style="border-top:0;padding-top:4px;margin-top:10px">Accounts</h2>
   <label for="main">Main nation (script identification)</label>
   <input id="main" autocomplete="off" autocapitalize="none" placeholder="your_main_nation">
   <label for="shared">Shared puppet password (for the API queue)</label>
@@ -97,16 +115,17 @@ Every issue, pack and login is your own gesture — nothing fires on its own.</d
   <label for="puppets">Puppets — one per line, optional <code>nation,password</code> override</label>
   <textarea id="puppets" autocapitalize="none" autocomplete="off" spellcheck="false"
     placeholder="puppet_one&#10;puppet_two,password&#10;puppet_three"></textarea>
-  <p class="small">🔒 Enter the password in <b>both</b> places: here, so this page can query the
+  <p class="small">Enter the password in <b>both</b> places: here, so this page can query the
   NationStates API for each puppet's exact issues + packs, and once in the companion userscript's
   ⚙ settings, so it can switch logins. In each place it's stored only on this phone and sent only
   to nationstates.net. There is no server.</p>
+  <h2>Modes</h2>
   <label style="display:flex;gap:10px;align-items:center;font-size:16px;color:var(--ink)">
     <input type="checkbox" id="inlinePacks" checked style="width:26px;height:26px">
     Open packs inline &amp; process — Keep or Sell each card</label>
   <p class="small">On (default): when a pack is available the big bottom bar itself
-  becomes <b>🎁 Open pack</b> — press it and it literally clicks the page's own open-pack button
-  (outlined on screen so you can see it; <b>🎁 Go to deck</b> first if that button isn't on the
+  becomes <b>Open pack</b> — press it and it literally clicks the page's own open-pack button
+  (outlined on screen so you can see it; <b>Go to deck</b> first if that button isn't on the
   current page), then the power-pack reveal, then the same button is back-to-queue. No bottom-left
   button. Off: a bottom-left pack button opens the pack and that's it — <b>no processing</b>,
   cards stay in the deck and the right button moves you right on to the queue. Sent with
@@ -118,7 +137,7 @@ Every issue, pack and login is your own gesture — nothing fires on its own.</d
   <p class="small">On (default): opening a pack feels like a power-pack app — burst, cards dealt
   <b>one at a time</b> (highest value first), <b>auto-flipped face-up</b> as shown
   (toggle below; tap flips too) with rarity glow,
-  then two options: <b>💎 Keep</b> or <b>Sell</b> at <b>the standing bid price</b> (the same Sell button becomes ✓ Confirm @ price; <b>bid below MV never sells</b> — Sell is disabled "Bid &lt; MV — no sell", Keep/Gift instead; no bid badge = 🗑 Junk button; processed cards leave the list, next ready right away). Swipe left keep / right sell-or-junk, or
+  then two options: <b>Keep</b> or <b>Sell</b> at <b>the standing bid price</b> (the same Sell button becomes ✓ Confirm @ price; <b>bid below MV never sells</b> — Sell is disabled "Bid &lt; MV — no sell", Keep/Gift instead; no bid badge = Junk button; processed cards leave the list, next ready right away). Swipe left keep / right sell-or-junk, or
   use the buttons. Progress dots + running total, summary at the end. Off: all cards face-up in a
   grid with Keep/Sell buttons. Sent with every queue link (<code>mfSwipe</code>); the userscript ⚙
   has the same toggle, this sheet setting wins.</p>
@@ -164,7 +183,7 @@ Every issue, pack and login is your own gesture — nothing fires on its own.</d
     <input type="checkbox" id="sellMode" style="width:26px;height:26px">
     Inline sell mode — big bar sells/gifts pack cards</label>
   <p class="small">Own mode, takes precedence over inline processing and
-  open-and-move-on. Flow: answer → 🎁 Open pack → the big bottom bar offers
+  open-and-move-on. Flow: answer → Open pack → the big bottom bar offers
   each actionable card (highest value first): <b>tap 1</b> fetches the
   localid, <b>tap 2</b> submits — two taps fire exactly one sale. A gift
   is <b>one tap</b>: the pulled card is shown, one tap gifts it via the API
@@ -179,7 +198,7 @@ Every issue, pack and login is your own gesture — nothing fires on its own.</d
   bid &gt;= MV), and legendaries always gift (gift beats sell). "Gift if value over" and "Always gift"
   are per-rarity knobs below.</p>
   <div id="sellCfgBox" class="sellcfg"></div>
-  <div class="item" style="margin-top:18px">👆 Tap stats</div>
+  <h2>Tap stats</h2>
   <p class="small">Every big-bar/action tap on NationStates is counted by type —
   this session and overall. Building a queue starts a new session; 30 minutes
   without a tap also rolls over to a new session. Overall is lifetime on this phone.</p>
@@ -197,7 +216,7 @@ Every issue, pack and login is your own gesture — nothing fires on its own.</d
   rest keep loading. Leaving for NationStates pauses loading; coming back resumes it automatically.
   If Safari blocks the API call (CORS), it falls back to links-only stops for the remaining
   puppets — each puppet's issues page + deck page, no counts.</p>
-  <p class="small">📱 Adding to Home Screen is fine — the icon opens in Safari, where the
+  <p class="small">Adding to Home Screen is fine — the icon opens in Safari, where the
   Userscripts extension runs. If you added an icon from an older version and NationStates pages
   show no giant buttons, delete that icon and re-add it from Safari (old icons open as a
   standalone app, where extensions don't run).</p>
@@ -234,7 +253,7 @@ Every issue, pack and login is your own gesture — nothing fires on its own.</d
   <p class="small">Links stream in as puppets are queried — start tapping right away; loading
   resumes automatically whenever you return to this page. The big bottom bar opens the
   item in this same tab. On NationStates the
-  companion userscript puts login / answer / 🎁 Open pack / next puppet in that exact same
+  companion userscript puts login / answer / Open pack / next puppet in that exact same
   spot — one button, in sequence (inline mode). Queue progress is saved on this phone, so
   leaving and coming back resumes.</p>
 </section>
@@ -820,7 +839,7 @@ function tapStatsHtml(){
   var rows=MF_TAP_ACTIONS.map(function(a){
     return '<tr><td>'+MF_TAP_LABELS[a]+'</td><td>'+tapStats.session.counts[a]
       +'</td><td>'+tapStats.overall.counts[a]+'</td></tr>';}).join('');
-  return '<div class="tapstats"><div>👆 Session taps: <b>'+s.total+'</b>'
+  return '<div class="tapstats"><div>Session taps: <b>'+s.total+'</b>'
     +' · Overall taps: <b>'+o.total+'</b></div>'
     +'<div class="small">Taps/puppet: session <b>'+fmtTapRatio(s.perPuppet)
     +'</b> ('+tapStats.session.puppets+' puppets) · overall <b>'
@@ -1049,7 +1068,7 @@ async function runBuildLoop(gen){
           /* Confirmed CORS: this origin cannot read api.cgi. Stream
              links-only stops for every puppet not yet loaded, and say so. */
           build.corsFallback=true;build.mode='links';
-          build.note='⚠️ Safari blocked the API call (CORS) — switched to '
+          build.note='Safari blocked the API call (CORS) — switched to '
             +'links-only stops for the remaining puppets. Exact counts need '
             +'the desktop gotIssues or a same-origin host.';
           persistQueue();render();
@@ -1132,9 +1151,9 @@ function render(){
     return;
   }
   $('setup').classList.add('hidden');$('queue').classList.remove('hidden');
-  $('sellModeBadge').textContent=(setup.sellMode?'💰 Inline sell ON — all puppets ':'')
+  $('sellModeBadge').textContent=(setup.sellMode?'Inline sell ON — all puppets ':'')
     +(setup.ultraLight?'⚡ Template none / ultra-light ON ':'')
-    +(setup.skipQueue!==false?'⏭ Skip queue ON':'');
+    +(setup.skipQueue!==false?'Skip queue ON':'');
   var total=queue.items.length, done=queue.items.filter(function(x){return x.status==='done';}).length;
   var skipped=queue.items.filter(function(x){return x.status==='skipped';}).length;
   var issuesLeft=queue.items.slice(queue.idx).filter(function(x){return x.type==='issue'||x.type==='issues-page';}).length;
@@ -1183,7 +1202,7 @@ function render(){
   $('pendingBox').classList.toggle('hidden',!pending);
   if(!cur&&buildActive()){
     /* caught up with what's loaded; more is streaming in (or paused) */
-    $('current').innerHTML='<div class="item">⏳ Loading…</div>'
+    $('current').innerHTML='<div class="item">Loading…</div>'
       +'<p class="small">'+queue.build.queried.length+'/'+queue.build.total
       +' puppets loaded, '+total+' items so far. '
       +(building?'Next links appear here as they land.'
@@ -1191,7 +1210,7 @@ function render(){
     if(building)setPrimary('Building…','blue',null,true);
     else setPrimary('Resume loading ▶','blue',maybeResumeBuild);
   }else if(!cur){
-    $('current').innerHTML='<div class="item">🎉 Queue finished</div><p class="small">Build a fresh queue when issues refill (~6h).</p>';
+    $('current').innerHTML='<div class="item">Queue finished</div><p class="small">Build a fresh queue when issues refill (~6h).</p>';
     setPrimary('Build fresh ▶','blue',function(){view='setup';fillSetup();render();});
   }else{
     var label={'issue':'Issue','pack':'Pack','issues-page':'Issues','deck':'Deck / packs'}[cur.type];
