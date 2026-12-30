@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         NS Mobile Farm
 // @namespace    mobilefarm.9003
-// @version      3.6.0
-// @description  Touch companion for the Mobile Farm tap-through sheet: ONE huge fixed right-side button (tap or swipe up) drives everything in inline mode — Next, log in, answer, open pack, back to queue. Pack opening feels like a power-pack app: burst, cards dealt face-down one at a time, tap to flip (rarity glow); KEEP or SELL never locked — values read from the card before flipping — sell at max(MV, standing bid) — the Sell button itself becomes Confirm — + localid, disabled with no MV/bid. Only acts on URLs carrying mobilefarm=1. Never auto-clicks a restricted action — every login/answer/open/sell is your gesture (card flips are display-only).
+// @version      3.7.0
+// @description  Touch companion for the Mobile Farm tap-through sheet: ONE huge fixed right-side button (tap or swipe up) drives everything in inline mode — Next, log in, answer, open pack, back to queue. Pack opening feels like a power-pack app: burst, cards dealt face-down one at a time, highest value first, tap to flip (rarity glow); KEEP or SELL never locked — values read from the card before flipping — sell at max(MV, standing bid) — the Sell button itself becomes Confirm — + localid, disabled with no MV/bid. Only acts on URLs carrying mobilefarm=1. Never auto-clicks a restricted action — every login/answer/open/sell is your gesture (card flips are display-only).
 // @match        https://www.nationstates.net/*
 // @grant        GM_getValue
 // @grant        GM_setValue
@@ -594,15 +594,11 @@ function mfPackSummary(cards) {
     pending: pending.length, gifted: gifted.length, soldTotal, keptValue, best,
     label: parts.join(' · ') };
 }
-/* Reveal order: cheapest first, best card last (power-pack climax).
-   Unknown value counts as 0. Items: {value, index}. New array. */
+/* Reveal order (v3.7.0, Jeremy): highest value first, same as grid.
+   Value = max(bid badge, MV); unknown value last; bid-bearing ahead
+   of bidless on ties; stable original pack order. New array. */
 function mfSortCardsForReveal(items) {
-  return (items || []).slice().sort((a, b) => {
-    const av = a.value == null ? 0 : a.value;
-    const bv = b.value == null ? 0 : b.value;
-    if (av !== bv) return av - bv;
-    return (a.index || 0) - (b.index || 0);
-  });
+  return mfSortCardsByValue(items);
 }
 
 /* ---- power-pack reveal deck (pure, unit-tested) ----
@@ -1335,7 +1331,7 @@ function main() {
 
   /* ================= pack processing (power-pack overhaul) =====
      After a pack opens: burst, then cards dealt one at a time
-     FACE-DOWN (cheapest first, best last). Tap flips (real flip
+     FACE-DOWN (highest value first). Tap flips (real flip
      control, display only) with rarity glow; then two options —
      KEEP or SELL at max(MV, standing bid); NO bid badge -> the
      button is 🗑 Junk (page ajax junk, one tap). Bid/MV labels read
@@ -1436,7 +1432,7 @@ function main() {
     }
 
     /* The REAL cards, moved (not cloned — cloning rendered black).
-       Reveal order is cheapest first, best last; grid is value-desc.
+       Reveal and grid both sort highest value first (v3.7.0).
        Values come from DOM badges only — no automatic fetches. */
     hidePack(); /* no opening another pack mid-processing (sequential) */
     const grid = document.createElement('div');
@@ -1758,7 +1754,7 @@ function main() {
   }
 
   /* ===== power-pack reveal deck =====
-     One card at a time, dealt face-down (cheapest first, best last),
+     One card at a time, dealt face-down (highest value first),
      next peeking behind. Tap flips it (real flip control + 3D
      animation + rarity glow/particles), then KEEP (← / button) or
      SELL (→ / button, price confirm). */
@@ -2384,7 +2380,7 @@ function main() {
       '<label style="display:flex;gap:10px;align-items:center;font-size:16px;color:#f2f4fa">' +
       '<input type="checkbox" id="mf-set-swipe" style="width:26px;height:26px"> ' +
       'Power-pack reveal — flip each card, then Keep or Sell</label>' +
-      '<p>On (default): cards dealt face-down one at a time, tap to flip, then Keep or Sell ' +
+      '<p>On (default): cards dealt face-down one at a time, highest value first, tap to flip, then Keep or Sell ' +
       '(sell at max of MV / standing bid; no MV/bid = can\'t sell). ' +
       'Off: all cards face-up in a grid with Keep/Sell buttons. ' +
       'The sheet Setup checkbox sends this preference and wins when present.</p>' +

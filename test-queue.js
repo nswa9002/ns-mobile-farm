@@ -383,7 +383,7 @@ for (const frag of ['initPackProcessing', 'mfFaceDownControl', 'mf-pack-panel',
   'mfAssembleSellFields', '🗑 Junk', 'Sell @ ']) {
   assert(user.includes(frag), 'pack processing wiring: ' + frag);
 }
-assert(user.includes('@version      3.6.0'), 'userscript version bumped');
+assert(user.includes('@version      3.7.0'), 'userscript version bumped');
 
 /* bid badge labeling: NO automatic auction fetches (10/min rule).
    .deckcard-card-buyers is the pack-reveal badge community scripts read. */
@@ -460,7 +460,7 @@ console.log('test-queue.js: bid-badge assertions passed');
 console.log('test-queue.js: pack-processing assertions passed');
 
 /* ---- inline pack opening: toggle + literal real-button click ---- */
-assert(user.includes('@version      3.6.0'), 'userscript version bumped');
+assert(user.includes('@version      3.7.0'), 'userscript version bumped');
 /* no fetch-based opening left: no constructed open URL, no form copying,
    no retry ladder */
 for (const gone of ['mfInlineOpenUrl', 'mfPlainDeckUrl', 'mfExtractOpenPackAction',
@@ -642,11 +642,14 @@ assert.strictEqual(U.mfRarityTier('legendary', 0.1).celebration, 3);
 assert.strictEqual(U.mfRarityTier('ultra-rare', 0.1).celebration, 2);
 assert.strictEqual(U.mfRarityTier('common', 0.01).celebration, 0);
 assert.strictEqual(U.mfRarityTier('', 25).celebration, 3, 'value fallback pops');
-/* reveal order: cheapest first, best last */
+/* reveal order (v3.7.0): highest value first, unknown last, stable */
 assert.deepStrictEqual(U.mfSortCardsForReveal([
   { id: 'a', value: 5, index: 0 }, { id: 'b', value: null, index: 1 },
   { id: 'c', value: 0.5, index: 2 }, { id: 'd', value: 50, index: 3 },
-]).map(x => x.id), ['b', 'c', 'a', 'd']);
+  { id: 'e', value: 5, index: 4 }, { id: 'f', value: null, index: 5 },
+]).map(x => x.id), ['d', 'a', 'e', 'c', 'b', 'f']);
+assert(!user.includes('cheapest first'), 'no cheapest-first copy remains');
+assert(user.includes('highest value first'), 'highest-value-first copy present');
 /* pack summary */
 const summary = U.mfPackSummary([
   { state: 'kept', name: 'A', value: 1.5 },

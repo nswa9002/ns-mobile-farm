@@ -109,7 +109,7 @@ Two pieces:
    - **Pack processing — power-pack reveal (v3.0.0, default):** opening
      a pack feels like a power-pack app. A **burst** ("PACK OPENED",
      particles, haptics), then cards are **dealt one at a time
-     face-down** — cheapest first, best card last — next card peeking
+     face-down** — highest value first — next card peeking
      behind, progress dots + "Card 2/5" + a running kept/sold total.
      **Keep/Sell are never locked** (v3.3.0): name, MV and bid are
      read from the card element **before** flipping and shown right
