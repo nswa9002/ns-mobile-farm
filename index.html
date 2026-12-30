@@ -34,6 +34,10 @@
   .bar>i{display:block;height:100%;background:var(--acc);width:0%}
   .item{font-size:22px;font-weight:600}.item .type{text-transform:uppercase;letter-spacing:.08em;font-size:14px;color:var(--acc)}
   .hidden{display:none!important}
+  .sellcfg{display:grid;grid-template-columns:1.2fr .7fr .8fr .7fr .8fr .7fr;gap:6px;align-items:center;font-size:13px}
+  .sellcfg input{padding:8px;font-size:15px}
+  .sellcfg input[type=checkbox]{width:24px;height:24px}
+  .sellcfg .hd{color:var(--mut);font-size:12px}
   #log{white-space:pre-wrap;font-size:13px;color:var(--mut);max-height:180px;overflow:auto}
   .stats{display:flex;gap:8px;flex-wrap:wrap}.stats div{background:#121625;border-radius:10px;padding:8px 12px;font-size:14px}
   /* THE primary button: full-width bottom bar, always here. Proceed. */
@@ -104,6 +108,20 @@ Every issue, pack and login is your own gesture — nothing fires on its own.</d
   use the buttons. Progress dots + running total, summary at the end. Off: all cards face-up in a
   grid with Keep/Sell buttons. Sent with every queue link (<code>mfSwipe</code>); the userscript ⚙
   has the same toggle, this sheet setting wins.</p>
+  <label style="display:flex;gap:10px;align-items:center;font-size:16px;color:var(--ink)">
+    <input type="checkbox" id="sellMode" style="width:26px;height:26px">
+    Inline sell mode — big bar sells/gifts pack cards</label>
+  <p class="small">Own mode, takes precedence over inline processing and
+  open-and-move-on. Flow: answer → 🎁 Open pack → the big bottom bar offers
+  each actionable card (highest value first): <b>tap 1</b> fetches the
+  localid / prepares the gift, <b>tap 2</b> submits — two taps fire exactly
+  one sale/gift, all NS rules followed. Cards matching no rule are skipped
+  (left in the deck). Results come back in the return URL and show in the
+  queue stats. Thresholds per rarity below (sent as <code>mfSellMode</code> +
+  <code>mfSellCfg</code>; userscript ⚙ mirrors the toggle, this sheet wins).
+  Default: sell any bid marker; gift to main at value ≥ 2× junk value
+  (gift beats sell). "Always gift" gifts that rarity regardless of value.</p>
+  <div id="sellCfgBox" class="sellcfg"></div>
   <div class="row">
     <button id="save">Save setup</button>
     <button id="clear">Clear all data</button>
@@ -133,6 +151,7 @@ Every issue, pack and login is your own gesture — nothing fires on its own.</d
   <div id="buildText" class="small"></div>
   <div id="buildNote" class="small warn"></div>
   <div class="stats" id="stats" style="margin:10px 0"></div>
+  <div id="lastPack" class="small"></div>
   <div id="pendingBox" class="hidden">
     <p class="warn">You left for the item below. If you finished it, the big bottom bar marks it
     done and moves on. If not, reopen it:</p>
@@ -193,7 +212,7 @@ function parseIssuesPacks(xml){
   return {issues:issues,packs:pm?parseInt(pm[1],10):0};
 }
 function scriptId(main){return 'MobileFarm__by_9003__usedBy_'+(canonNation(main)||'unknown');}
-function itemUrl(item, main, returnUrl, inlinePacks, swipeDeck){
+function itemUrl(item, main, returnUrl, inlinePacks, swipeDeck, opts){
   var base, n=encodeURIComponent(item.nation);
   if(item.type==='issue')
     base='https://www.nationstates.net/nation='+n+'/page=show_dilemma/dilemma='
@@ -211,6 +230,8 @@ function itemUrl(item, main, returnUrl, inlinePacks, swipeDeck){
     +'&mfInline='+(inlinePacks===false?'0':'1')
     +'&mfSwipe='+(swipeDeck===false?'0':'1')
     +'&mfmain='+encodeURIComponent(canonNation(main))
+    +'&mfSellMode='+((opts&&opts.sellMode)?'1':'0')
+    +'&mfSellCfg='+encodeURIComponent(mfEncodeSellCfg(opts&&opts.sellCfg))
     +'&script='+encodeURIComponent(scriptId(main))+'&userclick='+Date.now();
 }
 /* Streaming queue building (like Hare): items for ONE puppet at a time,
@@ -289,6 +310,97 @@ function appendItems(items,newItems){
   newItems.forEach(function(x){if(!have[x.id]){items.push(x);have[x.id]=1;added++;}});
   return added;
 }
+/* ---- inline-sell mode config (v3.8.0, mirrored in sheet + userscript) ----
+   Per-rarity sell/gift thresholds. Defaults: sell any bid marker
+   (sellMin 0); gift to main when value >= 2x junk value (JV), gift
+   takes precedence over sell. JV: common .01 uncommon .05 rare .10
+   ultra-rare .20 epic .50 legendary 1.00. */
+var MF_RARITIES=['common','uncommon','rare','ultra-rare','epic','legendary'];
+var MF_JUNK_VALUES={common:0.01,uncommon:0.05,rare:0.10,'ultra-rare':0.20,epic:0.50,legendary:1.00};
+function mfCanonRarity(r){var s=String(r||'').toLowerCase().replace(/[\s_]+/g,'-');
+  if(s==='ultra')s='ultra-rare';return MF_RARITIES.indexOf(s)>=0?s:'';}
+function mfDefaultSellCfg(){var r={};MF_RARITIES.forEach(function(k){
+  r[k]={sellEnabled:true,sellMin:0,giftEnabled:true,
+    giftMin:Math.round(MF_JUNK_VALUES[k]*200)/100,giftAlways:false};});
+  return {v:1,rarities:r};}
+function mfNumOr(v,d){var n=parseFloat(v);return isFinite(n)&&n>=0?n:d;}
+function mfNormalizeSellCfg(cfg){
+  var out=mfDefaultSellCfg();if(!cfg||typeof cfg!=='object')return out;
+  var src=cfg.rarities||cfg.r||cfg;
+  MF_RARITIES.forEach(function(k){var s=src[k];if(!s)return;var d=out.rarities[k];
+    if(Array.isArray(s)){ /* compact [sellOn,sellMin,giftOn,giftMin,giftAlways] */
+      d.sellEnabled=s[0]!==0&&s[0]!==false;d.sellMin=mfNumOr(s[1],0);
+      d.giftEnabled=s[2]!==0&&s[2]!==false;d.giftMin=mfNumOr(s[3],d.giftMin);
+      d.giftAlways=s[4]===1||s[4]===true;
+    }else{
+      if(s.sellEnabled!==undefined)d.sellEnabled=!!s.sellEnabled;
+      if(s.sellMin!==undefined)d.sellMin=mfNumOr(s.sellMin,0);
+      if(s.giftEnabled!==undefined)d.giftEnabled=!!s.giftEnabled;
+      if(s.giftMin!==undefined)d.giftMin=mfNumOr(s.giftMin,d.giftMin);
+      if(s.giftAlways!==undefined)d.giftAlways=!!s.giftAlways;
+    }});return out;}
+function mfEncodeSellCfg(cfg){var n=mfNormalizeSellCfg(cfg),r={};
+  MF_RARITIES.forEach(function(k){var d=n.rarities[k];
+    r[k]=[d.sellEnabled?1:0,d.sellMin,d.giftEnabled?1:0,d.giftMin,d.giftAlways?1:0];});
+  var json=JSON.stringify({v:1,r:r});
+  var b64=(typeof btoa!=='undefined')?btoa(json)
+    :Buffer.from(json,'utf8').toString('base64');
+  return b64.replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');}
+function mfDecodeSellCfg(str){if(!str)return mfDefaultSellCfg();
+  try{var b64=String(str).replace(/-/g,'+').replace(/_/g,'/');
+    while(b64.length%4)b64+='=';
+    var json=(typeof atob!=='undefined')?atob(b64)
+      :Buffer.from(b64,'base64').toString('utf8');
+    return mfNormalizeSellCfg(JSON.parse(json));
+  }catch(e){return mfDefaultSellCfg();}}
+/* Decide one card in inline-sell mode from DOM badge data only.
+   card: {rarity, mv, badge} or {rarity, mv, bid, hasBid}.
+   Gift (enabled and always, or value>=giftMin) beats sell.
+   Sell needs a bid marker and bid>=sellMin (presence-only bid can
+   only sell when sellMin is 0, since its price is unknown). */
+function mfInlineSellDecision(card,cfg){
+  var c=card||{},rarity=mfCanonRarity(c.rarity);
+  var mv=(c.mv!=null&&isFinite(c.mv)&&c.mv>0)?c.mv:null;
+  var bid=null,hasBid=false;
+  if(c.badge){hasBid=c.badge.kind==='amount'||c.badge.kind==='presence';
+    if(c.badge.kind==='amount'&&c.badge.amount>0)bid=c.badge.amount;}
+  else{hasBid=!!c.hasBid;if(c.bid!=null&&c.bid>0){bid=c.bid;hasBid=true;}}
+  var nums=[mv,bid].filter(function(n){return n!=null;});
+  var value=nums.length?Math.max.apply(null,nums):null;
+  var rule=rarity?mfNormalizeSellCfg(cfg).rarities[rarity]
+    :{sellEnabled:true,sellMin:0,giftEnabled:false,giftMin:0,giftAlways:false};
+  var base={rarity:rarity,mv:mv,bid:bid,hasBid:hasBid,value:value,
+    price:value,rule:rule};
+  if(rule.giftEnabled&&(rule.giftAlways
+      ||(value!=null&&value>=rule.giftMin)))
+    return Object.assign(base,{action:'gift',
+      reason:rule.giftAlways?'gift-always':'gift-threshold'});
+  if(!hasBid)return Object.assign(base,{action:'skip',reason:'no-bid'});
+  if(!rule.sellEnabled)return Object.assign(base,{action:'skip',reason:'sell-disabled'});
+  if(rule.sellMin>0&&bid==null)
+    return Object.assign(base,{action:'skip',reason:'bid-price-unknown'});
+  if(rule.sellMin>0&&bid<rule.sellMin)
+    return Object.assign(base,{action:'skip',reason:'below-sell-threshold'});
+  return Object.assign(base,{action:'sell',reason:'bid'});
+}
+/* Results pass-back in the return URL: compact counts + total cents.
+   mfResults=v1.s<sold>.g<gifted>.k<kept>.j<junked>.p<placed>.x<skipped>.t<cents> */
+function mfEncodeResults(r){r=r||{};
+  var n=function(v){return Math.max(0,Math.round(v||0));};
+  return 'v1.s'+n(r.sold)+'.g'+n(r.gifted)+'.k'+n(r.kept)+'.j'+n(r.junked)
+    +'.p'+n(r.placed)+'.x'+n(r.skipped)+'.t'+n((r.soldTotal||0)*100);}
+function mfDecodeResults(str){
+  var out={sold:0,gifted:0,kept:0,junked:0,placed:0,skipped:0,soldTotal:0};
+  if(!str||String(str).indexOf('v1.')!==0)return out;
+  String(str).split('.').forEach(function(part){
+    var m=part.match(/^([sgkjpxt])(\d+)$/);if(!m)return;
+    var v=parseInt(m[2],10);
+    if(m[1]==='s')out.sold=v;else if(m[1]==='g')out.gifted=v;
+    else if(m[1]==='k')out.kept=v;else if(m[1]==='j')out.junked=v;
+    else if(m[1]==='p')out.placed=v;else if(m[1]==='x')out.skipped=v;
+    else if(m[1]==='t')out.soldTotal=v/100;});
+  return out;}
+
 if(typeof module!=='undefined'&&module.exports){
   module.exports={canonNation:canonNation,isStandalone:isStandalone,parsePuppets:parsePuppets,passwordFor:passwordFor,
     parseIssuesPacks:parseIssuesPacks,itemUrl:itemUrl,
@@ -296,6 +408,10 @@ if(typeof module!=='undefined'&&module.exports){
     itemsForResult:itemsForResult,itemsForLinksPuppet:itemsForLinksPuppet,
     newBuildState:newBuildState,remainingFromBuild:remainingFromBuild,
     appendItems:appendItems,isSwipeUp:isSwipeUp,classifyFetchError:classifyFetchError,
+    MF_RARITIES:MF_RARITIES,MF_JUNK_VALUES:MF_JUNK_VALUES,mfCanonRarity:mfCanonRarity,
+    mfDefaultSellCfg:mfDefaultSellCfg,mfNormalizeSellCfg:mfNormalizeSellCfg,
+    mfEncodeSellCfg:mfEncodeSellCfg,mfDecodeSellCfg:mfDecodeSellCfg,
+    mfInlineSellDecision:mfInlineSellDecision,mfEncodeResults:mfEncodeResults,mfDecodeResults:mfDecodeResults,
     MF_SWIPE_MIN_PX:MF_SWIPE_MIN_PX};
 }
 
@@ -305,16 +421,39 @@ var $=function(id){return document.getElementById(id);};
 var LS={setup:'mf_setup',queue:'mf_queue',stats:'mf_stats'};
 function lsGet(k,d){try{var v=localStorage.getItem(k);return v?JSON.parse(v):d;}catch(e){return d;}}
 function lsSet(k,v){try{localStorage.setItem(k,JSON.stringify(v));}catch(e){}}
-var setup=lsGet(LS.setup,{main:'',shared:'',puppets:'',inlinePacks:true,swipeDeck:true});
+var setup=lsGet(LS.setup,{main:'',shared:'',puppets:'',inlinePacks:true,swipeDeck:true,sellMode:false,sellCfg:null});
+setup.sellCfg=mfNormalizeSellCfg(setup.sellCfg);
 var queue=lsGet(LS.queue,null); /* {items:[],idx:0,pendingId:null,builtAt} */
-var stats=lsGet(LS.stats,{issues:0,packs:0,startedAt:null});
+var stats=lsGet(LS.stats,{issues:0,packs:0,startedAt:null,sold:0,gifted:0,sellTotal:0,lastPack:null});
 var view='setup'; /* 'setup' | 'queue' — decides what the fixed primary button does */
 
 function log(msg){var el=$('log');el.textContent+=msg+'\n';el.scrollTop=el.scrollHeight;}
-function fillSetup(){$('main').value=setup.main||'';$('shared').value=setup.shared||'';$('puppets').value=setup.puppets||'';$('inlinePacks').checked=setup.inlinePacks!==false;$('swipeDeck').checked=setup.swipeDeck!==false;}
+function renderSellCfg(){
+  var cfg=mfNormalizeSellCfg(setup.sellCfg);
+  var h='<div class="hd">Rarity (JV)</div><div class="hd">Sell?</div><div class="hd">Min bid</div>'
+    +'<div class="hd">Gift?</div><div class="hd">Gift ≥ value</div><div class="hd">Always gift</div>';
+  MF_RARITIES.forEach(function(k){var d=cfg.rarities[k];
+    h+='<div>'+k+' ('+MF_JUNK_VALUES[k].toFixed(2)+')</div>'
+    +'<input type="checkbox" id="sc-sell-'+k+'"'+(d.sellEnabled?' checked':'')+'>'
+    +'<input type="number" step="0.01" min="0" id="sc-sellmin-'+k+'" value="'+d.sellMin+'">'
+    +'<input type="checkbox" id="sc-gift-'+k+'"'+(d.giftEnabled?' checked':'')+'>'
+    +'<input type="number" step="0.01" min="0" id="sc-giftmin-'+k+'" value="'+d.giftMin+'">'
+    +'<input type="checkbox" id="sc-always-'+k+'"'+(d.giftAlways?' checked':'')+'>';});
+  $('sellCfgBox').innerHTML=h;
+}
+function readSellCfg(){
+  if(!$('sc-sell-common'))return mfNormalizeSellCfg(setup.sellCfg);
+  var r={};MF_RARITIES.forEach(function(k){
+    r[k]={sellEnabled:$('sc-sell-'+k).checked,sellMin:parseFloat($('sc-sellmin-'+k).value)||0,
+      giftEnabled:$('sc-gift-'+k).checked,giftMin:parseFloat($('sc-giftmin-'+k).value)||0,
+      giftAlways:$('sc-always-'+k).checked};});
+  return mfNormalizeSellCfg({rarities:r});
+}
+function fillSetup(){$('main').value=setup.main||'';$('shared').value=setup.shared||'';$('puppets').value=setup.puppets||'';$('inlinePacks').checked=setup.inlinePacks!==false;$('swipeDeck').checked=setup.swipeDeck!==false;$('sellMode').checked=!!setup.sellMode;renderSellCfg();}
 function readSetup(){
   setup={main:$('main').value.trim(),shared:$('shared').value,
-    puppets:$('puppets').value.trim(),inlinePacks:$('inlinePacks').checked,swipeDeck:$('swipeDeck').checked};
+    puppets:$('puppets').value.trim(),inlinePacks:$('inlinePacks').checked,swipeDeck:$('swipeDeck').checked,
+    sellMode:$('sellMode').checked,sellCfg:readSellCfg()};
   lsSet(LS.setup,setup);return setup;
 }
 function returnUrl(){return location.href.split('?')[0].split('#')[0];}
@@ -344,7 +483,7 @@ function startBuild(mode){
   buildPaused=false;navigatingAway=false;
   queue={items:[],idx:0,pendingId:null,builtAt:Date.now(),
     build:newBuildState(puppets,mode)};
-  stats={issues:0,packs:0,startedAt:Date.now()};lsSet(LS.stats,stats);
+  stats={issues:0,packs:0,startedAt:Date.now(),sold:0,gifted:0,sellTotal:0,lastPack:null};lsSet(LS.stats,stats);
   persistQueue();
   view='queue';render();
   runBuild(buildGen);
@@ -592,8 +731,15 @@ function render(){
   var eta=handled>0?fmtDur(elapsed/handled*(total-handled))+(buildActive()?' + loading':''):'—';
   $('stats').innerHTML='<div>Issues done: <b>'+stats.issues+'</b></div>'
     +'<div>Packs done: <b>'+stats.packs+'</b></div>'
+    +((stats.sold||stats.gifted)?'<div>Sold: <b>'+(stats.sold||0)+' @ '+(stats.sellTotal||0).toFixed(2)+'</b></div>'
+      +'<div>Gifted: <b>'+(stats.gifted||0)+'</b></div>':'')
     +'<div>Elapsed: <b>'+fmtDur(elapsed)+'</b></div>'
     +'<div>Est. remaining: <b>'+eta+'</b></div>';
+  if(stats.lastPack){var lp=stats.lastPack;
+    $('lastPack').textContent='Last pack: sold '+lp.sold+' @ '+lp.soldTotal.toFixed(2)
+      +' · gifted '+lp.gifted+' · kept '+lp.kept+' · junked '+lp.junked
+      +' · asks placed '+lp.placed+' · skipped '+lp.skipped;
+  }else $('lastPack').textContent='';
   var cur=current();
   var pending=!!(queue.pendingId&&cur&&queue.pendingId===cur.id);
   $('pendingBox').classList.toggle('hidden',!pending);
@@ -633,19 +779,29 @@ function advance(status){
 }
 async function openCurrent(){
   var cur=current();if(!cur||navigatingAway)return;
+  readSetup();
   queue.pendingId=cur.id;lsSet(LS.queue,queue);
   await pauseBuild(); /* pause + abort in-flight fetch BEFORE navigating */
-  location.href=itemUrl(cur,setup.main,returnUrl(),setup.inlinePacks,setup.swipeDeck);
+  location.href=itemUrl(cur,setup.main,returnUrl(),setup.inlinePacks,setup.swipeDeck,{sellMode:setup.sellMode,sellCfg:setup.sellCfg});
 }
 
 /* return flow: userscript links back with ?done=<itemid> */
 (function handleReturn(){
   var q=new URLSearchParams(location.search), doneId=q.get('done');
+  if(q.get('mfResults')){
+    var res=mfDecodeResults(q.get('mfResults'));
+    stats.lastPack=res;stats.sold=(stats.sold||0)+res.sold;
+    stats.gifted=(stats.gifted||0)+res.gifted;
+    stats.sellTotal=(stats.sellTotal||0)+res.soldTotal;
+    lsSet(LS.stats,stats);
+  }
   if(doneId&&queue){
     var it=queue.items.find(function(x){return x.id===doneId;});
     if(it&&it.status==='todo'){
       queue.idx=queue.items.indexOf(it);view='queue';advance('done');
     }
+    history.replaceState(null,'',returnUrl());
+  }else if(q.get('mfResults')){
     history.replaceState(null,'',returnUrl());
   }
 })();
@@ -665,7 +821,7 @@ $('clear').onclick=function(){
   if(!confirm('Delete setup, queue and stats from this phone?'))return;
   pauseBuildNow(); /* cancel any pending build */
   Object.values(LS).forEach(function(k){localStorage.removeItem(k);});
-  setup={main:'',shared:'',puppets:'',inlinePacks:true,swipeDeck:true};queue=null;stats={issues:0,packs:0,startedAt:null};
+  setup={main:'',shared:'',puppets:'',inlinePacks:true,swipeDeck:true,sellMode:false,sellCfg:mfDefaultSellCfg()};queue=null;stats={issues:0,packs:0,startedAt:null,sold:0,gifted:0,sellTotal:0,lastPack:null};
   view='setup';fillSetup();$('log').textContent='Cleared.';render();
 };
 $('editSetup').onclick=function(){pauseBuildNow();view='setup';fillSetup();render();};

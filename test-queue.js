@@ -383,7 +383,7 @@ for (const frag of ['initPackProcessing', 'mfFaceDownControl', 'mf-pack-panel',
   'mfAssembleSellFields', '🗑 Junk', 'Sell @ ']) {
   assert(user.includes(frag), 'pack processing wiring: ' + frag);
 }
-assert(user.includes('@version      3.7.0'), 'userscript version bumped');
+assert(user.includes('@version      3.8.0'), 'userscript version bumped');
 
 /* bid badge labeling: NO automatic auction fetches (10/min rule).
    .deckcard-card-buyers is the pack-reveal badge community scripts read. */
@@ -460,7 +460,7 @@ console.log('test-queue.js: bid-badge assertions passed');
 console.log('test-queue.js: pack-processing assertions passed');
 
 /* ---- inline pack opening: toggle + literal real-button click ---- */
-assert(user.includes('@version      3.7.0'), 'userscript version bumped');
+assert(user.includes('@version      3.8.0'), 'userscript version bumped');
 /* no fetch-based opening left: no constructed open URL, no form copying,
    no retry ladder */
 for (const gone of ['mfInlineOpenUrl', 'mfPlainDeckUrl', 'mfExtractOpenPackAction',
@@ -689,7 +689,7 @@ assert.strictEqual(U.mfIsTap(2, 2, 900), false, 'long press is not a tap');
 assert.strictEqual(U.mfShouldProcessPack(true), true, 'inline processes');
 assert.strictEqual(U.mfShouldProcessPack(false), false, 'inline off never processes');
 for (const frag of ['mfIsTap(dx, dy, ms)',
-  'showOpenedMoveOn', 'justOpenedPack', 'mfShouldProcessPack(inlinePacks)',
+  'showOpenedMoveOn', 'justOpenedPack', 'mfShouldProcessPack(inlinePacks, sellMode)',
   'no processing — cards are in the deck',
   'Open packs inline & process']) {
   assert(user.includes(frag), 'v3.1.0 wiring: ' + frag);
@@ -762,7 +762,7 @@ for (const frag of ['mfEnterSellConfirm', 'mfCancelSellConfirm',
   assert(user.includes(frag), 'v3.4.0 wiring: ' + frag);
 }
 for (const gone of ['mfShowSellConfirm', "overlay.id = 'mf-confirm'",
-  'mf-confirm-cancel', 'Confirm (bottom-right)', '✓ Confirm sell @',
+  'mf-confirm-cancel', 'Confirm (bottom-right)',
   "card.row.classList.add('mf-card-done')"]) {
   assert(!user.includes(gone), 'separate confirm/leftover removed: ' + gone);
 }
@@ -818,3 +818,104 @@ assert(user.indexOf('mf-keep') < user.indexOf('mf-gift')
   && user.indexOf('mf-gift') < user.indexOf('mf-sell'),
   'order Keep / Gift / Sell');
 console.log('test-queue.js: v3.6.0 api-junk/gift/buttons-above assertions passed');
+
+/* ---- v3.8.0: inline-sell mode thresholds / two-tap / results ---- */
+for (const M of [H, U]) {
+  const dflt = M.mfDefaultSellCfg();
+  assert.strictEqual(dflt.rarities.common.giftMin, 0.02, 'common gift default 2xJV');
+  assert.strictEqual(dflt.rarities.uncommon.giftMin, 0.10);
+  assert.strictEqual(dflt.rarities.rare.giftMin, 0.20);
+  assert.strictEqual(dflt.rarities['ultra-rare'].giftMin, 0.40);
+  assert.strictEqual(dflt.rarities.epic.giftMin, 1.00);
+  assert.strictEqual(dflt.rarities.legendary.giftMin, 2.00);
+  assert.strictEqual(dflt.rarities.epic.sellMin, 0, 'sell any bid marker default');
+  /* cfg encode/decode round-trip + garbage fallback */
+  const enc = M.mfEncodeSellCfg(dflt);
+  assert(!/[+/=]/.test(enc), 'cfg base64url, URL-safe');
+  assert.deepStrictEqual(M.mfDecodeSellCfg(enc), dflt);
+  assert.deepStrictEqual(M.mfDecodeSellCfg('!!!junk'), dflt);
+  assert.deepStrictEqual(M.mfDecodeSellCfg(null), dflt);
+  const custom = M.mfNormalizeSellCfg({ rarities: {
+    epic: { sellMin: 0.5, giftMin: 2 },
+    legendary: { giftAlways: true },
+    common: { giftEnabled: false },
+    rare: { sellEnabled: false },
+  }});
+  assert.deepStrictEqual(M.mfDecodeSellCfg(M.mfEncodeSellCfg(custom)), custom);
+  const badge = a => ({ kind: 'amount', amount: a });
+  /* gift beats sell at/above 2xJV; below it sells */
+  assert.strictEqual(M.mfInlineSellDecision(
+    { rarity: 'epic', mv: 0.4, badge: badge(1.2) }, dflt).action, 'gift');
+  assert.strictEqual(M.mfInlineSellDecision(
+    { rarity: 'epic', mv: 0.4, badge: badge(0.6) }, dflt).action, 'sell');
+  assert.strictEqual(M.mfInlineSellDecision(
+    { rarity: 'common', mv: 0.01, badge: badge(0.01) }, dflt).action, 'sell',
+    'common below 0.02 gift line sells');
+  assert.strictEqual(M.mfInlineSellDecision(
+    { rarity: 'common', mv: 0.05, badge: badge(0.01) }, dflt).action, 'gift',
+    'value is max(MV,bid) for gift rule');
+  /* always-gift legendary even with no bid/value */
+  assert.strictEqual(M.mfInlineSellDecision(
+    { rarity: 'legendary', mv: null, badge: null }, custom).action, 'gift');
+  assert.strictEqual(M.mfInlineSellDecision(
+    { rarity: 'legendary', mv: 5, badge: badge(5) }, custom).reason, 'gift-always');
+  /* epic over 2 gifted (custom), epic 1.5 sells */
+  assert.strictEqual(M.mfInlineSellDecision(
+    { rarity: 'epic', mv: 1, badge: badge(2.5) }, custom).action, 'gift');
+  assert.strictEqual(M.mfInlineSellDecision(
+    { rarity: 'epic', mv: 1, badge: badge(1.5) }, custom).action, 'sell');
+  /* sell threshold + disabled + no-bid skips */
+  assert.strictEqual(M.mfInlineSellDecision(
+    { rarity: 'epic', mv: 0.2, badge: badge(0.3) }, custom).reason,
+    'below-sell-threshold');
+  assert.strictEqual(M.mfInlineSellDecision(
+    { rarity: 'rare', mv: 0.15, badge: badge(0.15) }, custom).reason,
+    'sell-disabled');
+  assert.strictEqual(M.mfInlineSellDecision(
+    { rarity: 'rare', mv: 0.15, badge: { kind: 'none', amount: null } }, dflt).action,
+    'skip', 'no bid marker skips (left in deck)');
+  /* presence bid sells at default, not above a threshold */
+  assert.strictEqual(M.mfInlineSellDecision(
+    { rarity: 'rare', mv: 0.15, badge: { kind: 'presence', amount: null } }, dflt).action,
+    'sell');
+  assert.strictEqual(M.mfInlineSellDecision(
+    { rarity: 'epic', mv: 0.6, badge: { kind: 'presence', amount: null } }, custom).reason,
+    'bid-price-unknown');
+  /* gift disabled rarity never gifts */
+  assert.strictEqual(M.mfInlineSellDecision(
+    { rarity: 'common', mv: 9, badge: badge(9) }, custom).action, 'sell');
+  /* rarity spelling variants */
+  assert.strictEqual(M.mfCanonRarity('Ultra Rare'), 'ultra-rare');
+  assert.strictEqual(M.mfInlineSellDecision(
+    { rarity: 'Ultra Rare', mv: 0.1, badge: badge(0.5) }, dflt).action, 'gift');
+  /* results encode/decode round-trip */
+  const res = { sold: 2, gifted: 1, kept: 0, junked: 0, placed: 1, skipped: 1, soldTotal: 3.45 };
+  assert.deepStrictEqual(M.mfDecodeResults(M.mfEncodeResults(res)), res);
+  assert.deepStrictEqual(M.mfDecodeResults('junk'),
+    { sold: 0, gifted: 0, kept: 0, junked: 0, placed: 0, skipped: 0, soldTotal: 0 });
+}
+/* sheet links carry mode + cfg; userscript wiring */
+const sellUrl = H.itemUrl(apiItems[2], '9005', 'https://example.com/farm/',
+  false, true, { sellMode: true, sellCfg: H.mfDefaultSellCfg() });
+assert(sellUrl.includes('mfSellMode=1'), 'sell mode param');
+assert(sellUrl.includes('mfSellCfg=' + encodeURIComponent(H.mfEncodeSellCfg(H.mfDefaultSellCfg()))),
+  'sell cfg param');
+assert(H.itemUrl(apiItems[2], '9005', 'https://example.com/farm/').includes('mfSellMode=0'),
+  'sell mode off by default in links');
+for (const frag of ['mfSellMode', 'mfSellCfg', 'mfInitSellMode', 'mfSellModeTap',
+  'mfSellModeSubmitSell', 'mfSellModeSubmitGift', 'mfApiPrepare', 'mfApiExecute',
+  'tap to fetch', 'Confirm sell @', 'Confirm gift', 'Skip card',
+  'Manual processing', 'mfResults', 'mfEncodeResults(mfCurrentResults())',
+  'mf-set-sellmode', 'inline-sell > inline process',
+  'mfShouldProcessPack(inlinePacks, sellMode)']) {
+  assert(user.includes(frag), 'v3.8.0 wiring: ' + frag);
+}
+for (const frag of ['id="sellMode"', 'Inline sell mode', 'sellCfgBox',
+  'mfResults', 'Last pack:', 'mfDecodeResults']) {
+  assert(html.includes(frag), 'v3.8.0 sheet: ' + frag);
+}
+assert.strictEqual(U.mfShouldProcessPack(false, true), true, 'sell mode processes even inline off');
+assert.strictEqual(U.mfShouldProcessPack(false, false), false);
+assert.strictEqual(U.mfNextCardState('open', 'skip'), 'skipped');
+assert.strictEqual(U.mfPackSummary([{ state: 'skipped', name: 'A', value: 0 }]).skipped, 1);
+console.log('test-queue.js: v3.8.0 inline-sell assertions passed');

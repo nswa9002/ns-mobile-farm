@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         NS Mobile Farm
 // @namespace    mobilefarm.9003
-// @version      3.7.0
-// @description  Touch companion for the Mobile Farm tap-through sheet: ONE huge fixed right-side button (tap or swipe up) drives everything in inline mode — Next, log in, answer, open pack, back to queue. Pack opening feels like a power-pack app: burst, cards dealt face-down one at a time, highest value first, tap to flip (rarity glow); KEEP or SELL never locked — values read from the card before flipping — sell at max(MV, standing bid) — the Sell button itself becomes Confirm — + localid, disabled with no MV/bid. Only acts on URLs carrying mobilefarm=1. Never auto-clicks a restricted action — every login/answer/open/sell is your gesture (card flips are display-only).
+// @version      3.8.0
+// @description  Touch companion for the Mobile Farm tap-through sheet: ONE huge fixed right-side button (tap or swipe up) drives everything in inline mode — Next, log in, answer, open pack, back to queue. Pack opening feels like a power-pack app: burst, cards dealt face-down one at a time, highest value first, tap to flip (rarity glow); KEEP or SELL never locked — values read from the card before flipping — sell at max(MV, standing bid) — the Sell button itself becomes Confirm — + localid, disabled with no MV/bid. Optional inline-sell mode: big bar two-tap sells/gifts pack cards by per-rarity thresholds (gift >=2x junk value default, gift beats sell), results pass back to queue. Only acts on URLs carrying mobilefarm=1. Never auto-clicks a restricted action — every login/answer/open/sell is your gesture (card flips are display-only).
 // @match        https://www.nationstates.net/*
 // @grant        GM_getValue
 // @grant        GM_setValue
@@ -344,12 +344,13 @@ function mfParseCardLink(href) {
 
 /* Per-card processing state transitions. Terminal states never reopen. */
 function mfNextCardState(current, action) {
-  if (['sold', 'kept', 'junked', 'gifted'].includes(current)) return current;
+  if (['sold', 'kept', 'junked', 'gifted', 'skipped'].includes(current)) return current;
   if (action === 'sell') return 'sold';
   if (action === 'placed') return 'placed';
   if (action === 'keep') return 'kept';
   if (action === 'junk') return 'junked';
   if (action === 'gift') return 'gifted';
+  if (action === 'skip') return 'skipped';
   if (action === 'pending') return 'pending';
   return current || 'open';
 }
@@ -575,6 +576,7 @@ function mfPackSummary(cards) {
   const pending = list.filter(c => c.state === 'pending');
   const junked = list.filter(c => c.state === 'junked');
   const gifted = list.filter(c => c.state === 'gifted');
+  const skipped = list.filter(c => c.state === 'skipped');
   const sum = (arr, f) => arr.reduce((a, c) => a + (f(c) || 0), 0);
   const soldTotal = sum(sold.concat(placed), c => c.sellPrice);
   const keptValue = sum(kept, c => c.value);
@@ -588,10 +590,11 @@ function mfPackSummary(cards) {
   if (placed.length) parts.push(placed.length + ' ask' + (placed.length === 1 ? '' : 's') + ' placed @ ' + mfFormatPrice(sum(placed, c => c.sellPrice)));
   if (junked.length) parts.push('Junked ' + junked.length);
   if (gifted.length) parts.push('Gifted ' + gifted.length);
+  if (skipped.length) parts.push('Skipped ' + skipped.length);
   if (pending.length) parts.push(pending.length + ' to verify');
   if (best) parts.push('Best: ' + best.name + ' (' + mfFormatPrice(best.value) + ')');
   return { kept: kept.length, sold: sold.length, placed: placed.length, junked: junked.length,
-    pending: pending.length, gifted: gifted.length, soldTotal, keptValue, best,
+    pending: pending.length, gifted: gifted.length, skipped: skipped.length, soldTotal, keptValue, best,
     label: parts.join(' · ') };
 }
 /* Reveal order (v3.7.0, Jeremy): highest value first, same as grid.
@@ -627,7 +630,7 @@ function mfIsTap(dx, dy, ms) {
    from the card DOM before flipping, so there is no reveal gating. */
 /* Inline OFF = open the pack and move right on: never process.
    Processing (flip deck / Keep-Sell) only ever runs inline. */
-function mfShouldProcessPack(inlinePacks) { return !!inlinePacks; }
+function mfShouldProcessPack(inlinePacks, sellMode) { return !!(inlinePacks || sellMode); }
 /* Next open card index in the deck after `from` (wraps not allowed:
    processed cards never come back). -1 when the pack is done. */
 function mfDeckNextIndex(states, from) {
@@ -699,6 +702,97 @@ function mfGiftButtonState(main, current) {
   return { label: '🎁 Gift → ' + m.replace(/_/g, ' '), enabled: true, reason: '' };
 }
 
+/* ---- inline-sell mode config (v3.8.0, mirrored in sheet + userscript) ----
+   Per-rarity sell/gift thresholds. Defaults: sell any bid marker
+   (sellMin 0); gift to main when value >= 2x junk value (JV), gift
+   takes precedence over sell. JV: common .01 uncommon .05 rare .10
+   ultra-rare .20 epic .50 legendary 1.00. */
+var MF_RARITIES=['common','uncommon','rare','ultra-rare','epic','legendary'];
+var MF_JUNK_VALUES={common:0.01,uncommon:0.05,rare:0.10,'ultra-rare':0.20,epic:0.50,legendary:1.00};
+function mfCanonRarity(r){var s=String(r||'').toLowerCase().replace(/[\s_]+/g,'-');
+  if(s==='ultra')s='ultra-rare';return MF_RARITIES.indexOf(s)>=0?s:'';}
+function mfDefaultSellCfg(){var r={};MF_RARITIES.forEach(function(k){
+  r[k]={sellEnabled:true,sellMin:0,giftEnabled:true,
+    giftMin:Math.round(MF_JUNK_VALUES[k]*200)/100,giftAlways:false};});
+  return {v:1,rarities:r};}
+function mfNumOr(v,d){var n=parseFloat(v);return isFinite(n)&&n>=0?n:d;}
+function mfNormalizeSellCfg(cfg){
+  var out=mfDefaultSellCfg();if(!cfg||typeof cfg!=='object')return out;
+  var src=cfg.rarities||cfg.r||cfg;
+  MF_RARITIES.forEach(function(k){var s=src[k];if(!s)return;var d=out.rarities[k];
+    if(Array.isArray(s)){ /* compact [sellOn,sellMin,giftOn,giftMin,giftAlways] */
+      d.sellEnabled=s[0]!==0&&s[0]!==false;d.sellMin=mfNumOr(s[1],0);
+      d.giftEnabled=s[2]!==0&&s[2]!==false;d.giftMin=mfNumOr(s[3],d.giftMin);
+      d.giftAlways=s[4]===1||s[4]===true;
+    }else{
+      if(s.sellEnabled!==undefined)d.sellEnabled=!!s.sellEnabled;
+      if(s.sellMin!==undefined)d.sellMin=mfNumOr(s.sellMin,0);
+      if(s.giftEnabled!==undefined)d.giftEnabled=!!s.giftEnabled;
+      if(s.giftMin!==undefined)d.giftMin=mfNumOr(s.giftMin,d.giftMin);
+      if(s.giftAlways!==undefined)d.giftAlways=!!s.giftAlways;
+    }});return out;}
+function mfEncodeSellCfg(cfg){var n=mfNormalizeSellCfg(cfg),r={};
+  MF_RARITIES.forEach(function(k){var d=n.rarities[k];
+    r[k]=[d.sellEnabled?1:0,d.sellMin,d.giftEnabled?1:0,d.giftMin,d.giftAlways?1:0];});
+  var json=JSON.stringify({v:1,r:r});
+  var b64=(typeof btoa!=='undefined')?btoa(json)
+    :Buffer.from(json,'utf8').toString('base64');
+  return b64.replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');}
+function mfDecodeSellCfg(str){if(!str)return mfDefaultSellCfg();
+  try{var b64=String(str).replace(/-/g,'+').replace(/_/g,'/');
+    while(b64.length%4)b64+='=';
+    var json=(typeof atob!=='undefined')?atob(b64)
+      :Buffer.from(b64,'base64').toString('utf8');
+    return mfNormalizeSellCfg(JSON.parse(json));
+  }catch(e){return mfDefaultSellCfg();}}
+/* Decide one card in inline-sell mode from DOM badge data only.
+   card: {rarity, mv, badge} or {rarity, mv, bid, hasBid}.
+   Gift (enabled and always, or value>=giftMin) beats sell.
+   Sell needs a bid marker and bid>=sellMin (presence-only bid can
+   only sell when sellMin is 0, since its price is unknown). */
+function mfInlineSellDecision(card,cfg){
+  var c=card||{},rarity=mfCanonRarity(c.rarity);
+  var mv=(c.mv!=null&&isFinite(c.mv)&&c.mv>0)?c.mv:null;
+  var bid=null,hasBid=false;
+  if(c.badge){hasBid=c.badge.kind==='amount'||c.badge.kind==='presence';
+    if(c.badge.kind==='amount'&&c.badge.amount>0)bid=c.badge.amount;}
+  else{hasBid=!!c.hasBid;if(c.bid!=null&&c.bid>0){bid=c.bid;hasBid=true;}}
+  var nums=[mv,bid].filter(function(n){return n!=null;});
+  var value=nums.length?Math.max.apply(null,nums):null;
+  var rule=rarity?mfNormalizeSellCfg(cfg).rarities[rarity]
+    :{sellEnabled:true,sellMin:0,giftEnabled:false,giftMin:0,giftAlways:false};
+  var base={rarity:rarity,mv:mv,bid:bid,hasBid:hasBid,value:value,
+    price:value,rule:rule};
+  if(rule.giftEnabled&&(rule.giftAlways
+      ||(value!=null&&value>=rule.giftMin)))
+    return Object.assign(base,{action:'gift',
+      reason:rule.giftAlways?'gift-always':'gift-threshold'});
+  if(!hasBid)return Object.assign(base,{action:'skip',reason:'no-bid'});
+  if(!rule.sellEnabled)return Object.assign(base,{action:'skip',reason:'sell-disabled'});
+  if(rule.sellMin>0&&bid==null)
+    return Object.assign(base,{action:'skip',reason:'bid-price-unknown'});
+  if(rule.sellMin>0&&bid<rule.sellMin)
+    return Object.assign(base,{action:'skip',reason:'below-sell-threshold'});
+  return Object.assign(base,{action:'sell',reason:'bid'});
+}
+/* Results pass-back in the return URL: compact counts + total cents.
+   mfResults=v1.s<sold>.g<gifted>.k<kept>.j<junked>.p<placed>.x<skipped>.t<cents> */
+function mfEncodeResults(r){r=r||{};
+  var n=function(v){return Math.max(0,Math.round(v||0));};
+  return 'v1.s'+n(r.sold)+'.g'+n(r.gifted)+'.k'+n(r.kept)+'.j'+n(r.junked)
+    +'.p'+n(r.placed)+'.x'+n(r.skipped)+'.t'+n((r.soldTotal||0)*100);}
+function mfDecodeResults(str){
+  var out={sold:0,gifted:0,kept:0,junked:0,placed:0,skipped:0,soldTotal:0};
+  if(!str||String(str).indexOf('v1.')!==0)return out;
+  String(str).split('.').forEach(function(part){
+    var m=part.match(/^([sgkjpxt])(\d+)$/);if(!m)return;
+    var v=parseInt(m[2],10);
+    if(m[1]==='s')out.sold=v;else if(m[1]==='g')out.gifted=v;
+    else if(m[1]==='k')out.kept=v;else if(m[1]==='j')out.junked=v;
+    else if(m[1]==='p')out.placed=v;else if(m[1]==='x')out.skipped=v;
+    else if(m[1]==='t')out.soldTotal=v/100;});
+  return out;}
+
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     mfPickOpenPack, mfDeckIndicatesPacks, mfWithMarkers,
@@ -717,6 +811,9 @@ if (typeof module !== 'undefined' && module.exports) {
     mfDeckNextIndex, mfDeckProgress,
     mfSellFlowTransition, mfProcessedAdvance,
     mfApiCommandParams, mfParseApiSuccess, mfJunkRoute, mfGiftButtonState,
+    MF_RARITIES, MF_JUNK_VALUES, mfCanonRarity, mfDefaultSellCfg,
+    mfNormalizeSellCfg, mfEncodeSellCfg, mfDecodeSellCfg,
+    mfInlineSellDecision, mfEncodeResults, mfDecodeResults,
   };
 }
 
@@ -754,6 +851,23 @@ function main() {
   const swipeDeck = mfResolveInlinePref(params.get('mfSwipe'),
     loadPrefs().swipeDeck);
   if (params.has('mfSwipe')) savePrefs({ swipeDeck });
+  /* Inline-sell mode (v3.8.0): own toggle, sheet mfSellMode wins +
+     syncs, else ⚙, default OFF. Threshold cfg rides mfSellCfg
+     (base64url JSON); sheet wins + syncs, else stored, else defaults
+     (sell any bid; gift >= 2x JV, gift beats sell).
+     Precedence: inline-sell > inline process > open-and-move-on. */
+  const sellMode = params.has('mfSellMode')
+    ? mfResolveInlinePref(params.get('mfSellMode'), null)
+    : loadPrefs().sellMode === true;
+  if (params.has('mfSellMode')) savePrefs({ sellMode });
+  let sellCfg = mfDefaultSellCfg();
+  if (params.get('mfSellCfg')) {
+    sellCfg = mfDecodeSellCfg(params.get('mfSellCfg'));
+    savePrefs({ sellCfg: mfEncodeSellCfg(sellCfg) });
+  } else if (loadPrefs().sellCfg) {
+    sellCfg = mfDecodeSellCfg(loadPrefs().sellCfg);
+  }
+  const inlineEffective = inlinePacks || sellMode;
   /* Main nation for gift-to-main: sheet mfmain param wins (stored),
      else the ⚙ main nation. */
   const mfmainParam = params.get('mfmain');
@@ -827,11 +941,11 @@ function main() {
        open-pack button, right is always back to queue. */
     const packLikely = mfkind === 'pack' || !!openPack
       || mfDeckIndicatesPacks(document.body && document.body.textContent);
-    if (!mfShouldProcessPack(inlinePacks) && justOpenedPack) {
+    if (!mfShouldProcessPack(inlinePacks, sellMode) && justOpenedPack) {
       /* Inline OFF: pack opened, do NOT process — move right on. */
       showOpenedMoveOn(); showGear(); return;
     }
-    if (inlinePacks && targetNation) {
+    if (inlineEffective && targetNation) {
       hidePack();
       if (openPack) {
         revealRealOpenButton(openPack.el);
@@ -857,7 +971,7 @@ function main() {
     }
     showGear();
     /* Pack processing only inline; inline OFF opens and moves on. */
-    if (mfShouldProcessPack(inlinePacks)) initPackProcessing();
+    if (mfShouldProcessPack(inlinePacks, sellMode)) initPackProcessing();
     return;
   }
 
@@ -871,7 +985,7 @@ function main() {
        top-left escape leaves without opening.
        NON-inline: left button goes to the deck / clicks the real
        button, right is back. */
-    if ((lootBtn || openPack) && targetNation && inlinePacks) {
+    if ((lootBtn || openPack) && targetNation && inlineEffective) {
       hidePack();
       if (openPack) {
         revealRealOpenButton(openPack.el);
@@ -891,18 +1005,18 @@ function main() {
       }
       showPrimary('⬅ Back to queue', 'mf-back', backButton(returnUrl, itemId).fn);
     } else {
-      if (inlinePacks) hidePack();
+      if (inlineEffective) hidePack();
       showPrimary('⬅ Back to queue', 'mf-back', backButton(returnUrl, itemId).fn);
     }
     showGear();
-    if (mfShouldProcessPack(inlinePacks)) initPackProcessing();
+    if (mfShouldProcessPack(inlinePacks, sellMode)) initPackProcessing();
     return;
   }
 
   /* Any other sheet-linked page (e.g. dilemmas list): keep issue links
      carrying our params, proceed bar across the bottom as always. */
   document.querySelectorAll('a[href*="page=show_dilemma"]').forEach(carryParams);
-  if (inlinePacks) hidePack();
+  if (inlineEffective) hidePack();
   showPrimary('⬅ Back to queue', 'mf-back', backButton(returnUrl, itemId).fn);
   showGear();
 
@@ -917,6 +1031,8 @@ function main() {
       + '&mfreturn=' + encodeURIComponent(returnUrl || '')
       + '&mfInline=' + (inlinePacks ? '1' : '0')
       + '&mfSwipe=' + (swipeDeck ? '1' : '0')
+      + '&mfSellMode=' + (sellMode ? '1' : '0')
+      + '&mfSellCfg=' + encodeURIComponent(mfEncodeSellCfg(sellCfg))
       + '&mfmain=' + encodeURIComponent(mainNation || '')
       + '&script=MobileFarm__by_9003__usedBy_' + encodeURIComponent(loadCreds().main || 'unknown')
       + '&userclick=' + Date.now();
@@ -1021,7 +1137,7 @@ function main() {
     openingBusy = true;
     try { sessionStorage.setItem('mf_open_pending',
       JSON.stringify({ nation, item: itemId, ts: Date.now() })); } catch (e) {}
-    if (inlinePacks) {
+    if (inlineEffective) {
       hidePack();
       const b = showPrimary(mfOneButtonLabel('opening'), 'mf-packgold', () => {});
       b.disabled = true;
@@ -1059,7 +1175,7 @@ function main() {
       if (found.length && (nowCount > before || /open_loot_box/.test(location.href)
         || found.some(el => el.closest('[class*="loot"], [class*="pack"], [class*="newcard"]')))) {
         openingBusy = false;
-        if (mfShouldProcessPack(inlinePacks)) await initPackProcessing(found);
+        if (mfShouldProcessPack(inlinePacks, sellMode)) await initPackProcessing(found);
         else showOpenedMoveOn(); /* inline OFF: opened, move right on */
         return;
       }
@@ -1076,7 +1192,7 @@ function main() {
   /* Put the giant button back to 🎁 Open pack after a click that
      didn't take (inline) or re-enable the left button (non-inline). */
   function restoreOpenButton(nation) {
-    if (inlinePacks) {
+    if (inlineEffective) {
       hidePack();
       showPrimary(mfOneButtonLabel('open-pack'), 'mf-packgold',
         () => clickRealOpenButton(nation));
@@ -1148,6 +1264,8 @@ function main() {
       mfreturn: returnUrl || '',
       mfInline: inlinePacks ? '1' : '0',
       mfSwipe: swipeDeck ? '1' : '0',
+      mfSellMode: sellMode ? '1' : '0',
+      mfSellCfg: mfEncodeSellCfg(sellCfg),
       mfmain: mainNation || '',
       mfkind: mfkind || 'pack',
       script: 'MobileFarm__by_9003__usedBy_' + (loadCreds().main || 'unknown'),
@@ -1166,8 +1284,13 @@ function main() {
     return {
       label: '⬅ Back to queue', cls: 'mf-back',
       fn: () => {
-        if (ret) location.href = ret + (ret.includes('?') ? '&' : '?') + 'done=' + encodeURIComponent(item || '');
-        else history.back();
+        if (ret) {
+          let u = ret + (ret.includes('?') ? '&' : '?') + 'done=' + encodeURIComponent(item || '');
+          if (mfPackCards.length || mfSessionResults) {
+            u += '&mfResults=' + encodeURIComponent(mfEncodeResults(mfCurrentResults()));
+          }
+          location.href = u;
+        } else history.back();
       },
     };
   }
@@ -1290,6 +1413,8 @@ function main() {
       + '&mfreturn=' + encodeURIComponent(returnUrl || '')
       + '&mfInline=' + (inlinePacks ? '1' : '0')
       + '&mfSwipe=' + (swipeDeck ? '1' : '0')
+      + '&mfSellMode=' + (sellMode ? '1' : '0')
+      + '&mfSellCfg=' + encodeURIComponent(mfEncodeSellCfg(sellCfg))
       + '&mfmain=' + encodeURIComponent(mainNation || '')
       + '&mfkind=' + encodeURIComponent(mfkind || '');
     const add = (u) => u + (u.includes('?') ? '&' : '?') + extra;
@@ -1395,7 +1520,7 @@ function main() {
     if (!containers.length) return;
     packProcessingActive = true;
     try { sessionStorage.removeItem('mf_open_pending'); } catch (e) {}
-    if (inlinePacks) {
+    if (inlineEffective) {
       hidePack(); hideEscape();
       showPrimary('⬅ Back to queue', 'mf-back', backButton(returnUrl, itemId).fn);
     }
@@ -1418,7 +1543,7 @@ function main() {
 
     /* Grid fallback only: pre-flip everything face-up. Reveal mode
        deals cards FACE-DOWN; Jeremy flips each one himself. */
-    if (!swipeDeck) {
+    if (!swipeDeck && !sellMode) {
       let flipped = 0;
       for (const c of containers) {
         const control = mfFaceDownControl(c) ? mfFlipTarget(c) : null;
@@ -1443,13 +1568,15 @@ function main() {
       return { container, info, index: i,
         value: info.value.value, hasBid: info.value.hasBid };
     });
-    const ordered = swipeDeck
-      ? mfSortCardsForReveal(described) : mfSortCardsByValue(described);
+    const ordered = mfSortCardsByValue(described);
     const cards = ordered.map(d =>
       mfAttachCardControls(d.container, d.info, d.index, panel, grid, statusEl));
+    mfFoldResults(); /* earlier pack this stop -> session totals */
     mfPackCards = cards;
     cards.forEach(card => mfRenderSellButton(card));
-    if (swipeDeck) {
+    if (sellMode) {
+      mfInitSellMode(cards, panel, grid, titleEl, statusEl);
+    } else if (swipeDeck) {
       mfInitRevealDeck(cards, panel, grid, titleEl, statusEl);
       mfPackBurst(panel);
     } else {
@@ -1600,6 +1727,7 @@ function main() {
         ? '🎁 Pack — ' + left + ' card' + (left === 1 ? '' : 's') + ' to process'
         : '🎁 Pack done — ⬅ Back to queue (bottom bar)';
     }
+    if (mfSellModeActive) return; /* sell-mode render owns the big bar */
     const nextCtrl = !left && targetNation && !openingBusy
       ? findOpenPackControl() : null;
     if (!left && inlinePacks && nextCtrl) {
@@ -1631,7 +1759,8 @@ function main() {
        The registry (mfPackCards) keeps it for totals. */
     card.row.remove();
     mfSetBusy(cards, false);
-    if (swipeDeck) mfSwipeAdvance(cards, titleEl, card);
+    if (mfSellModeActive && mfSellState) mfSellModeRender();
+    else if (swipeDeck) mfSwipeAdvance(cards, titleEl, card);
     else mfUpdatePackTitle(cards, titleEl);
   }
 
@@ -1954,45 +2083,60 @@ function main() {
      X-Pin -> execute. Password from ⚙ settings, sent only to
      nationstates.net. One manual action, sequential, no auto-retry.
      Returns {ok, message}. */
-  async function mfApiCardCommand(command, card, extra) {
+  function mfApiCreds(card) {
     const nation = loggedNation || targetNation || '';
     const creds = loadCreds();
-    const password = creds.overrides[nation] || creds.shared || '';
+    return { nation, password: creds.overrides[nation] || creds.shared || '' };
+  }
+  async function mfApiPost(params, headers) {
+    const apiUrl = 'https://www.nationstates.net/cgi-bin/api.cgi?script='
+      + 'MobileFarm__by_9003__usedBy_' + encodeURIComponent(loadCreds().main || 'unknown')
+      + '&userclick=' + Date.now();
+    const wait = Math.max(0, 700 - (Date.now() - mfLastFetchAt));
+    if (wait) await mfSleep(wait);
+    mfLastFetchAt = Date.now();
+    const res = await fetch(apiUrl, { method: 'POST', credentials: 'same-origin',
+      headers: Object.assign({ 'Content-Type': 'application/x-www-form-urlencoded' }, headers),
+      body: new URLSearchParams(params).toString() });
+    return { status: res.status, text: await res.text(),
+      pin: res.headers.get('X-Pin') };
+  }
+  /* Tap 1 of an API command: prepare -> {token, pin}. */
+  async function mfApiPrepare(command, card, extra) {
+    const { nation, password } = mfApiCreds(card);
     if (!password) return { ok: false, message: 'no password saved in ⚙ settings' };
     if (!card.info.cardId || !card.info.season) {
       return { ok: false, message: 'card id/season not found on card' };
     }
-    const apiUrl = 'https://www.nationstates.net/cgi-bin/api.cgi?script='
-      + 'MobileFarm__by_9003__usedBy_' + encodeURIComponent(loadCreds().main || 'unknown')
-      + '&userclick=' + Date.now();
-    const post = async (params, headers) => {
-      const wait = Math.max(0, 700 - (Date.now() - mfLastFetchAt));
-      if (wait) await mfSleep(wait);
-      mfLastFetchAt = Date.now();
-      const res = await fetch(apiUrl, { method: 'POST', credentials: 'same-origin',
-        headers: Object.assign({ 'Content-Type': 'application/x-www-form-urlencoded' }, headers),
-        body: new URLSearchParams(params).toString() });
-      return { status: res.status, text: await res.text(),
-        pin: res.headers.get('X-Pin') };
-    };
     try {
-      const prep = await post(mfApiCommandParams(command, nation,
+      const prep = await mfApiPost(mfApiCommandParams(command, nation,
         card.info.cardId, card.info.season, extra, 'prepare'),
         { 'X-Password': password });
       const token = mfParseApiSuccess(prep.text);
       if (prep.status !== 200 || !token || !prep.pin) {
         return { ok: false, message: 'prepare failed (HTTP ' + prep.status + ')' };
       }
-      const exec = await post(mfApiCommandParams(command, nation,
-        card.info.cardId, card.info.season, extra, 'execute', token),
+      return { ok: true, token, pin: prep.pin, message: '' };
+    } catch (e) { return { ok: false, message: e.message }; }
+  }
+  /* Tap 2: execute with the prepared token + X-Pin. */
+  async function mfApiExecute(command, card, extra, prep) {
+    const { nation } = mfApiCreds(card);
+    try {
+      const exec = await mfApiPost(mfApiCommandParams(command, nation,
+        card.info.cardId, card.info.season, extra, 'execute', prep.token),
         { 'X-Pin': prep.pin });
       if (exec.status !== 200 || !mfParseApiSuccess(exec.text)) {
         return { ok: false, message: 'execute failed (HTTP ' + exec.status + ')' };
       }
       return { ok: true, message: '' };
-    } catch (e) {
-      return { ok: false, message: e.message };
-    }
+    } catch (e) { return { ok: false, message: e.message }; }
+  }
+  /* Manual junk/gift: prepare+execute in the one tap, as before. */
+  async function mfApiCardCommand(command, card, extra) {
+    const prep = await mfApiPrepare(command, card, extra);
+    if (!prep.ok) return prep;
+    return mfApiExecute(command, card, extra, prep);
   }
 
   /* Junk via API first (v3.6.0); fallback to page ajax junk. */
@@ -2233,6 +2377,314 @@ function main() {
   }
 
 
+
+  /* ===== inline-sell mode (v3.8.0) =====
+     Big bottom bar drives everything: for each actionable card
+     (value desc, thresholds from sellCfg, gift beats sell) tap 1
+     fetches localid / prepares the gift, tap 2 submits. Two taps
+     fire exactly ONE sale/gift. Non-actionable cards are skipped
+     in labeling (left in deck, counted skipped). Small top-left
+     escapes: Skip card / Manual processing. Results pass back in
+     the return URL (mfResults). */
+  let mfSellModeActive = false;
+  let mfSellState = null; /* {cards,titleEl,statusEl,panel,idx,phase,pending,decision} */
+  let mfSessionResults = null; /* folded results from earlier packs this stop */
+  function mfResultsFromCards(cards) {
+    const sum = mfPackTotals(cards || []);
+    return { sold: sum.sold, gifted: sum.gifted, kept: sum.kept,
+      junked: sum.junked, placed: sum.placed, skipped: sum.skipped || 0,
+      soldTotal: sum.soldTotal };
+  }
+  function mfFoldResults() {
+    if (!mfPackCards.length) return;
+    const cur = mfResultsFromCards(mfPackCards);
+    if (!mfSessionResults) { mfSessionResults = cur; return; }
+    for (const k of Object.keys(cur)) mfSessionResults[k] =
+      (mfSessionResults[k] || 0) + cur[k];
+  }
+  function mfCurrentResults() {
+    const cur = mfResultsFromCards(mfPackCards);
+    if (!mfSessionResults) return cur;
+    const out = Object.assign({}, mfSessionResults);
+    for (const k of Object.keys(cur)) out[k] = (out[k] || 0) + cur[k];
+    return out;
+  }
+  function mfDecisionFor(card) {
+    return mfInlineSellDecision(
+      { rarity: card.info.rarity, mv: card.info.mvNum, badge: card.badge },
+      sellCfg);
+  }
+  function mfInitSellMode(cards, panel, grid, titleEl, statusEl) {
+    mfSellModeActive = true;
+    grid.classList.add('mf-sellmode');
+    mfSellState = { cards, panel, grid, titleEl, statusEl, idx: 0,
+      phase: 'idle', pending: null, decision: null };
+    mfPackBurst(panel);
+    mfSellModeRender();
+  }
+  function mfSellModeCurrent() {
+    const st = mfSellState; if (!st) return null;
+    while (st.idx < st.cards.length) {
+      const card = st.cards[st.idx];
+      if (card.state !== 'open') { st.idx++; continue; }
+      const d = mfDecisionFor(card);
+      if (d.action === 'skip') {
+        card.state = mfNextCardState(card.state, 'skip');
+        card.noteEl.textContent = 'Skipped (' + d.reason + ') — left in deck';
+        card.row.remove();
+        st.idx++; continue;
+      }
+      st.decision = d;
+      return card;
+    }
+    st.decision = null;
+    return null;
+  }
+  function mfSellModeShowCard(card) {
+    const st = mfSellState;
+    st.cards.forEach(c => {
+      c.row.classList.toggle('mf-deck-current', c === card);
+      c.row.classList.toggle('mf-deck-hidden', c !== card);
+      c.row.classList.remove('mf-deck-next');
+    });
+    if (card) {
+      card.row.style.transform = ''; card.row.style.opacity = '';
+      mfRefreshCardFace(card); mfRenderSellButton(card);
+    }
+  }
+  function mfSellModeRender() {
+    const st = mfSellState; if (!st) return;
+    const card = mfSellModeCurrent();
+    mfUpdatePackTitle(st.cards, st.titleEl);
+    if (!card) {
+      mfSellModeActive = false;
+      hideEscape();
+      const manual = document.getElementById('mf-manual');
+      if (manual) manual.style.display = 'none';
+      const sum = mfPackTotals(st.cards);
+      st.titleEl.textContent = '🎉 Inline sell done';
+      st.statusEl.textContent = sum.label
+        + ' — results pass back to the queue in the return URL.';
+      const nextCtrl = targetNation && !openingBusy ? findOpenPackControl() : null;
+      if (nextCtrl) {
+        revealRealOpenButton(nextCtrl.el);
+        showPrimary(mfOneButtonLabel('open-next-pack'), 'mf-packgold',
+          () => clickRealOpenButton(targetNation));
+        showEscape('⬅ Back to queue', backButton(returnUrl, itemId).fn);
+      } else {
+        showPrimary('⬅ Back to queue', 'mf-back', backButton(returnUrl, itemId).fn);
+      }
+      return;
+    }
+    mfSellModeShowCard(card);
+    const d = st.decision;
+    const left = st.cards.filter(c => c.state === 'open').length;
+    st.titleEl.textContent = '💰 Inline sell — ' + left + ' to go · '
+      + card.info.name + (card.info.rarity ? ' (' + card.info.rarity + ')' : '');
+    if (st.phase === 'confirm-sell' && st.pending) {
+      showPrimary('✓ Confirm sell @ ' + mfFormatPrice(st.pending.price),
+        'mf-packgold', () => mfSellModeTap());
+      showEscape('✕ Cancel sale', () => mfSellModeCancel());
+    } else if (st.phase === 'confirm-gift' && st.pending) {
+      showPrimary('✓ Confirm gift → ' + mainNation.replace(/_/g, ' '),
+        'mf-packgold', () => mfSellModeTap());
+      showEscape('✕ Cancel gift', () => mfSellModeCancel());
+    } else if (st.phase === 'fetching' || st.phase === 'submitting') {
+      const b = showPrimary(st.phase === 'fetching' ? 'Fetching…' : 'Submitting…',
+        'mf-packgold', () => {});
+      b.disabled = true;
+      hideEscape();
+    } else if (d.action === 'gift') {
+      const gs = mfGiftButtonState(mainNation, loggedNation || targetNation);
+      st.statusEl.textContent = gs.enabled
+        ? 'Gift rule hit (' + d.reason + ', value '
+          + (d.value != null ? mfFormatPrice(d.value) : '—')
+          + '). Tap 1 prepares, tap 2 gifts. Fee = junk value.'
+        : 'Gift rule hit but ' + (gs.reason === 'already-main'
+          ? 'already on main' : 'no main set') + ' — Skip or Manual.';
+      showPrimary('🎁 Gift ' + card.info.name + ' → '
+        + (mainNation || 'main').replace(/_/g, ' ') + ' — tap to prepare',
+        'mf-packgold', () => mfSellModeTap());
+      showEscape('Skip card', () => mfSellModeSkip());
+    } else {
+      st.statusEl.textContent = 'Bid ' + (d.bid != null ? mfFormatPrice(d.bid) : 'marker')
+        + ' · MV ' + (d.mv != null ? mfFormatPrice(d.mv) : '—')
+        + ' · sell @ max(MV, bid). Tap 1 fetches localid, tap 2 submits.';
+      showPrimary('Sell ' + card.info.name + ' @ '
+        + (d.price != null ? mfFormatPrice(d.price) : '?') + ' — tap to fetch',
+        'mf-go', () => mfSellModeTap());
+      showEscape('Skip card', () => mfSellModeSkip());
+    }
+    mfSellModeManualBtn();
+  }
+  function mfSellModeManualBtn() {
+    let btn = document.getElementById('mf-manual');
+    if (!btn) {
+      btn = document.createElement('button');
+      btn.type = 'button'; btn.id = 'mf-manual'; btn.className = 'mf-escape';
+      btn.style.top = 'calc(72px + env(safe-area-inset-top))';
+      btn.textContent = 'Manual processing';
+      btn.addEventListener('click', mfSellModeExitManual);
+      document.body.appendChild(btn);
+    }
+    btn.style.display = mfSellModeActive ? '' : 'none';
+  }
+  function mfSellModeExitManual() {
+    const st = mfSellState; if (!st || mfBusy) return;
+    mfSellModeActive = false; st.phase = 'idle'; st.pending = null;
+    st.grid.classList.remove('mf-sellmode');
+    st.cards.forEach(c => {
+      c.row.classList.remove('mf-deck-hidden', 'mf-deck-current', 'mf-deck-next');
+      mfRenderSellButton(c);
+    });
+    hideEscape();
+    const manual = document.getElementById('mf-manual');
+    if (manual) manual.style.display = 'none';
+    st.statusEl.textContent = 'Manual processing — Keep / Gift / Sell above each card.';
+    showPrimary('⬅ Back to queue', 'mf-back', backButton(returnUrl, itemId).fn);
+    mfUpdatePackTitle(st.cards, st.titleEl);
+  }
+  function mfSellModeSkip() {
+    const st = mfSellState; if (!st || mfBusy) return;
+    const card = st.cards[st.idx];
+    if (card && card.state === 'open') {
+      card.state = mfNextCardState(card.state, 'skip');
+      card.row.remove();
+      st.statusEl.textContent = 'Skipped ' + card.info.name + ' — left in deck.';
+    }
+    st.phase = 'idle'; st.pending = null;
+    mfSellModeRender();
+  }
+  function mfSellModeCancel() {
+    const st = mfSellState; if (!st || mfBusy) return;
+    st.phase = 'idle'; st.pending = null;
+    st.statusEl.textContent = 'Cancelled — nothing submitted.';
+    mfSellModeRender();
+  }
+  async function mfSellModeTap() {
+    const st = mfSellState; if (!st || mfBusy) return;
+    const card = st.cards[st.idx];
+    if (!card || card.state !== 'open') { mfSellModeRender(); return; }
+    if (st.phase === 'confirm-sell') return mfSellModeSubmitSell(card);
+    if (st.phase === 'confirm-gift') return mfSellModeSubmitGift(card);
+    if (st.phase !== 'idle') return;
+    const d = mfDecisionFor(card); st.decision = d;
+    if (d.action === 'gift') {
+      const gs = mfGiftButtonState(mainNation, loggedNation || targetNation);
+      if (!gs.enabled) {
+        st.statusEl.textContent = gs.reason === 'already-main'
+          ? 'Already on main — Skip or Manual.' : 'Set main nation to gift.';
+        return;
+      }
+      st.phase = 'fetching'; mfSetBusy(st.cards, true); mfSellModeRender();
+      const prep = await mfApiPrepare('giftcard', card, { to: mainNation });
+      mfSetBusy(st.cards, false);
+      if (!prep.ok) {
+        st.phase = 'idle';
+        st.statusEl.textContent = '⚠️ Gift prepare failed (' + prep.message
+          + ') — tap to retry, Skip, or Manual. Nothing auto-retried.';
+        mfSellModeRender(); return;
+      }
+      st.pending = prep; st.phase = 'confirm-gift';
+      st.statusEl.textContent = 'Prepared. Tap 2 gifts ' + card.info.name
+        + ' to ' + mainNation.replace(/_/g, ' ') + ' (fee = junk value).';
+      mfSellModeRender(); return;
+    }
+    if (d.action !== 'sell' || !card.auctionUrl) { mfSellModeRender(); return; }
+    st.phase = 'fetching'; mfSetBusy(st.cards, true); mfSellModeRender();
+    let form, freshBid;
+    try {
+      const { status, text } = await mfSpacedFetch(mfIdentified(card.auctionUrl));
+      if (status >= 400) throw new Error('HTTP ' + status);
+      freshBid = mfHighestBidFromHtml(text);
+      form = mfExtractSellForm(text);
+    } catch (e) {
+      mfSetBusy(st.cards, false); st.phase = 'idle';
+      st.statusEl.textContent = '⚠️ Fetch failed (' + e.message
+        + ') — tap to re-fetch. Nothing auto-retried.';
+      mfSellModeRender(); return;
+    }
+    mfSetBusy(st.cards, false);
+    card.badge = freshBid == null
+      ? { kind: 'none', amount: null, source: 'auction-fetch' }
+      : { kind: 'amount', amount: freshBid, source: 'auction-fetch' };
+    const fresh = mfDecisionFor(card);
+    if (fresh.action !== 'sell') {
+      st.phase = 'idle';
+      st.statusEl.textContent = 'Fresh bid no longer meets the sell rule ('
+        + fresh.reason + ') — Skip or Manual.';
+      mfRenderSellButton(card); mfSellModeRender(); return;
+    }
+    if (!form || !form.localid) {
+      st.phase = 'idle';
+      st.statusEl.textContent = '⚠️ No sell form/localid found — tap to re-fetch.';
+      mfSellModeRender(); return;
+    }
+    const pricing = mfSellPricing(card.info.mvNum, card.badge, freshBid);
+    st.pending = { form, pricing, price: pricing.price };
+    st.phase = 'confirm-sell';
+    st.statusEl.textContent = 'Localid fetched. MV '
+      + (pricing.mv != null ? mfFormatPrice(pricing.mv) : '—') + ' · Bid '
+      + (pricing.bid != null ? mfFormatPrice(pricing.bid) : '—') + ' — '
+      + pricing.note + '. Tap 2 submits at exactly '
+      + mfFormatPrice(pricing.price) + '.';
+    mfSellModeRender();
+  }
+  async function mfSellModeSubmitSell(card) {
+    const st = mfSellState; const { form, pricing, price } = st.pending;
+    st.phase = 'submitting'; card.submitting = true;
+    mfSetBusy(st.cards, true); mfSellModeRender();
+    try {
+      const action = mfIdentified(new URL(form.action || card.auctionUrl, location.href).href);
+      const fields = mfAssembleSellFields(form, price);
+      const { status, text } = await mfSpacedFetch(action, {
+        method: form.method || 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams(fields).toString(),
+      });
+      const state = mfSellResponseState(text, status);
+      card.submitting = false; st.pending = null; st.phase = 'idle';
+      if (state === 'sold' || state === 'placed' || state === 'unknown') {
+        card.sellPrice = price;
+        st.statusEl.textContent = state === 'sold'
+          ? '💰 Sold ' + card.info.name + ' @ ' + mfFormatPrice(price) + ' — next.'
+          : state === 'placed'
+            ? 'Ask placed @ ' + mfFormatPrice(price) + ' — ' + pricing.note
+            : '⚠️ Submitted, result unclear — verify on card page.';
+        mfMarkCard(card, st.cards, st.titleEl,
+          state === 'sold' ? 'sold' : state,
+          (state === 'sold' ? 'Sold @ ' : 'Ask @ ') + mfFormatPrice(price));
+      } else {
+        st.statusEl.textContent = '⚠️ Sell rejected (stale localid/security) — '
+          + 'tap to re-fetch. Nothing auto-retried.';
+        mfSetBusy(st.cards, false); mfSellModeRender();
+      }
+    } catch (e) {
+      card.submitting = false; st.pending = null; st.phase = 'idle';
+      card.sellPrice = price;
+      st.statusEl.textContent = '⚠️ Submit failed (' + e.message
+        + ') — result unknown, verify. Nothing auto-retried.';
+      mfMarkCard(card, st.cards, st.titleEl, 'pending', 'Sell unknown — verify');
+    }
+  }
+  async function mfSellModeSubmitGift(card) {
+    const st = mfSellState; const prep = st.pending;
+    st.phase = 'submitting'; mfSetBusy(st.cards, true); mfSellModeRender();
+    const r = await mfApiExecute('giftcard', card, { to: mainNation }, prep);
+    st.pending = null; st.phase = 'idle';
+    if (r.ok) {
+      st.statusEl.textContent = '🎁 Gifted ' + card.info.name + ' to '
+        + mainNation.replace(/_/g, ' ') + ' — next.';
+      mfVibrate([25, 40, 25]);
+      mfMarkCard(card, st.cards, st.titleEl, 'gifted',
+        'Gifted 🎁 → ' + mainNation.replace(/_/g, ' '));
+    } else {
+      st.statusEl.textContent = '⚠️ Gift execute failed (' + r.message
+        + ') — tap to prepare again. Nothing auto-retried.';
+      mfSetBusy(st.cards, false); mfSellModeRender();
+    }
+  }
+
   /* Panel shell, shared by pack processing and the no-open-button
      diagnostics. Opening itself never fetches anything — see
      clickRealOpenButton. */
@@ -2344,7 +2796,7 @@ function main() {
   }
 
   function loadPrefs() {
-    let p = { inlinePacks: true, swipeDeck: true };
+    let p = { inlinePacks: true, swipeDeck: true, sellMode: false, sellCfg: null };
     try {
       const raw = gmGet('mf_prefs') || safeLs('mf_prefs');
       if (raw) p = Object.assign(p, JSON.parse(raw));
@@ -2380,6 +2832,13 @@ function main() {
       '<label style="display:flex;gap:10px;align-items:center;font-size:16px;color:#f2f4fa">' +
       '<input type="checkbox" id="mf-set-swipe" style="width:26px;height:26px"> ' +
       'Power-pack reveal — flip each card, then Keep or Sell</label>' +
+      '<label style="display:flex;gap:10px;align-items:center;font-size:16px;color:#f2f4fa">' +
+      '<input type="checkbox" id="mf-set-sellmode" style="width:26px;height:26px"> ' +
+      'Inline sell mode — big bar sells/gifts pack cards</label>' +
+      '<p>Inline sell mode (own toggle; precedence: inline-sell &gt; inline process &gt; open-and-move-on): ' +
+      'the big bottom bar offers each actionable card — tap 1 fetches localid / prepares gift, tap 2 submits; ' +
+      'two taps fire exactly one sale/gift. Per-rarity sell/gift thresholds are edited in the sheet Setup ' +
+      '(defaults: sell any bid marker; gift to main at value ≥ 2× junk value, gift beats sell) and sync here.</p>' +
       '<p>On (default): cards dealt face-down one at a time, highest value first, tap to flip, then Keep or Sell ' +
       '(sell at max of MV / standing bid; no MV/bid = can\'t sell). ' +
       'Off: all cards face-up in a grid with Keep/Sell buttons. ' +
@@ -2395,6 +2854,7 @@ function main() {
     overlay.querySelector('#mf-set-over').value = overrideText;
     overlay.querySelector('#mf-set-inline').checked = inlinePacks;
     overlay.querySelector('#mf-set-swipe').checked = swipeDeck;
+    overlay.querySelector('#mf-set-sellmode').checked = sellMode;
     overlay.querySelector('#mf-set-close').addEventListener('click', () => overlay.remove());
     overlay.querySelector('#mf-set-save').addEventListener('click', () => {
       const overrides = {};
@@ -2403,7 +2863,8 @@ function main() {
         if (i > 0) overrides[line.slice(0, i).trim().toLowerCase().replace(/\s+/g, '_')] = line.slice(i + 1).trim();
       });
       savePrefs({ inlinePacks: overlay.querySelector('#mf-set-inline').checked,
-        swipeDeck: overlay.querySelector('#mf-set-swipe').checked });
+        swipeDeck: overlay.querySelector('#mf-set-swipe').checked,
+        sellMode: overlay.querySelector('#mf-set-sellmode').checked });
       saveCreds({
         main: overlay.querySelector('#mf-set-main').value.trim(),
         shared: overlay.querySelector('#mf-set-shared').value,
@@ -2580,6 +3041,10 @@ function main() {
       .mf-stamp-keep{left:14px;color:#8fb7ff;border-color:#8fb7ff;transform:rotate(-12deg)}
       .mf-stamp-sell{right:14px;color:#37c978;border-color:#37c978;transform:rotate(12deg)}
       .mf-stamp-gift{left:50%;margin-left:-52px;color:#c9a6ff;border-color:#c9a6ff}
+      #mf-pack-cards.mf-sellmode .mf-card-actions{display:none!important}
+      #mf-pack-cards.mf-sellmode .mf-card-wrap{grid-area:1/1}
+      #mf-pack-cards.mf-sellmode{display:grid;grid-template-columns:1fr}
+      #mf-pack-cards.mf-sellmode .mf-deck-hidden{display:none}
       .mf-card-actions .mf-confirming{background:linear-gradient(180deg,#ffd23e,#e0a02b);
         color:#2b1a02;box-shadow:0 6px 22px rgba(255,210,62,.55);
         outline:3px solid #fff3c4;outline-offset:-3px}

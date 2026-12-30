@@ -187,6 +187,52 @@ accept **tap or swipe up** (≥48px, mostly vertical, within 1.2s); disabled
 states ("Building…") ignore both, and a swipe suppresses its trailing click
 so an action can never fire twice.
 
+### Inline sell mode (v3.8.0)
+
+Own toggle in sheet Setup (**Inline sell mode**; userscript ⚙ mirrors it,
+sheet wins, sent as `mfSellMode` + `mfSellCfg`). Precedence:
+**inline-sell > inline process > open-and-move-on**. Manual Keep/Gift/Sell
+processing remains when it's off; inline-off open-and-move-on is unchanged
+when both are off.
+
+Flow is all on the big bottom bar: answer → 🎁 Open pack → for each
+actionable card (highest value first) the bar shows the next action.
+**Two taps fire exactly one sale/gift** (NS rules: manual, sequential,
+simultaneity, identified `script`+`userclick`, no automatic fetches —
+labels read DOM badges; fetch/prepare only on tap 1):
+
+- Sell: `Sell <name> @ <price> — tap to fetch` → tap 1 fetches the auction
+  page fresh (current bid + `localid`) → `✓ Confirm sell @ <price>` →
+  tap 2 submits at max(MV, fresh bid) with that localid. If the fresh bid
+  no longer meets the rule, nothing submits.
+- Gift: `🎁 Gift <name> → <main> — tap to prepare` → tap 1 API
+  `giftcard` prepare → `✓ Confirm gift` → tap 2 execute (fee = junk value).
+- Non-actionable cards are skipped in labeling and left in the deck.
+  Small top-left escapes: **Skip card** (✕ Cancel while confirming) and
+  **Manual processing** (drops to Keep/Gift/Sell buttons for this pack).
+
+Per-rarity settings (sheet Setup, persisted, synced to the userscript):
+
+| Rarity | Junk value | Sell default | Gift default (≥ value) |
+|---|---|---|---|
+| common | 0.01 | any bid marker | 0.02 (2×JV) |
+| uncommon | 0.05 | any bid marker | 0.10 |
+| rare | 0.10 | any bid marker | 0.20 |
+| ultra-rare | 0.20 | any bid marker | 0.40 |
+| epic | 0.50 | any bid marker | 1.00 |
+| legendary | 1.00 | any bid marker | 2.00 |
+
+Each rarity has Sell on/off + minimum bid, Gift on/off + gift threshold,
+and **Always gift** (e.g. all legendary → main; or set epic gift ≥ 2).
+Value = max(MV, bid); **gift takes precedence over sell** when its rule
+hits. A presence-only bid marker (no price) sells only when the sell
+minimum is 0. Sell price basis is fixed: max(MV, bid).
+
+**Results pass back** in the return URL: Back to queue navigates to
+`?done=<item>&mfResults=v1.s<sold>.g<gifted>.k<kept>.j<junked>.p<placed>.x<skipped>.t<total cents>`;
+the sheet shows a Last pack line and accumulates sold/gifted totals in
+the queue stats.
+
 ## Rules compliance (by design)
 
 - **Every restricted action is your gesture:** answering an issue, opening a
@@ -307,6 +353,8 @@ card done-states (fixture HTML), real-button pick priority
 (`.button.lootboxbutton` first, then the "Open Pack" form, literal click/submit, our own button never
 picked), inline preference resolution, sell pricing max(MV,bid) / no-bid-junk,
 flip state machine, rarity tiers, reveal order, pack summary,
+inline-sell thresholds (defaults 2×JV, gift precedence, always-gift,
+disabled/below-threshold skips), cfg/results encode-decode,
 one-button state machine sequence, no-button diagnostics (controls
 listed, no field values / marker query leaked), fetch-based opening
 fully removed, and
