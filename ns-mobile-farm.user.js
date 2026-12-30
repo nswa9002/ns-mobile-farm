@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         NS Mobile Farm
 // @namespace    ns-mobile-farm
-// @version      3.21.0
-// @description  Touch companion for the Mobile Farm tap-through sheet: ONE huge fixed right-side button (tap or swipe up) drives everything in inline mode — Next, log in, answer, open pack, back to queue. Pack opening feels like a power-pack app: burst, cards dealt one at a time, highest value first, auto-flipped face-up as shown (toggleable, rarity glow); KEEP or SELL never locked — values read from the card before flipping — sell at the standing bid price only when bid >= MV (bid below MV never sells — gift rules or skip; manual Sell disabled) — the Sell button itself becomes Confirm — + localid, disabled with no MV/bid. Optional inline-sell mode: big bar two-tap sells and one-tap gifts pack cards by per-rarity thresholds (gift when value is over 1.00 by default, legendaries always gift, gift beats sell; bid below MV never sells), results pass back to queue. Captcha ("Paperwork Inspection") pages lock the big bar until you solve the captcha yourself, then the bar becomes Proceed and clicks the page's own Proceed control — never solved or bypassed for you. Tap stats count every action tap by type per session and overall (sheet panel + bar line). The big bar does NOT lock on tap or on page arrival/navigation; it locks only once a request has actually been dispatched (fetch sent, form submit fired, page ajax clicked) and unlocks immediately when that response returns or errors, with a 15s watchdog auto-release if a dispatched request never returns (captcha lock exempt); per-action spent flags prevent double-taps/double submits without a grey lockout. Skip-queue-between-puppets (default on): after a stop finishes the bar goes straight to the next puppet in the chain, Back to queue stays as the small escape; gift is API c=giftcard prepare+execute in one tap, no page form. Only acts on URLs carrying mobilefarm=1. Never auto-clicks a restricted action — every login/answer/open/sell is your gesture (card flips are display-only; auto-flip removes the page's "flipped" class (flipped+ready = back showing; ready alone = face showing) in the DOM, display-only, no clicks or requests).
+// @version      3.22.0
+// @description  Touch companion for the Mobile Farm tap-through sheet: ONE huge fixed right-side button (tap or swipe up) drives everything in inline mode — Next, log in, answer, open pack, back to queue. Pack opening feels like a power-pack app: burst, cards dealt one at a time, highest value first, auto-flipped face-up as shown (toggleable, rarity glow); KEEP or SELL never locked — values read from the card before flipping — sell at the standing bid price only when bid >= MV (bid below MV never sells — gift rules or skip; manual Sell disabled) — the Sell button itself becomes Confirm — + localid, disabled with no MV/bid. Optional inline-sell mode: big bar two-tap sells and one-tap gifts pack cards by per-rarity thresholds (gift when value is over 1.00 by default, legendaries always gift, gift beats sell; bid below MV never sells), results pass back to queue. Captcha ("Paperwork Inspection") pages lock the big bar until you solve the captcha yourself, then the bar becomes Proceed and clicks the page's own Proceed control — never solved or bypassed for you. Tap stats count every action tap by type per session and overall (sheet panel + diagnostics). The big bar does NOT lock on tap or on page arrival/navigation; it locks only once a request has actually been dispatched (fetch sent, form submit fired, page ajax clicked) and unlocks immediately when that response returns or errors, with a 15s watchdog auto-release if a dispatched request never returns (captcha lock exempt); per-action spent flags prevent double-taps/double submits without a grey lockout. Skip-queue-between-puppets (default on): after a stop finishes the bar goes straight to the next puppet in the chain, Back to queue stays as the small escape; gift is API c=giftcard prepare+execute in one tap, no page form. Only acts on URLs carrying mobilefarm=1. Never auto-clicks a restricted action — every login/answer/open/sell is your gesture (card flips are display-only; auto-flip removes the page's "flipped" class (flipped+ready = back showing; ready alone = face showing) in the DOM, display-only, no clicks or requests).
 // @match        https://www.nationstates.net/*
 // @grant        GM_getValue
 // @grant        GM_setValue
@@ -2299,6 +2299,7 @@ function main() {
       btn.disabled = true;
       btn.classList.add('mf-locked');
       btn.textContent = label || 'Working…';
+      if (packProcessingActive) return; /* no tap line in pack view */
       const tag = document.createElement('span');
       tag.className = 'mf-inlinesell-tag mf-tap-tag';
       tag.textContent = mfTapTagText();
@@ -2315,6 +2316,7 @@ function main() {
       const prev = btn.dataset.mfPrevLabel;
       if (prev) {
         btn.textContent = prev;
+        if (packProcessingActive) { delete btn.dataset.mfPrevLabel; return; }
         const tag = document.createElement('span');
         tag.className = 'mf-inlinesell-tag mf-tap-tag';
         tag.textContent = mfTapTagText();
@@ -2359,7 +2361,7 @@ function main() {
     }
     primaryBtn.className = primaryCls + (locked ? ' mf-locked' : '');
     primaryBtn.textContent = label;
-    { /* session/overall tap line (+ inline-sell proof) on the bar */
+    if (!packProcessingActive) { /* tap line on the bar, never in pack view */
       const tag = document.createElement('span');
       tag.className = 'mf-inlinesell-tag mf-tap-tag';
       tag.textContent = mfTapTagText();
@@ -2881,11 +2883,11 @@ function main() {
 
     const panel = document.createElement('div');
     panel.id = 'mf-pack-panel';
-    panel.innerHTML = '<div class="mf-pack-title">Opening pack…</div>' +
-      '<div class="mf-pack-dots"></div>' +
-      '<div class="mf-pack-total"></div>' +
-      '<div class="mf-pack-status"></div>' +
-      '<div class="mf-pack-summary"></div><div class="mf-pack-diag"></div>';
+    /* Minimal pack view: no title/dots/total/summary above the card.
+       Panel holds only an error status (hidden when empty) + diag;
+       name, rarity/value line and buttons live on the card itself. */
+    panel.innerHTML = '<div class="mf-pack-title"></div>' +
+      '<div class="mf-pack-status"></div><div class="mf-pack-diag"></div>';
     document.body.insertBefore(panel, document.body.firstChild);
     const statusEl = panel.querySelector('.mf-pack-status');
     const titleEl = panel.querySelector('.mf-pack-title');
@@ -2914,13 +2916,12 @@ function main() {
       mfInitSellMode(cards, panel, grid, titleEl, statusEl);
     } else if (swipeDeck) {
       mfInitRevealDeck(cards, panel, grid, titleEl, statusEl);
-      mfPackBurst(panel);
     } else {
       titleEl.textContent = 'Pack — keep or sell each card';
       mfUpdatePackTitle(cards, titleEl);
       /* Grid: every card is shown, so DOM-flip them all face-up. */
       if (autoFlip) mfAutoFlipCards(cards, titleEl, statusEl);
-      else statusEl.textContent = 'Auto-flip off — tap a card to flip it.';
+      else statusEl.textContent = '';
       if (cards.length && cards.every(c => !mfSellPricing(c.info.mvNum, c.badge).hasBid)) {
         const seen = Array.from(new Set(cards.flatMap(c => c.info.badgeClasses)))
           .slice(0, 24);
@@ -3913,7 +3914,6 @@ function main() {
     grid.classList.add('mf-sellmode');
     mfSellState = { cards, panel, grid, titleEl, statusEl, idx: 0,
       phase: 'idle', pending: null, decision: null };
-    mfPackBurst(panel);
     mfSellModeRender();
   }
   function mfSellModeCurrent() {
@@ -3991,13 +3991,7 @@ function main() {
       showBackEscape();
     } else if (d.action === 'gift') {
       const gs = mfGiftButtonState(mainNation, loggedNation || targetNation);
-      st.statusEl.textContent = gs.enabled
-        ? 'You pulled ' + card.info.name
-          + (card.info.rarity ? ' (' + card.info.rarity + ')' : '')
-          + ' — value ' + (d.value != null ? mfFormatPrice(d.value) : '—')
-          + ' · MV ' + (d.mv != null ? mfFormatPrice(d.mv) : '—')
-          + ' · Bid ' + (d.bid != null ? mfFormatPrice(d.bid) : '—')
-          + '. One tap gifts it via API (fee = junk value), no confirm.'
+      st.statusEl.textContent = gs.enabled ? ''
         : 'Gift rule hit but ' + (gs.reason === 'already-main'
           ? 'already on main' : 'no main set') + ' — Skip or Manual.';
       showPrimary('Gift ' + card.info.name + ' → '
@@ -4005,9 +3999,7 @@ function main() {
         'mf-packgold', () => mfSellModeTap());
       showEscape('Skip card', () => mfSellModeSkip());
     } else {
-      st.statusEl.textContent = 'Bid ' + (d.bid != null ? mfFormatPrice(d.bid) : 'marker')
-        + ' · MV ' + (d.mv != null ? mfFormatPrice(d.mv) : '—')
-        + ' · sell @ bid price. Tap 1 fetches localid, tap 2 submits.';
+      st.statusEl.textContent = ''; /* rarity/value line on the card says it */
       showPrimary('Sell ' + card.info.name + ' @ '
         + (d.price != null ? mfFormatPrice(d.price) : '?') + ' — tap to fetch',
         'mf-go', () => mfSellModeTap());
@@ -4039,7 +4031,7 @@ function main() {
     hideEscape();
     const manual = document.getElementById('mf-manual');
     if (manual) manual.style.display = 'none';
-    st.statusEl.textContent = 'Manual processing — Keep / Gift / Sell above each card.';
+    st.statusEl.textContent = '';
     if (autoFlip) mfAutoFlipCards(st.cards, st.titleEl, st.statusEl);
     showPrimary('⬅ Back to queue', 'mf-back', backButton(returnUrl, itemId).fn);
     mfUpdatePackTitle(st.cards, st.titleEl);
@@ -4058,7 +4050,7 @@ function main() {
     if (card && card.state === 'open') {
       card.state = mfNextCardState(card.state, 'skip');
       card.row.remove();
-      st.statusEl.textContent = 'Skipped ' + card.info.name + ' — left in deck.';
+      st.statusEl.textContent = '';
     }
     st.phase = 'idle'; st.pending = null;
     mfSellModeRender();
@@ -4067,7 +4059,7 @@ function main() {
     if (!mfEscapeGuard()) return;
     const st = mfSellState; if (!st || mfBusy) return;
     st.phase = 'idle'; st.pending = null;
-    st.statusEl.textContent = 'Cancelled — nothing submitted.';
+    st.statusEl.textContent = '';
     mfSellModeRender();
   }
   async function mfSellModeTap() {
@@ -4490,109 +4482,113 @@ function main() {
         -webkit-text-size-adjust:100%!important;text-size-adjust:100%!important;
         appearance:none!important;-webkit-appearance:none!important;
         border:2px solid #c9a227!important;border-radius:16px!important;padding:12px 16px!important;
-        box-shadow:0 2px 10px rgba(27,42,74,.25);
+        box-shadow:0 2px 10px rgba(0,0,0,.5);
         touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;
         will-change:transform}
       #mf-primary{bottom:calc(12px + env(safe-area-inset-bottom))!important;
-        background:#1b2a4a;color:#f7efdb}
+        background:#24365e;color:#f2e9d0}
       #mf-pack{bottom:calc(144px + env(safe-area-inset-bottom))!important;
-        background:#c9a227;color:#2b2620}
+        background:#c9a227;color:#1a1405}
       .mf-inlinesell-tag{display:block;font-size:14px;font-weight:700;opacity:.85;margin-top:2px}
       #mf-primary::after,#mf-pack::after{content:"tap or swipe ↑";display:block;margin-top:4px;
         font-size:15px;font-weight:600;opacity:.75}
       #mf-primary:active,#mf-pack:active{filter:brightness(1.25)}
       #mf-primary.mf-swiping,#mf-pack.mf-swiping{filter:brightness(1.3)}
-      #mf-primary.mf-back{background:#2c4470;color:#f7efdb}
-      #mf-primary.mf-go{background:#1b2a4a;color:#f7efdb}
-      #mf-primary.mf-packgold{background:#c9a227;color:#2b2620}
-      #mf-primary.mf-locked{background:#8a8172;color:#fffaf0;box-shadow:none;opacity:.92}
+      #mf-primary.mf-back{background:#2e4470;color:#f2e9d0}
+      #mf-primary.mf-go{background:#24365e;color:#f2e9d0}
+      #mf-primary.mf-packgold{background:#c9a227;color:#1a1405}
+      #mf-primary.mf-locked{background:#3a4356;color:#f2e9d0;box-shadow:none;opacity:.92}
       #mf-primary.mf-locked::after,#mf-pack.mf-locked::after{content:"locked — working…"}
       #mf-primary.mf-captcha-locked::after{content:"solve the captcha above — this unlocks"}
-      #mf-pack.mf-locked{background:#8a8172;color:#fffaf0;box-shadow:none;opacity:.92}
-      html.mf-ultralight #mf-primary.mf-locked{background:#8a8172;color:#fffaf0}
+      #mf-pack.mf-locked{background:#3a4356;color:#f2e9d0;box-shadow:none;opacity:.92}
+      html.mf-ultralight #mf-primary.mf-locked{background:#3a4356;color:#f2e9d0}
       .mf-real-open{outline:5px solid #c9a227!important;outline-offset:3px;
         scroll-margin-top:40vh;scroll-margin-bottom:40vh;position:relative;z-index:1}
-      .mf-diag{white-space:pre-wrap;word-break:break-word;background:#1b2a4a;color:#e8d9ae;
+      .mf-diag{white-space:pre-wrap;word-break:break-word;background:#24365e;color:#e8d9ae;
         border-radius:12px;padding:12px;font-size:13px;line-height:1.5;margin:10px 0}
       .mf-diag-actions{display:flex;gap:8px}
       .mf-secondary{flex:1;min-height:56px;font-size:16px;font-weight:700;border:0;
-        border-radius:10px;background:#1b2a4a;color:#f7efdb;padding:12px}
+        border-radius:10px;background:#24365e;color:#f2e9d0;padding:12px}
       .mf-gear{position:fixed;z-index:99999;top:calc(10px + env(safe-area-inset-top));
         right:calc(10px + env(safe-area-inset-right));width:52px;height:52px;font-size:24px;
-        border:1px solid #c9a227;border-radius:12px;background:#1b2a4a;color:#f7efdb}
-      #mf-login{position:fixed;inset:0;z-index:99998;background:rgba(241,232,210,.98);color:#1b2a4a;
+        border:1px solid #c9a227;border-radius:12px;background:#24365e;color:#f2e9d0}
+      #mf-login{position:fixed;inset:0;z-index:99998;background:rgba(14,22,38,.98);color:#f2e9d0;
         display:flex;flex-direction:column;justify-content:center;padding:24px 24px calc(156px + env(safe-area-inset-bottom));
         font-family:-apple-system,system-ui,sans-serif}
       .mf-login-title{font-family:Georgia,'Times New Roman',serif;font-size:28px;font-weight:700;margin-bottom:20px;text-align:center}
-      .mf-auto{display:block;text-align:center;margin:12px;color:#6f6455}
+      .mf-auto{display:block;text-align:center;margin:12px;color:#b3a888}
       .mf-diag{position:fixed;top:calc(64px + env(safe-area-inset-top));right:calc(10px + env(safe-area-inset-right));z-index:99999;width:40px;height:40px;border-radius:50%;border:0;background:rgba(20,30,45,.85);color:#fff;font-size:18px;font-style:italic}
-      .mf-diag-panel{position:fixed;top:calc(112px + env(safe-area-inset-top));right:calc(10px + env(safe-area-inset-right));z-index:99999;background:#fffaf0;color:#2b2620;border:1px solid #d8c9a3;border-radius:12px;padding:14px;max-width:86vw;box-shadow:0 2px 10px rgba(27,42,74,.25)}
+      .mf-diag-panel{position:fixed;top:calc(112px + env(safe-area-inset-top));right:calc(10px + env(safe-area-inset-right));z-index:99999;background:#16233c;color:#f2e9d0;border:1px solid #33456b;border-radius:12px;padding:14px;max-width:86vw;box-shadow:0 2px 10px rgba(0,0,0,.5)}
       .mf-diag-panel pre{margin:0 0 10px;font-size:14px;white-space:pre-wrap}
-      .mf-diag-panel button{width:100%;min-height:48px;border-radius:10px;border:0;font-size:16px;font-weight:700}
+      .mf-diag-panel button{width:100%;min-height:48px;border-radius:10px;border:0;font-size:16px;font-weight:700;background:#24365e;color:#f2e9d0}
       a.mf-escape{text-decoration:none}
       .mf-escape{position:fixed;top:calc(10px + env(safe-area-inset-top));left:calc(10px + env(safe-area-inset-left));z-index:99999;
-        background:#1b2a4a;color:#f7efdb;border:1px solid #c9a227;border-radius:10px;padding:14px 16px;font-size:16px}
+        background:#24365e;color:#f2e9d0;border:1px solid #c9a227;border-radius:10px;padding:14px 16px;font-size:16px}
       /* compact dilemma: giant touch options, fluff hidden (CompactorRand, touch-sized) */
       body.mf-compact > *:not(#dilemma):not(#main):not(.mf-escape):not(#mf-primary):not(#mf-pack):not(.mf-gear){display:none!important}
       body.mf-compact .dilemmapaper,body.mf-compact .smalltext{display:none!important}
       body.mf-compact ol{list-style:none;padding:0;margin:0}
       body.mf-compact{padding-bottom:calc(156px + env(safe-area-inset-bottom))} body.mf-compact button.mf-option{display:block;width:100%;min-height:76px;font-size:20px;
         margin:12px 0;border-radius:16px;white-space:normal;text-align:left;padding:18px}
-      body.mf-compact button.mf-chosen{outline:4px solid #1b2a4a;font-weight:700}
+      body.mf-compact button.mf-chosen{outline:4px solid #c9a227;font-weight:700}
       body.mf-compact button.mf-dismiss{opacity:.55;min-height:56px;width:100%;margin-top:24px;border-radius:12px}
       #mf-settings{position:fixed;inset:0;z-index:100000;background:rgba(0,0,0,.65);
         display:flex;align-items:center;justify-content:center;padding:10px;
         font-family:-apple-system,system-ui,sans-serif;box-sizing:border-box}
-      .mf-modal{background:#fffaf0;color:#2b2620;border:1px solid #d8c9a3;border-radius:12px;width:100%;max-width:440px;
+      .mf-modal{background:#16233c;color:#f2e9d0;border:1px solid #33456b;border-radius:12px;width:100%;max-width:440px;
         max-height:92dvh;display:flex;flex-direction:column;overflow:hidden;box-sizing:border-box}
       .mf-modal-head{position:sticky;top:0;display:flex;align-items:center;justify-content:space-between;
-        padding:10px 14px;background:#fffaf0;border-bottom:1px solid #d8c9a3;flex:0 0 auto}
-      .mf-modal-head h2{margin:0;font-size:20px;font-family:Georgia,'Times New Roman',serif;color:#1b2a4a}
+        padding:10px 14px;background:#16233c;border-bottom:1px solid #33456b;flex:0 0 auto}
+      .mf-modal-head h2{margin:0;font-size:20px;font-family:Georgia,'Times New Roman',serif;color:#f2e9d0}
       #mf-set-x{width:44px;height:44px;min-height:44px;border:0;border-radius:12px;
-        background:#1b2a4a;color:#f7efdb;font-size:18px}
+        background:#24365e;color:#f2e9d0;font-size:18px}
       .mf-modal-body{overflow-y:auto;-webkit-overflow-scrolling:touch;padding:6px 14px 10px}
-      .mf-modal label{display:block;margin:9px 0 3px;font-size:13px;color:#6f6455}
+      .mf-modal label{display:block;margin:9px 0 3px;font-size:13px;color:#b3a888}
       .mf-modal input,.mf-modal textarea{width:100%;font-size:16px;padding:10px;border-radius:10px;
-        border:1px solid #d8c9a3;background:#ffffff;color:#2b2620;box-sizing:border-box}
+        border:1px solid #33456b;background:#0e1626;color:#f2e9d0;box-sizing:border-box}
       .mf-modal label.mf-check{display:flex;gap:10px;align-items:center;min-height:44px;
-        margin:2px 0;font-size:15px;color:#2b2620}
+        margin:2px 0;font-size:15px;color:#f2e9d0}
       .mf-modal label.mf-check input{width:26px;height:26px;flex:0 0 auto}
-      .mf-note{font-size:12px;line-height:1.4;color:#6f6455;margin:8px 0 2px}
+      .mf-note{font-size:12px;line-height:1.4;color:#b3a888;margin:8px 0 2px}
       .mf-modal-foot{position:sticky;bottom:0;display:flex;gap:10px;flex:0 0 auto;
         padding:10px 14px calc(10px + env(safe-area-inset-bottom));
-        background:#fffaf0;border-top:1px solid #d8c9a3}
+        background:#16233c;border-top:1px solid #33456b}
       .mf-modal .mf-btn{flex:1;min-height:52px;font-size:18px;font-weight:700;border:0;
-        border-radius:10px;background:#f7efdb;color:#1b2a4a;border:1px solid #d8c9a3}
-      .mf-modal .mf-go{background:#1b2a4a;color:#f7efdb}
+        border-radius:10px;background:#1d2c4a;color:#f2e9d0;border:1px solid #33456b}
+      .mf-modal .mf-go{background:#24365e;color:#f2e9d0}
       /* pack processing: power-pack stage, chrome minimized */
       body.mf-packmode #banner,body.mf-packmode #header,body.mf-packmode header,
       body.mf-packmode nav,body.mf-packmode .banner{display:none!important}
-      body.mf-packmode{padding-bottom:calc(156px + env(safe-area-inset-bottom));background:#f1e8d2}
+      body.mf-packmode{padding-bottom:calc(156px + env(safe-area-inset-bottom));background:#0e1626}
       body.mf-packbtn-shown{padding-bottom:calc(288px + env(safe-area-inset-bottom))}
       .mf-original-hidden{display:none!important}
       #mf-pack-panel{position:sticky;top:calc(6px + env(safe-area-inset-top));z-index:99990;
-        margin:calc(8px + env(safe-area-inset-top)) 8px 12px;overflow:hidden;
-        background:#fffaf0;
-        color:#2b2620;border:1px solid #d8c9a3;border-radius:12px;padding:14px;text-align:center;
-        font-family:-apple-system,system-ui,sans-serif;box-shadow:0 2px 10px rgba(27,42,74,.25)}
-      .mf-pack-title{font-family:Georgia,'Times New Roman',serif;font-size:23px;font-weight:700;color:#1b2a4a;margin-bottom:6px;letter-spacing:.3px}
+        margin:calc(52px + env(safe-area-inset-top)) 8px 8px;overflow:hidden;
+        background:transparent;color:#f2e9d0;border:0;padding:0;text-align:center;
+        font-family:-apple-system,system-ui,sans-serif}
+      .mf-pack-title,.mf-pack-dots,.mf-pack-total,.mf-pack-summary{display:none!important}
+      .mf-pack-status:empty,.mf-card-note:empty{display:none}
+      body.mf-packmode .mf-escape{padding:8px 10px;font-size:14px}
+      body.mf-packmode .mf-gear{width:40px;height:40px;font-size:19px}
+      body.mf-packmode .mf-diag{top:calc(56px + env(safe-area-inset-top))}
+      .mf-pack-title{font-family:Georgia,'Times New Roman',serif;font-size:23px;font-weight:700;color:#f2e9d0;margin-bottom:6px;letter-spacing:.3px}
       .mf-pack-dots{display:flex;gap:8px;justify-content:center;margin:6px 0}
-      .mf-dot{width:12px;height:12px;border-radius:50%;background:#d8c9a3;
+      .mf-dot{width:12px;height:12px;border-radius:50%;background:#33456b;
         transition:transform .25s ease,background .25s ease}
       .mf-dot-current{background:#b8860b;transform:scale(1.45);
         box-shadow:none}
-      .mf-dot-done{background:#1b2a4a}
+      .mf-dot-done{background:#24365e}
       .mf-pack-total{font-size:16px;font-weight:800;color:#2e7d4f;min-height:20px}
-      .mf-pack-status{font-size:16px;color:#8a6408;min-height:20px;margin:4px 0}
-      .mf-summary-title{font-family:Georgia,'Times New Roman',serif;font-size:26px;font-weight:700;color:#1b2a4a;margin-top:6px}
-      .mf-summary-line{font-size:17px;color:#6f6455;margin-top:4px;line-height:1.45}
+      .mf-pack-status{font-size:15px;color:#e3c565;margin:0;padding:10px 12px;background:#16233c;border:1px solid #33456b;border-radius:10px}
+      .mf-summary-title{font-family:Georgia,'Times New Roman',serif;font-size:26px;font-weight:700;color:#f2e9d0;margin-top:6px}
+      .mf-summary-line{font-size:17px;color:#b3a888;margin-top:4px;line-height:1.45}
       /* pack burst overlay */
       .mf-pack-burst{display:none;position:absolute;inset:0;z-index:6;display:flex;flex-direction:column;
         align-items:center;justify-content:center;gap:4px;pointer-events:none;
-        background:#fffaf0;
+        background:#16233c;
         animation:mf-burst-in .35s ease}
       .mf-burst-pack{font-size:64px;animation:mf-burst-pop .5s ease}
-      .mf-burst-text{font-size:30px;font-weight:900;letter-spacing:3px;color:#b8860b;
+      .mf-burst-text{font-size:30px;font-weight:900;letter-spacing:3px;color:#e3c565;
         text-shadow:0 0 24px rgba(255,210,62,.8)}
       .mf-burst-out{opacity:0;transition:opacity .35s ease}
       @keyframes mf-burst-in{from{opacity:0}to{opacity:1}}
@@ -4607,9 +4603,9 @@ function main() {
       #mf-pack-cards{display:grid;grid-template-columns:1fr;gap:14px;
         margin:0 8px 16px;padding-bottom:24px;font-family:-apple-system,system-ui,sans-serif}
       @media (min-width:640px){#mf-pack-cards{grid-template-columns:1fr 1fr}}
-      .mf-card-wrap{--mf-rarity:#6f6455;background:#fffaf0;border:1px solid #d8c9a3;
-        border-radius:12px;padding:12px;box-shadow:0 2px 10px rgba(27,42,74,.25);min-width:0}
-      .mf-card-value{font-size:18px;font-weight:900;color:#8a6408;
+      .mf-card-wrap{--mf-rarity:#b3a888;background:#16233c;border:1px solid #33456b;
+        border-radius:12px;padding:12px;box-shadow:0 2px 10px rgba(0,0,0,.5);min-width:0}
+      .mf-card-value{font-size:18px;font-weight:900;color:#e3c565;
         text-align:center;margin-bottom:8px;min-height:22px}
       .mf-card-stage{position:relative;display:flex;justify-content:center;
         perspective:900px;min-height:180px}
@@ -4624,28 +4620,28 @@ function main() {
       @keyframes mf-flip{0%{transform:rotateY(90deg) scale(.94)}100%{transform:rotateY(0) scale(1)}}
       /* holo shine sweep on reveal */
       .mf-card-shine{display:none;position:absolute;inset:0;z-index:3;pointer-events:none;opacity:0;
-        background:#1b2a4a;transform:translateX(-120%)}
+        background:#24365e;transform:translateX(-120%)}
       .mf-faceup .mf-card-shine{animation:mf-shine .9s ease .1s}
       @keyframes mf-shine{0%{opacity:0;transform:translateX(-120%)}
         25%{opacity:1}100%{opacity:0;transform:translateX(120%)}}
       #mf-pack-cards .deckcard-info-cardbuttons{display:none!important}
       .mf-card-bar{margin-top:10px}
       .mf-card-actions{margin:8px 0 10px}
-      .mf-card-actions .mf-gift{background:#6b4e9e;
+      .mf-card-actions .mf-gift{background:#5b4390;
         color:#fff;box-shadow:none;font-size:20px}
-      .mf-card-name{font-size:19px;font-weight:800;color:#2b2620;text-align:center;
+      .mf-card-name{font-size:19px;font-weight:800;color:#f2e9d0;text-align:center;
         white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-      .mf-card-note{font-size:15px;color:#8a6408;min-height:19px;text-align:center}
+      .mf-card-note{font-size:15px;color:#e3c565;text-align:center}
       .mf-card-actions{display:flex;gap:10px;margin-top:8px}
       .mf-card-actions button{flex:1;min-height:86px;font-size:22px;font-weight:900;
         border:0;border-radius:16px;padding:10px 4px;letter-spacing:.4px}
       .mf-card-actions .mf-sell{background:#2e7d4f;
         color:#fff;box-shadow:none}
-      .mf-card-actions .mf-keep{background:#1b2a4a;
-        color:#f7efdb;box-shadow:none}
+      .mf-card-actions .mf-keep{background:#24365e;
+        color:#f2e9d0;box-shadow:none}
       .mf-card-actions button:active{filter:brightness(1.25)}
       .mf-card-actions button:disabled{opacity:.35;box-shadow:none}
-      .mf-card-actions .mf-nobid{background:#f7efdb;color:#6f6455;border:1px solid #d8c9a3}
+      .mf-card-actions .mf-nobid{background:#1d2c4a;color:#b3a888;border:1px solid #33456b}
       .mf-card-actions .mf-junking{background:#a33b3b;
         color:#fff;box-shadow:none}
       .mf-card-done{opacity:.55}
@@ -4665,21 +4661,21 @@ function main() {
         to{transform:translateY(0) scale(1);opacity:1}}
       .mf-stamp{position:absolute;z-index:5;top:16px;font-size:27px;font-weight:900;
         letter-spacing:2px;padding:6px 14px;border:4px solid;border-radius:12px;
-        opacity:0;pointer-events:none;background:rgba(255,250,240,.88)}
-      .mf-stamp-keep{left:14px;color:#2c4470;border-color:#2c4470;transform:rotate(-12deg)}
-      .mf-stamp-sell{right:14px;color:#1b2a4a;border-color:#1b2a4a;transform:rotate(12deg)}
+        opacity:0;pointer-events:none;background:rgba(14,22,38,.88)}
+      .mf-stamp-keep{left:14px;color:#9db8e8;border-color:#9db8e8;transform:rotate(-12deg)}
+      .mf-stamp-sell{right:14px;color:#f2e9d0;border-color:#f2e9d0;transform:rotate(12deg)}
       .mf-stamp-gift{left:50%;margin-left:-52px;color:#6b4e9e;border-color:#6b4e9e}
       #mf-pack-cards.mf-sellmode .mf-card-actions{display:none!important}
       #mf-pack-cards.mf-sellmode .mf-card-wrap{grid-area:1/1}
       #mf-pack-cards.mf-sellmode{display:grid;grid-template-columns:1fr}
       #mf-pack-cards.mf-sellmode .mf-deck-hidden{display:none}
       .mf-card-actions .mf-confirming{background:#c9a227;
-        color:#2b2620;box-shadow:none;
+        color:#1a1405;box-shadow:none;
         outline:3px solid #c9a227;outline-offset:-3px}
-      .mf-card-actions .mf-canceling{background:#f3e2e2;
-        color:#a33b3b;box-shadow:none}
-      .mf-card-note.mf-confirm-note{color:#8a6408;font-weight:700;
-        background:#f7efdb;border:1px solid #c9a227;
+      .mf-card-actions .mf-canceling{background:#3d2430;
+        color:#e07070;box-shadow:none}
+      .mf-card-note.mf-confirm-note{color:#e3c565;font-weight:700;
+        background:#1d2c4a;border:1px solid #c9a227;
         border-radius:10px;padding:8px;line-height:1.4}
       /* Template none / ultra-light: no images anywhere, no animation,
          gradients, shadows or shine — flat, fast. Card name/value/
@@ -4695,12 +4691,13 @@ function main() {
       html.mf-ultralight .mf-pack-burst,html.mf-ultralight .mf-particles,
       html.mf-ultralight .mf-card-shine{display:none!important}
       html.mf-ultralight #mf-pack-panel,html.mf-ultralight .mf-card-wrap,
-      html.mf-ultralight .mf-card-actions button,
-      html.mf-ultralight #mf-primary,html.mf-ultralight #mf-pack{
-        background:#fffaf0;border-radius:6px}
+      html.mf-ultralight .mf-card-actions button{
+        background:#16233c;border-radius:6px}
+      html.mf-ultralight #mf-primary{background:#24365e;border-radius:6px}
+      html.mf-ultralight #mf-pack{background:#c9a227;border-radius:6px}
       html.mf-ultralight .mf-card-actions .mf-sell{background:#2e7d4f}
-      html.mf-ultralight .mf-card-actions .mf-keep{background:#1b2a4a}
-      html.mf-ultralight .mf-card-actions .mf-gift{background:#6b4e9e}
+      html.mf-ultralight .mf-card-actions .mf-keep{background:#24365e}
+      html.mf-ultralight .mf-card-actions .mf-gift{background:#5b4390}
       html.mf-ultralight .mf-card-stage{min-height:0}
       html.mf-ultralight .mf-glow .mf-card-slot{box-shadow:0 0 0 3px var(--mf-rarity)}
     `;

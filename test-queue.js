@@ -383,7 +383,7 @@ for (const frag of ['initPackProcessing', 'mfFaceDownControl', 'mf-pack-panel',
   'mfAssembleSellFields', 'Junk', 'Sell @ ']) {
   assert(user.includes(frag), 'pack processing wiring: ' + frag);
 }
-assert(user.includes('@version      3.21.0'), 'userscript version bumped');
+assert(user.includes('@version      3.22.0'), 'userscript version bumped');
 
 /* bid badge labeling: NO automatic auction fetches (10/min rule).
    .deckcard-card-buyers is the pack-reveal badge community scripts read. */
@@ -483,7 +483,7 @@ console.log('test-queue.js: bid-badge assertions passed');
 console.log('test-queue.js: pack-processing assertions passed');
 
 /* ---- inline pack opening: toggle + literal real-button click ---- */
-assert(user.includes('@version      3.21.0'), 'userscript version bumped');
+assert(user.includes('@version      3.22.0'), 'userscript version bumped');
 /* no fetch-based opening left: no constructed open URL, no form copying,
    no retry ladder */
 for (const gone of ['mfInlineOpenUrl', 'mfPlainDeckUrl', 'mfExtractOpenPackAction',
@@ -1054,7 +1054,7 @@ assert(H.itemUrl(apiItems[2], 'main_nation', 'https://example.com/farm/').includ
   'sell mode off by default in links');
 for (const frag of ['mfSellMode', 'mfSellCfg', 'mfInitSellMode', 'mfSellModeTap',
   'mfSellModeSubmitSell', 'mfApiPrepare', 'mfApiExecute',
-  'tap to fetch', 'Confirm sell @', 'You pulled ', 'One tap gifts',
+  'tap to fetch', 'Confirm sell @',
   'Gifted ', 'Skip card',
   'Manual processing', 'mfResults', 'mfCurrentResults()',
   'mf-set-sellmode', 'inline-sell > inline process',
@@ -1602,8 +1602,8 @@ console.log('test-queue.js: compact settings assertions passed');
 /* ---- tap stats session + overall (v3.20.0) ---- */
 {
   const U10 = require(path.join(__dirname, 'ns-mobile-farm.user.js'));
-  assert(user.includes('@version      3.21.0'), 'userscript version bumped');
-  assert(html.includes('sheet v3.21.0'), 'sheet version bumped');
+  assert(user.includes('@version      3.22.0'), 'userscript version bumped');
+  assert(html.includes('sheet v3.22.0'), 'sheet version bumped');
   assert.deepStrictEqual(H.MF_TAP_ACTIONS, U10.MF_TAP_ACTIONS);
   assert.deepStrictEqual(H.MF_TAP_ACTIONS,
     ['login','answer','openPack','sellFetch','sellConfirm','gift','junk',
@@ -1813,14 +1813,26 @@ console.log('test-queue.js: compact settings assertions passed');
 }
 
 
-/* ---- design overhaul: NationStates theme (v3.21.0) ---- */
+/* ---- dark mode + minimal pack view (v3.22.0) ---- */
 {
-  for (const frag of ['--bg:#f1e8d2','--navy:#1b2a4a','--gold-soft:#c9a227',
-    "font-family:Georgia,'Times New Roman',serif",'sheet v3.21.0'])
-    assert(html.includes(frag), 'sheet theme: ' + frag);
-  for (const frag of ['background:#1b2a4a;color:#f7efdb','border:2px solid #c9a227!important',
-    "font-family:Georgia,'Times New Roman',serif",'height:120px!important'])
-    assert(user.includes(frag), 'userscript theme: ' + frag);
+  for (const frag of ['--bg:#0e1626','--card:#16233c','--ink:#f2e9d0','--gold-soft:#c9a227',
+    'color-scheme:dark',"font-family:Georgia,'Times New Roman',serif",'sheet v3.22.0'])
+    assert(html.includes(frag), 'sheet dark theme: ' + frag);
+  for (const frag of ['background:#24365e;color:#f2e9d0','border:2px solid #c9a227!important',
+    "font-family:Georgia,'Times New Roman',serif",'height:120px!important',
+    'body.mf-packmode{padding-bottom:calc(156px + env(safe-area-inset-bottom));background:#0e1626}'])
+    assert(user.includes(frag), 'userscript dark theme: ' + frag);
+  for (const light of ['#f1e8d2','#fffaf0','#f7efdb'])
+    assert(!user.includes(light) && !html.includes(light), 'no light surfaces: ' + light);
+  /* pack view: no title/dots/total/summary/burst/tap-line above the card */
+  for (const frag of ['.mf-pack-title,.mf-pack-dots,.mf-pack-total,.mf-pack-summary{display:none!important}',
+    '.mf-pack-status:empty,.mf-card-note:empty{display:none}',
+    'if (!packProcessingActive) { /* tap line on the bar, never in pack view */',
+    'body.mf-packmode .mf-escape{padding:8px 10px;font-size:14px}'])
+    assert(user.includes(frag), 'minimal pack view: ' + frag);
+  assert(!user.includes(' mfPackBurst(panel);'), 'no pack burst fluff');
+  assert(!user.includes('You pulled'), 'no pulled-card status fluff');
+  assert(!user.includes('mf-pack-dots"></div>'), 'no progress dots in pack panel');
   for (const e of ['\u{1F381}','\u{1F48E}','\u{1F5D1}','\u{1F446}','\u{1F4B0}'])
     assert(!user.includes(e) && !html.includes(e), 'no emoji overload: ' + e);
   assert(!user.includes('linear-gradient') && !user.includes('radial-gradient'),

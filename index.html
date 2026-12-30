@@ -8,12 +8,12 @@
      extensions (the Userscripts app) do not run inside standalone
      home-screen web apps. -->
 <title>NS Mobile Farm</title>
-<!-- sheet v3.21.0 (NationStates theme) -->
+<!-- sheet v3.22.0 (NationStates dark theme) -->
 <style>
-  /* NationStates theme: parchment, deep navy, gold. Simple and flat. */
-  :root{--bg:#f1e8d2;--card:#fffaf0;--ink:#2b2620;--mut:#6f6455;--navy:#1b2a4a;
-    --gold:#b8860b;--gold-soft:#c9a227;--line:#d8c9a3;--acc:#2e7d4f;--acc2:#1b2a4a;
-    --warn:#9a6a00;--bad:#a33b3b;
+  /* NationStates dark theme: deep navy/charcoal, gold, cream text. Simple and flat. */
+  :root{--bg:#0e1626;--card:#16233c;--ink:#f2e9d0;--mut:#b3a888;--navy:#f2e9d0;
+    --gold:#e3c565;--gold-soft:#c9a227;--line:#33456b;--acc:#5fce8f;--acc2:#24365e;
+    --warn:#e0a93e;--bad:#e07070; color-scheme:dark;
     --mf-btn-w:calc(100vw - 24px - env(safe-area-inset-left) - env(safe-area-inset-right));
     --mf-btn-h:120px;
     --mf-btn-bottom:calc(12px + env(safe-area-inset-bottom));
@@ -29,22 +29,22 @@
     margin-top:8px;border-radius:2px}
   .sub{color:var(--mut);font-size:15px;margin:12px 0 18px;max-width:640px}
   .card{background:var(--card);border:1px solid var(--line);border-radius:12px;
-    padding:18px;margin-bottom:14px;box-shadow:0 1px 3px rgba(43,38,32,.08)}
+    padding:18px;margin-bottom:14px;box-shadow:0 1px 3px rgba(0,0,0,.5)}
   .item{font-family:Georgia,'Times New Roman',serif;font-size:22px;font-weight:700;color:var(--navy)}
   .item .type{text-transform:uppercase;letter-spacing:.08em;font-size:13px;color:var(--gold);
     font-family:-apple-system,system-ui,sans-serif}
   label{display:block;font-size:14px;font-weight:600;color:var(--navy);margin:14px 0 5px}
   input,textarea{width:100%;font-size:17px;padding:12px;border-radius:8px;
-    border:1px solid var(--line);background:#fff;color:var(--ink)}
+    border:1px solid var(--line);background:#0e1626;color:var(--ink)}
   input:focus,textarea:focus{outline:2px solid var(--gold-soft);outline-offset:1px;border-color:var(--gold)}
-  input[type=checkbox]{accent-color:var(--navy)}
+  input[type=checkbox]{accent-color:var(--gold-soft)}
   textarea{min-height:150px;font-family:ui-monospace,monospace;font-size:15px}
   button{font:inherit;font-weight:600;border:1px solid var(--line);border-radius:10px;
-    padding:15px 18px;background:#f7efdb;color:var(--navy);cursor:pointer}
+    padding:15px 18px;background:#1d2c4a;color:var(--ink);cursor:pointer}
   button:active{filter:brightness(.96)} button:disabled{opacity:.45}
   .row{display:flex;gap:10px}.row>*{flex:1}
   .small{font-size:14px;color:var(--mut)} .warn{color:var(--warn)} .bad{color:var(--bad)}
-  .bar{height:10px;background:#e6dcc2;border-radius:5px;overflow:hidden;margin:8px 0}
+  .bar{height:10px;background:#24365e;border-radius:5px;overflow:hidden;margin:8px 0}
   .bar>i{display:block;height:100%;background:var(--gold-soft);width:0%}
   .hidden{display:none!important}
   h2{font-family:Georgia,'Times New Roman',serif;font-size:18px;color:var(--navy);
@@ -57,9 +57,9 @@
   .sellcfg .hd{color:var(--mut);font-size:12px;font-weight:600}
   #log{white-space:pre-wrap;font-size:13px;color:var(--mut);max-height:180px;overflow:auto}
   .stats{display:flex;gap:8px;flex-wrap:wrap}
-  .stats div{background:#f7efdb;border:1px solid var(--line);border-radius:8px;
+  .stats div{background:#1d2c4a;border:1px solid var(--line);border-radius:8px;
     padding:8px 12px;font-size:14px}
-  .tapstats{background:#f7efdb;border:1px solid var(--line);border-radius:10px;
+  .tapstats{background:#1d2c4a;border:1px solid var(--line);border-radius:10px;
     padding:12px;margin:10px 0;font-size:14px}
   .tapstats table{width:100%;border-collapse:collapse;margin-top:8px}
   .tapstats th,.tapstats td{padding:5px 6px;text-align:right;border-top:1px solid var(--line)}
@@ -67,15 +67,15 @@
   /* Primary bar: full-width, fixed, same spot/size in every state. */
   #primary{position:fixed;z-index:99999;width:var(--mf-btn-w);height:var(--mf-btn-h);
     left:var(--mf-btn-left);right:var(--mf-btn-right);bottom:var(--mf-btn-bottom);
-    font-size:28px;font-weight:700;border-radius:16px;background:var(--navy);color:#f7efdb;
+    font-size:28px;font-weight:700;border-radius:16px;background:#24365e;color:#f2e9d0;
     border:2px solid var(--gold-soft);padding:12px 16px;
-    box-shadow:0 4px 16px rgba(27,42,74,.35);
+    box-shadow:0 4px 16px rgba(0,0,0,.55);
     touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;
     will-change:transform}
   #primary::after{content:"tap or swipe \2191";display:block;margin-top:4px;
     font-size:15px;font-weight:600;opacity:.75}
   #primary.mf-swiping{filter:brightness(1.2)}
-  #primary.blue{background:var(--navy);color:#f7efdb}
+  #primary.blue{background:#24365e;color:#f2e9d0}
   /* Template none / ultra-light: no images, no decoration, flat + fast. */
   body.mf-ultralight img,body.mf-ultralight picture,body.mf-ultralight video,
   body.mf-ultralight canvas,body.mf-ultralight svg{display:none!important}

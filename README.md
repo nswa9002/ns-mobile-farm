@@ -1,8 +1,11 @@
 # NS Mobile Farm
 
-Clean NationStates-themed design: parchment and cream surfaces, deep navy
-with gold accents, serif headings, flat simple controls. Function first —
-one large fixed bottom bar drives the whole flow.
+Clean NationStates-themed dark design: deep navy/charcoal surfaces, gold
+accents, cream text, serif headings, flat simple controls. Function first —
+one large fixed bottom bar drives the whole flow. Pack processing shows
+only the card name, rarity/value line and action buttons above the card
+(plus a small back escape and gear); tap stats live on the sheet and in
+the diagnostics panel.
 
 A mobile (iPhone Safari) NationStates card-farming flow: a tap-through
 sheet that streams each puppet's exact unanswered issues and unopened
