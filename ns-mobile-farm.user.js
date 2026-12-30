@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NS Mobile Farm
 // @namespace    mobilefarm.9003
-// @version      2.7.0
+// @version      2.8.0
 // @description  Touch companion for the Mobile Farm tap-through sheet: ONE huge fixed right-side button (tap or swipe up) drives everything in inline mode — Next, log in, answer, open pack, back to queue. Inline pack opening = the giant button literally clicks the page's own open-pack button (toggleable; off = old bottom-left pack button) + pack processing (pre-flip, one-tap junk, sell-at-bid with price confirm). Only acts on URLs carrying mobilefarm=1. Never auto-clicks a restricted action — every login/answer/open/junk/sell is your gesture (card flips are display-only).
 // @match        https://www.nationstates.net/*
 // @grant        GM_getValue
@@ -18,7 +18,9 @@
    gathered from the DOM; picking is pure so the priority order can be
    tested without a browser. */
 function mfPickOpenPack(cands) {
-  const usable = (c) => c && !c.disabled && !c.hidden && !c.isOurs;
+  const usable = (c) => c && !c.disabled && !c.hidden && !c.isOurs
+    && (c.tag !== 'INPUT' || ['submit', 'button', 'image'].includes(
+      String(c.type || 'submit').toLowerCase()));
   const list = (cands || []).filter(usable);
   const hasClass = (c, name) =>
     new RegExp('(^|\\s)' + name + '(\\s|$)').test(c.className || '');
@@ -35,13 +37,20 @@ function mfPickOpenPack(cands) {
       return { kind: 'click', cand: c };
     }
   }
-  /* (b) link whose href is the open URL — still just clicked */
+  /* (b) FORM whose text/submit label says "Open Pack" or whose action
+     is the open URL — Jeremy's deck (9007) has exactly this and no
+     .lootboxbutton at all. Kind 'form': its own submit control is
+     clicked, else the form itself is submitted as-is. */
+  for (const c of list) {
+    if (c.tag !== 'FORM') continue;
+    const label = ((c.text || '') + ' ' + (c.value || '')).toLowerCase();
+    if (/open\s*pack/.test(label) || /open_loot_box/.test(c.formAction || '')) {
+      return { kind: 'form', cand: c };
+    }
+  }
+  /* (c) link whose href is the open URL — still just clicked */
   for (const c of list) {
     if (c.tag === 'A' && /open_loot_box/.test(c.href || '')) return { kind: 'click', cand: c };
-  }
-  /* (c) form whose action is the open URL (its submit button is clicked) */
-  for (const c of list) {
-    if (c.tag === 'FORM' && /open_loot_box/.test(c.formAction || '')) return { kind: 'form', cand: c };
   }
   /* (d) class/id/name mentions loot/pack */
   for (const c of list) {
@@ -263,20 +272,36 @@ function mfStripHtmlText(html) {
    what controls WERE on the page, so Jeremy can screenshot/copy it.
    Descriptors only — no href query strings, no field values. */
 function mfControlsDiagnostics(cands, pageLabel) {
-  const list = (cands || []).filter(c => c && !c.isOurs).slice(0, 40);
+  const all = (cands || []).filter(c => c && !c.isOurs);
+  /* Relevant controls first (forms/inputs/buttons before nav links) so
+     the cap can never slice off the submit control we need to see —
+     Jeremy's 40-line report cut off exactly there. */
+  const rank = (c) => c.tag === 'FORM' ? 0
+    : c.tag === 'INPUT' ? 1 : c.tag === 'BUTTON' ? 2 : 3;
+  const list = all.slice().sort((a, b) => rank(a) - rank(b)).slice(0, 60);
+  const pathOf = (u) => {
+    if (!u) return '';
+    try { return new URL(u, 'https://www.nationstates.net/').pathname; }
+    catch (e) { return String(u).split('?')[0]; }
+  };
   const lines = list.map(c => {
-    let path = '';
-    if (c.href) {
-      try { path = new URL(c.href, 'https://www.nationstates.net/').pathname; }
-      catch (e) { path = String(c.href).split('?')[0]; }
-    }
+    const type = String(c.type || '').toLowerCase();
+    /* value text only for button-like inputs: hidden/password/text
+       field values are never shown */
+    const showValue = c.tag === 'INPUT'
+      && ['submit', 'button', 'image', 'reset'].includes(type) && c.value;
     return [String(c.tag || '?').toLowerCase(),
+      type ? 'type="' + type + '"' : '',
       c.className ? 'class="' + c.className + '"' : '',
       c.id ? 'id="' + c.id + '"' : '',
       c.name ? 'name="' + c.name + '"' : '',
       c.hidden ? '(hidden)' : '', c.disabled ? '(disabled)' : '',
-      path ? 'href-path=' + path : '',
-      /* text only, never value: a hidden input's value is a secret */
+      c.href ? 'href-path=' + pathOf(c.href) : '',
+      c.tag === 'FORM' && c.formAction
+        ? 'action-path=' + pathOf(c.formAction) : '',
+      c.tag === 'FORM' && c.method
+        ? 'method="' + String(c.method).toUpperCase() + '"' : '',
+      showValue ? 'value="' + mfStripHtmlText(c.value).slice(0, 60) + '"' : '',
       'text="' + mfStripHtmlText(c.text || '').slice(0, 60) + '"',
     ].filter(Boolean).join(' ');
   });
@@ -284,7 +309,8 @@ function mfControlsDiagnostics(cands, pageLabel) {
     count: list.length,
     text: ['Mobile Farm: no on-page open-pack button found',
       'page: ' + (pageLabel || '(unknown)'),
-      'controls on page (' + list.length + '):',
+      'controls on page (' + list.length
+        + (all.length > list.length ? ' of ' + all.length : '') + '):',
       ...(lines.length ? lines : ['(none)'])].join('\n'),
   };
 }
@@ -518,7 +544,7 @@ function main() {
     return;
   }
 
-  if (isEnact || lootBtn) {
+  if (isEnact || lootBtn || openPack) {
     /* Issue answered. INLINE (one button): if a pack dropped and the
        page has its real open-pack button, the fixed RIGHT button is
        🎁 Open pack and pressing it clicks that real button. If a pack
@@ -528,7 +554,7 @@ function main() {
        top-left escape leaves without opening.
        NON-inline: left button goes to the deck / clicks the real
        button, right is back. */
-    if (lootBtn && targetNation && inlinePacks) {
+    if ((lootBtn || openPack) && targetNation && inlinePacks) {
       hidePack();
       if (openPack) {
         revealRealOpenButton(openPack.el);
@@ -539,7 +565,7 @@ function main() {
           () => { location.href = deckUrl(targetNation); });
       }
       showEscape('⬅ Back to queue', backButton(returnUrl, itemId).fn);
-    } else if (lootBtn && targetNation) {
+    } else if ((lootBtn || openPack) && targetNation) {
       if (openPack) {
         revealRealOpenButton(openPack.el);
         showPack('🎁 Open pack', () => triggerOpenPack(openPack));
@@ -587,7 +613,7 @@ function main() {
      pages can report offsetParent null while visible). */
   function gatherOpenCandidates() {
     const els = document.querySelectorAll(
-      'a, form, button, input[type="submit"], input[type="button"]');
+      'a, form, button, input');
     const cands = [];
     els.forEach((el) => {
       let hidden = false;
@@ -596,15 +622,26 @@ function main() {
         hidden = cs.display === 'none' || cs.visibility === 'hidden';
       } catch (e) { /* keep visible */ }
       const cls = typeof el.className === 'string' ? el.className : '';
+      /* A form's textContent does NOT include its submit input's value
+         ("Open Pack" lives there), so fold submit labels into the
+         form's descriptor text for detection + diagnostics. */
+      let text = el.textContent || '';
+      if (el.tagName === 'FORM') {
+        el.querySelectorAll(
+          'input[type="submit"], input[type="button"], input[type="image"], button')
+          .forEach((b) => { text += ' ' + (b.value || b.textContent || ''); });
+      }
       cands.push({
         el,
         tag: el.tagName,
         href: el.tagName === 'A' ? (el.href || '') : '',
         formAction: el.tagName === 'FORM' ? (el.action || '') : '',
+        method: el.tagName === 'FORM' ? (el.method || '') : '',
+        type: (el.getAttribute && el.getAttribute('type')) || '',
         className: cls,
         id: el.id || '',
         name: (el.getAttribute && el.getAttribute('name')) || '',
-        text: el.textContent || '',
+        text,
         value: el.value || '',
         disabled: !!el.disabled,
         hidden,
@@ -682,8 +719,10 @@ function main() {
         const submit = ctrl.el.querySelector(
           'input[type="submit"], button[type="submit"], button:not([type])');
         if (submit && !submit.disabled) submit.click();
-        else if (ctrl.el.requestSubmit) ctrl.el.requestSubmit();
-        else ctrl.el.submit();
+        else if (ctrl.el.requestSubmit) {
+          try { ctrl.el.requestSubmit(); }
+          catch (e2) { ctrl.el.submit(); }
+        } else ctrl.el.submit();
       } else {
         ctrl.el.click();
       }

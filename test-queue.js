@@ -227,6 +227,28 @@ pick = U.mfPickOpenPack([
   cand({ text: 'Open a pack' }),
 ]);
 assert.strictEqual(pick.cand.text, 'Open a pack', 'falls through to text match');
+/* (b2) Jeremy's deck (9007): no .lootboxbutton, the control is a FORM
+   reading "Open Pack" — picked as form, beats an open-URL link */
+pick = U.mfPickOpenPack([
+  cand({ tag: 'A', href: 'https://www.nationstates.net/page=deck/?open_loot_box=1', text: 'Open' }),
+  cand({ tag: 'FORM', text: 'Open Pack',
+    formAction: 'https://www.nationstates.net/page=deck/nation=9007/', id: 'openform' }),
+  cand({ tag: 'INPUT', type: 'submit', name: 'open', value: 'Open Pack' }),
+]);
+assert.strictEqual(pick.kind, 'form', 'Open Pack form picked');
+assert.strictEqual(pick.cand.id, 'openform');
+/* form with no submit control still picked (requestSubmit/submit path);
+   hidden/text inputs never picked even if labelled Open Pack */
+pick = U.mfPickOpenPack([
+  cand({ tag: 'INPUT', type: 'hidden', name: 'x', value: 'Open Pack' }),
+  cand({ tag: 'INPUT', type: 'text', name: 'y', value: 'Open Pack' }),
+  cand({ tag: 'FORM', text: 'Open  Pack', formAction: 'https://www.nationstates.net/page=deck/' }),
+]);
+assert.strictEqual(pick.kind, 'form', 'submit-less Open Pack form picked');
+/* unrelated form is not picked */
+assert.strictEqual(U.mfPickOpenPack([
+  cand({ tag: 'FORM', text: 'Turn off mobile site', formAction: 'https://www.nationstates.net/page=settings/' }),
+]), null, 'unrelated form not picked');
 assert.strictEqual(U.mfPickOpenPack([cand({ text: 'Sell card' })]), null, 'no control, no pick');
 assert.strictEqual(U.mfPickOpenPack([]), null);
 /* packs-indicated fallback text */
@@ -243,7 +265,7 @@ assert(marked.includes('open_loot_box=1') && marked.includes('foo=bar'), 'existi
 assert(marked.includes('mobilefarm=1') && marked.includes('mfitem=i9'), 'markers added');
 assert.strictEqual((marked.match(/open_loot_box/g) || []).length, 1, 'no duplicate param');
 /* deck branch must precede loot-button branch (first-pack routing) */
-assert(user.indexOf('if (isDeck)') < user.indexOf('if (isEnact || lootBtn)'),
+assert(user.indexOf('if (isDeck)') < user.indexOf('if (isEnact || lootBtn || openPack)'),
   'deck handler runs before result/loot branch');
 assert(user.includes('triggerOpenPack'), 'left button triggers real control');
 assert(user.includes('mfDeckIndicatesPacks'), 'packs-indicated fallback wired');
@@ -361,11 +383,11 @@ for (const frag of ['initPackProcessing', 'mfFaceDownControl', 'mf-pack-panel',
   'mfAssembleSellFields', 'No bid', 'Sell @ ']) {
   assert(user.includes(frag), 'pack processing wiring: ' + frag);
 }
-assert(user.includes('@version      2.7.0'), 'userscript version bumped');
+assert(user.includes('@version      2.8.0'), 'userscript version bumped');
 console.log('test-queue.js: pack-processing assertions passed');
 
 /* ---- inline pack opening: toggle + literal real-button click ---- */
-assert(user.includes('@version      2.7.0'), 'userscript version bumped for inline packs');
+assert(user.includes('@version      2.8.0'), 'userscript version bumped for inline packs');
 /* no fetch-based opening left: no constructed open URL, no form copying,
    no retry ladder */
 for (const gone of ['mfInlineOpenUrl', 'mfPlainDeckUrl', 'mfExtractOpenPackAction',
@@ -455,6 +477,25 @@ assert(diag.text.includes('href-path=/page=deck/nation=x/'), 'path only');
 assert(!diag.text.includes('secretlid'), 'diagnostics never leak field values');
 assert(!diag.text.includes('mfreturn'), 'diagnostics never leak marker query');
 assert(!diag.text.includes('mf-primary'), 'our button not listed');
+/* diagnostics show inputs + form action/method, relevant controls
+   first so the cap cannot slice off the submit; hidden values stay out */
+const diag2 = U.mfControlsDiagnostics([
+  ...Array.from({ length: 45 }, (_, i) =>
+    cand({ tag: 'A', href: 'https://www.nationstates.net/page=x' + i, text: 'nav' + i })),
+  cand({ tag: 'FORM', text: 'Open Pack', method: 'post',
+    formAction: 'https://www.nationstates.net/page=deck/nation=9007/?chk=secretchk' }),
+  cand({ tag: 'INPUT', type: 'submit', name: 'open', value: 'Open Pack' }),
+  cand({ tag: 'INPUT', type: 'hidden', name: 'localid', value: 'secretlid', hidden: true }),
+  cand({ tag: 'INPUT', type: 'password', name: 'password', value: 'secretpw' }),
+], 'deck / 9007');
+assert(diag2.text.includes('form action-path=/page=deck/nation=9007/ method="POST" text="Open Pack"'),
+  'form action path + method listed');
+assert(diag2.text.includes('input type="submit" name="open" value="Open Pack"'),
+  'submit input listed with value');
+assert(diag2.text.includes('input type="hidden" name="localid"'), 'hidden input listed by name');
+assert(!diag2.text.includes('secretlid') && !diag2.text.includes('secretchk')
+  && !diag2.text.includes('secretpw'), 'no hidden/chk/password values in diagnostics');
+
 /* broader card counting still available for reveal sanity */
 assert.strictEqual(U.mfCountPackCards(
   '<button class="deckcard-junk-button"></button>'.repeat(5)), 5,

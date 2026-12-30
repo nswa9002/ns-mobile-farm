@@ -70,11 +70,13 @@ Two pieces:
    above, middle highlighted (like CompactorRand), and the fixed
    bottom-right **"▶ Answer (highlighted)"** answers with it — or tap a
    different option in the list. Dismiss stays reachable; "Skip" is top-left.
-5. **Packs: one button clicks the page's own open-pack button (v2.7.0,
+5. **Packs: one button clicks the page's own open-pack button (v2.8.0,
    inline default on).** When a pack is available — a queue pack stop,
    or a pack that just dropped after an issue — the big bottom-right
    button itself becomes gold **🎁 Open pack**. The page's real
-   open-pack button (`.button.lootboxbutton`) is outlined in gold and
+   open-pack control — a `.button.lootboxbutton`, or (as on 9007's
+   deck, v2.8.0) a plain **form reading "Open Pack"** whose submit
+   gets clicked / which is submitted as-is — is outlined in gold and
    scrolled to screen center so you can see it, and pressing the big
    button (tap or swipe up, same as always) **literally clicks that
    on-page button** — nothing clever: no fetch, no constructed open
@@ -90,7 +92,9 @@ Two pieces:
      becomes 🎁 Open pack.
    - If no open-pack button is found on the deck either, the panel
      says so and lists **every control that was found on the page**
-     (copyable diagnostics — no field values, no marker URLs) instead
+     (copyable diagnostics — forms/inputs/buttons listed first with
+   form action path + method and submit values, but never hidden
+   field values or marker URLs) instead
      of guessing. Screenshot/copy that and send it over.
    - **Option to not open inline:** uncheck **"Open packs inline"** in
      the sheet's Setup (sent with every queue link as `mfInline`, wins
@@ -240,7 +244,7 @@ NationStates HTML. Things only a real run on your phone can confirm:
   could break a step. The escape hatches (Skip, Back, Mark done) always work.
 - The deck page's exact open-pack button markup / reveal shape. The big
   button now does exactly one thing: click the page's own open-pack
-  button (`.button.lootboxbutton` first), outlined and scrolled into
+  button (`.button.lootboxbutton`, else the "Open Pack" form), outlined and scrolled into
   view so you can see it exists. First check: on a pack stop, is the
   real button outlined at screen center, and does pressing 🎁 Open pack
   (bottom-right) open the pack? If the panel instead says no open-pack
@@ -266,7 +270,7 @@ streaming append + build-state persistence/resume without duplicates,
 URL building, swipe-up threshold logic, pack-processing bid parsing /
 localid extraction / sell-form assembly / response classification /
 card done-states (fixture HTML), real-button pick priority
-(`.button.lootboxbutton` first, literal click, our own button never
+(`.button.lootboxbutton` first, then the "Open Pack" form, literal click/submit, our own button never
 picked), inline preference resolution / junk-form extraction,
 one-button state machine sequence, no-button diagnostics (controls
 listed, no field values / marker query leaked), fetch-based opening
