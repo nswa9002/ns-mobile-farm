@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NS Mobile Farm
 // @namespace    ns-mobile-farm
-// @version      3.9.1
+// @version      3.9.2
 // @description  Touch companion for the Mobile Farm tap-through sheet: ONE huge fixed right-side button (tap or swipe up) drives everything in inline mode — Next, log in, answer, open pack, back to queue. Pack opening feels like a power-pack app: burst, cards dealt face-down one at a time, highest value first, tap to flip (rarity glow); KEEP or SELL never locked — values read from the card before flipping — sell at max(MV, standing bid) — the Sell button itself becomes Confirm — + localid, disabled with no MV/bid. Optional inline-sell mode: big bar two-tap sells/gifts pack cards by per-rarity thresholds (gift >=2x junk value default, gift beats sell), results pass back to queue. Only acts on URLs carrying mobilefarm=1. Never auto-clicks a restricted action — every login/answer/open/sell is your gesture (card flips are display-only).
 // @match        https://www.nationstates.net/*
 // @grant        GM_getValue
@@ -2912,36 +2912,23 @@ function main() {
     overlay.id = 'mf-settings';
     overlay.innerHTML =
       '<div class="mf-modal">' +
-      '<h2>Mobile Farm settings</h2>' +
-      '<p>Enter the same password here and in the sheet: the sheet uses its copy for the API queue, this copy switches logins. ' +
-      'Stored only on this phone (userscript storage / this site\'s localStorage). ' +
-      'Sent only to nationstates.net when you tap login, junk, or gift (API junk/gift use it).</p>' +
+      '<div class="mf-modal-head"><h2>Settings</h2>' +
+      '<button type="button" id="mf-set-x" aria-label="Close">\u2715</button></div>' +
+      '<div class="mf-modal-body">' +
       '<label>Main nation<input id="mf-set-main" autocapitalize="none"></label>' +
       '<label>Shared puppet password<input id="mf-set-shared" type="password"></label>' +
-      '<label>Per-nation overrides (nation,password per line)' +
-      '<textarea id="mf-set-over" rows="4" autocapitalize="none"></textarea></label>' +
-      '<label style="display:flex;gap:10px;align-items:center;font-size:16px;color:#f2f4fa">' +
-      '<input type="checkbox" id="mf-set-inline" style="width:26px;height:26px"> ' +
-      'Open packs inline & process — flip, then Keep or Sell</label>' +
-      '<label style="display:flex;gap:10px;align-items:center;font-size:16px;color:#f2f4fa">' +
-      '<input type="checkbox" id="mf-set-swipe" style="width:26px;height:26px"> ' +
-      'Power-pack reveal — flip each card, then Keep or Sell</label>' +
-      '<label style="display:flex;gap:10px;align-items:center;font-size:16px;color:#f2f4fa">' +
-      '<input type="checkbox" id="mf-set-sellmode" style="width:26px;height:26px"> ' +
-      'Inline sell mode — big bar sells/gifts pack cards</label>' +
-      '<p>Inline sell mode (own toggle; precedence: inline-sell &gt; inline process &gt; open-and-move-on): ' +
-      'the big bottom bar offers each actionable card — tap 1 fetches localid / prepares gift, tap 2 submits; ' +
-      'two taps fire exactly one sale/gift. Per-rarity sell/gift thresholds are edited in the sheet Setup ' +
-      '(defaults: sell any bid marker; gift to main at value ≥ 2× junk value, gift beats sell) and sync here.</p>' +
-      '<p>On (default): cards dealt face-down one at a time, highest value first, tap to flip, then Keep or Sell ' +
-      '(sell at max of MV / standing bid; no MV/bid = can\'t sell). ' +
-      'Off: all cards face-up in a grid with Keep/Sell buttons. ' +
-      'The sheet Setup checkbox sends this preference and wins when present.</p>' +
-      '<p>Inline on: the big bottom bar becomes 🎁 Open pack, clicks the page\'s own open-pack button, then you process the pack (flip, Keep/Sell). Inline off: bottom-left button opens the pack and that\'s it — no processing, the bottom bar moves you right on to the queue. ' +
-      'The sheet\'s Setup checkbox sends this preference with each link and wins when present.</p>' +
+      '<label>Overrides (nation,password per line)' +
+      '<textarea id="mf-set-over" rows="3" autocapitalize="none"></textarea></label>' +
+      '<label class="mf-check"><input type="checkbox" id="mf-set-inline"> Open packs inline & process</label>' +
+      '<label class="mf-check"><input type="checkbox" id="mf-set-swipe"> Power-pack reveal (flip each card)</label>' +
+      '<label class="mf-check"><input type="checkbox" id="mf-set-sellmode"> Inline sell mode (big bar sells/gifts)</label>' +
+      '<p class="mf-note">Same password in sheet + here. Stored on this phone only. ' +
+      'Thresholds: sheet Setup. Priority: inline-sell &gt; inline process &gt; open-and-move-on.</p>' +
+      '</div>' +
+      '<div class="mf-modal-foot">' +
+      '<button type="button" id="mf-set-close" class="mf-btn">Cancel</button>' +
       '<button type="button" id="mf-set-save" class="mf-btn mf-go">Save</button>' +
-      '<button type="button" id="mf-set-close" class="mf-btn">Close</button>' +
-      '</div>';
+      '</div></div>';
     document.body.appendChild(overlay);
     overlay.querySelector('#mf-set-main').value = creds.main || '';
     overlay.querySelector('#mf-set-shared').value = creds.shared || '';
@@ -2950,6 +2937,7 @@ function main() {
     overlay.querySelector('#mf-set-swipe').checked = swipeDeck;
     overlay.querySelector('#mf-set-sellmode').checked = sellMode;
     overlay.querySelector('#mf-set-close').addEventListener('click', () => overlay.remove());
+    overlay.querySelector('#mf-set-x').addEventListener('click', () => overlay.remove());
     overlay.querySelector('#mf-set-save').addEventListener('click', () => {
       const overrides = {};
       overlay.querySelector('#mf-set-over').value.split(/\r?\n/).forEach(line => {
@@ -3028,13 +3016,28 @@ function main() {
       body.mf-compact button.mf-chosen{outline:4px solid #37c978;font-weight:700}
       body.mf-compact button.mf-dismiss{opacity:.55;min-height:56px;width:100%;margin-top:24px;border-radius:12px}
       #mf-settings{position:fixed;inset:0;z-index:100000;background:rgba(0,0,0,.65);
-        display:flex;align-items:center;justify-content:center;padding:16px;
-        font-family:-apple-system,system-ui,sans-serif}
-      .mf-modal{background:#1b2030;color:#f2f4fa;border-radius:16px;padding:20px;width:100%;max-width:440px}
-      .mf-modal label{display:block;margin:12px 0 4px;font-size:14px;color:#9aa4bd}
-      .mf-modal input,.mf-modal textarea{width:100%;font-size:17px;padding:12px;border-radius:10px;
+        display:flex;align-items:center;justify-content:center;padding:10px;
+        font-family:-apple-system,system-ui,sans-serif;box-sizing:border-box}
+      .mf-modal{background:#1b2030;color:#f2f4fa;border-radius:16px;width:100%;max-width:440px;
+        max-height:92dvh;display:flex;flex-direction:column;overflow:hidden;box-sizing:border-box}
+      .mf-modal-head{position:sticky;top:0;display:flex;align-items:center;justify-content:space-between;
+        padding:10px 14px;background:#1b2030;border-bottom:1px solid #333c55;flex:0 0 auto}
+      .mf-modal-head h2{margin:0;font-size:19px}
+      #mf-set-x{width:44px;height:44px;min-height:44px;border:0;border-radius:12px;
+        background:#2a3350;color:#f2f4fa;font-size:18px}
+      .mf-modal-body{overflow-y:auto;-webkit-overflow-scrolling:touch;padding:6px 14px 10px}
+      .mf-modal label{display:block;margin:9px 0 3px;font-size:13px;color:#9aa4bd}
+      .mf-modal input,.mf-modal textarea{width:100%;font-size:16px;padding:10px;border-radius:10px;
         border:1px solid #333c55;background:#121625;color:#f2f4fa;box-sizing:border-box}
-      .mf-modal .mf-btn{width:100%;min-height:64px;margin-top:12px;font-size:20px;font-weight:700;border:0;border-radius:14px;background:#2a3350;color:#f2f4fa}
+      .mf-modal label.mf-check{display:flex;gap:10px;align-items:center;min-height:44px;
+        margin:2px 0;font-size:15px;color:#f2f4fa}
+      .mf-modal label.mf-check input{width:26px;height:26px;flex:0 0 auto}
+      .mf-note{font-size:12px;line-height:1.4;color:#9aa4bd;margin:8px 0 2px}
+      .mf-modal-foot{position:sticky;bottom:0;display:flex;gap:10px;flex:0 0 auto;
+        padding:10px 14px calc(10px + env(safe-area-inset-bottom));
+        background:#1b2030;border-top:1px solid #333c55}
+      .mf-modal .mf-btn{flex:1;min-height:52px;font-size:18px;font-weight:700;border:0;
+        border-radius:14px;background:#2a3350;color:#f2f4fa}
       .mf-modal .mf-go{background:#37c978;color:#06240f}
       /* pack processing: power-pack stage, chrome minimized */
       body.mf-packmode #banner,body.mf-packmode #header,body.mf-packmode header,

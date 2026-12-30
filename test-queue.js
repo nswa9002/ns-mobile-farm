@@ -383,7 +383,7 @@ for (const frag of ['initPackProcessing', 'mfFaceDownControl', 'mf-pack-panel',
   'mfAssembleSellFields', '🗑 Junk', 'Sell @ ']) {
   assert(user.includes(frag), 'pack processing wiring: ' + frag);
 }
-assert(user.includes('@version      3.9.1'), 'userscript version bumped');
+assert(user.includes('@version      3.9.2'), 'userscript version bumped');
 
 /* bid badge labeling: NO automatic auction fetches (10/min rule).
    .deckcard-card-buyers is the pack-reveal badge community scripts read. */
@@ -460,7 +460,7 @@ console.log('test-queue.js: bid-badge assertions passed');
 console.log('test-queue.js: pack-processing assertions passed');
 
 /* ---- inline pack opening: toggle + literal real-button click ---- */
-assert(user.includes('@version      3.9.1'), 'userscript version bumped');
+assert(user.includes('@version      3.9.2'), 'userscript version bumped');
 /* no fetch-based opening left: no constructed open URL, no form copying,
    no retry ladder */
 for (const gone of ['mfInlineOpenUrl', 'mfPlainDeckUrl', 'mfExtractOpenPackAction',
@@ -982,3 +982,12 @@ console.log('test-queue.js: inline-sell assertions passed');
   console.log('test-queue.js: back-to-queue assertions passed');
 }
 
+/* ---- compact settings modal: sticky save, scroll body ---- */
+for (const frag of ['mf-modal-head', 'mf-modal-body', 'mf-modal-foot', 'mf-set-x',
+  'max-height:92dvh', 'overflow-y:auto', 'position:sticky;bottom:0',
+  'position:sticky;top:0', 'Thresholds: sheet Setup']) {
+  assert(user.includes(frag), 'compact settings: ' + frag);
+}
+assert(!user.includes('Enter the same password here and in the sheet: the sheet uses'),
+  'long settings text removed');
+console.log('test-queue.js: compact settings assertions passed');
