@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NS Mobile Farm
-// @namespace    mobilefarm.9003
-// @version      3.8.0
+// @namespace    ns-mobile-farm
+// @version      3.9.0
 // @description  Touch companion for the Mobile Farm tap-through sheet: ONE huge fixed right-side button (tap or swipe up) drives everything in inline mode — Next, log in, answer, open pack, back to queue. Pack opening feels like a power-pack app: burst, cards dealt face-down one at a time, highest value first, tap to flip (rarity glow); KEEP or SELL never locked — values read from the card before flipping — sell at max(MV, standing bid) — the Sell button itself becomes Confirm — + localid, disabled with no MV/bid. Optional inline-sell mode: big bar two-tap sells/gifts pack cards by per-rarity thresholds (gift >=2x junk value default, gift beats sell), results pass back to queue. Only acts on URLs carrying mobilefarm=1. Never auto-clicks a restricted action — every login/answer/open/sell is your gesture (card flips are display-only).
 // @match        https://www.nationstates.net/*
 // @grant        GM_getValue
@@ -12,7 +12,7 @@
 'use strict';
 
 /* ---- pure pack-control helpers (unit-tested in test-queue.js) ----
-   Jeremy: use the ON-PAGE open pack button itself. The giant button
+   Use the ON-PAGE open pack button itself. The giant button
    literally clicks the page's real open-pack button — no fetch, no
    constructed URL, no form copying. Candidates are plain descriptors
    gathered from the DOM; picking is pure so the priority order can be
@@ -38,7 +38,7 @@ function mfPickOpenPack(cands) {
     }
   }
   /* (b) FORM whose text/submit label says "Open Pack" or whose action
-     is the open URL — Jeremy's deck (9007) has exactly this and no
+     is the open URL — the user's deck (a puppet) has exactly this and no
      .lootboxbutton at all. Kind 'form': its own submit control is
      clicked, else the form itself is submitted as-is. */
   for (const c of list) {
@@ -171,8 +171,7 @@ function mfBidBadge(cands) {
   return { kind: 'unknown', amount: null, source: null };
 }
 /* Sell pricing: with a standing bid, sell at MV or bid, whatever is
-   higher. NO bid badge -> the button is Junk instead (v3.5.0, Jeremy:
-   "If the card has no bid the sell should junk the card") — even when
+   higher. NO bid badge -> the button is Junk instead — even when
    MV is present, and even with neither MV nor bid (replaces the old
    can't-sell disabled state). Label always says Junk, one tap, no
    confirm, so it is never a surprise.
@@ -380,13 +379,13 @@ function mfStripHtmlText(html) {
     .replace(/\s+/g, ' ').trim();
 }
 /* Diagnostics ONLY for "no real open-pack button found on this page":
-   what controls WERE on the page, so Jeremy can screenshot/copy it.
+   what controls WERE on the page, so the user can screenshot/copy it.
    Descriptors only — no href query strings, no field values. */
 function mfControlsDiagnostics(cands, pageLabel) {
   const all = (cands || []).filter(c => c && !c.isOurs);
   /* Relevant controls first (forms/inputs/buttons before nav links) so
      the cap can never slice off the submit control we need to see —
-     Jeremy's 40-line report cut off exactly there. */
+     the user's 40-line report cut off exactly there. */
   const rank = (c) => c.tag === 'FORM' ? 0
     : c.tag === 'INPUT' ? 1 : c.tag === 'BUTTON' ? 2 : 3;
   const list = all.slice().sort((a, b) => rank(a) - rank(b)).slice(0, 60);
@@ -429,7 +428,7 @@ function mfControlsDiagnostics(cands, pageLabel) {
    only thumb button; its label/action follow the flow state. Pure so
    the sequence can be unit-tested: login -> answer -> open-pack ->
    opening -> back (process cards) -> open-next-pack / go-to-deck / back.
-   Sell-confirm is inline on the card's own Sell button (v3.4.0) and
+   Sell-confirm is inline on the card's own Sell button and
    never borrows this button. */
 function mfOneButtonState(ctx) {
   const c = ctx || {};
@@ -597,7 +596,7 @@ function mfPackSummary(cards) {
     pending: pending.length, gifted: gifted.length, skipped: skipped.length, soldTotal, keptValue, best,
     label: parts.join(' · ') };
 }
-/* Reveal order (v3.7.0, Jeremy): highest value first, same as grid.
+/* Reveal order : highest value first, same as grid.
    Value = max(bid badge, MV); unknown value last; bid-bearing ahead
    of bidless on ties; stable original pack order. New array. */
 function mfSortCardsForReveal(items) {
@@ -620,13 +619,13 @@ function mfSwipeAction(dir) {
   return { left: 'keep', right: 'sell', up: 'gift' }[dir] || null;
 }
 /* Tap vs swipe: a flip tap is small movement, short duration. Anything
-   bigger is a swipe/drag and must NOT flip (v3.1.0: tap-to-flip fix). */
+   bigger is a swipe/drag and must NOT flip . */
 const MF_TAP_MAX_PX = 24, MF_TAP_MAX_MS = 600;
 function mfIsTap(dx, dy, ms) {
   return Math.max(Math.abs(dx || 0), Math.abs(dy || 0)) <= MF_TAP_MAX_PX
     && (ms == null || ms <= MF_TAP_MAX_MS);
 }
-/* Keep/Sell are NEVER locked by flip state (v3.3.0): values are read
+/* Keep/Sell are NEVER locked by flip state : values are read
    from the card DOM before flipping, so there is no reveal gating. */
 /* Inline OFF = open the pack and move right on: never process.
    Processing (flip deck / Keep-Sell) only ever runs inline. */
@@ -639,7 +638,7 @@ function mfDeckNextIndex(states, from) {
   }
   return -1;
 }
-/* Inline sell-confirm state machine (v3.4.0): the SAME button is
+/* Inline sell-confirm state machine : the SAME button is
    Sell -> (fetch fresh bid+localid) -> ✓ Confirm @ price -> submit.
    Keep becomes ✕ Cancel while confirming. Fetch/submit failure or
    cancel reverts to plain Sell; success is terminal. */
@@ -676,7 +675,7 @@ function mfDeckProgress(states, current) {
     ? 'Card ' + Math.min(done + 1, total) + '/' + total : '' };
 }
 
-/* API card commands (v3.6.0): junk/gift via api.cgi two-step
+/* API card commands : junk/gift via api.cgi two-step
    prepare/execute, same pattern as giftcard in community code.
    Params are pure so assembly is unit-tested. */
 function mfApiCommandParams(command, nation, cardId, season, extra, mode, token) {
@@ -702,7 +701,7 @@ function mfGiftButtonState(main, current) {
   return { label: '🎁 Gift → ' + m.replace(/_/g, ' '), enabled: true, reason: '' };
 }
 
-/* ---- inline-sell mode config (v3.8.0, mirrored in sheet + userscript) ----
+/* ---- inline-sell mode config ----
    Per-rarity sell/gift thresholds. Defaults: sell any bid marker
    (sellMin 0); gift to main when value >= 2x junk value (JV), gift
    takes precedence over sell. JV: common .01 uncommon .05 rare .10
@@ -793,6 +792,32 @@ function mfDecodeResults(str){
     else if(m[1]==='t')out.soldTotal=v/100;});
   return out;}
 
+/* Build the Back-to-queue URL. Strips any stale done/mfResults already
+   on the return URL so params never duplicate, and rejects non-http(s)
+   return URLs (caller falls back to history). */
+function mfBuildReturnUrl(ret, item, results) {
+  if (!ret || !/^https?:\/\//i.test(ret)) return null;
+  const hashAt = ret.indexOf('#');
+  const hash = hashAt >= 0 ? ret.slice(hashAt) : '';
+  let base = hashAt >= 0 ? ret.slice(0, hashAt) : ret;
+  base = base.replace(/([?&])(done|mfResults)=[^&]*/g, '$1')
+    .replace(/[?]&+/, '?').replace(/[?&]$/, '');
+  let u = base + (base.includes('?') ? '&' : '?')
+    + 'done=' + encodeURIComponent(item || '');
+  if (results) u += '&mfResults=' + encodeURIComponent(mfEncodeResults(results));
+  return u + hash;
+}
+/* NationStates form submits and redirects can drop our query params.
+   A sheet session therefore stays "active" in sessionStorage for a
+   while after the last sheet-generated link, so landing pages without
+   params still get the flow buttons (incl. Back to queue). */
+const MF_ACTIVE_WINDOW_MS = 2 * 60 * 60 * 1000;
+function mfShouldActivate(hasParam, activeAt, now) {
+  if (hasParam) return true;
+  const t = Number(activeAt) || 0;
+  return t > 0 && (now - t) >= 0 && (now - t) <= MF_ACTIVE_WINDOW_MS;
+}
+
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     mfPickOpenPack, mfDeckIndicatesPacks, mfWithMarkers,
@@ -814,15 +839,17 @@ if (typeof module !== 'undefined' && module.exports) {
     MF_RARITIES, MF_JUNK_VALUES, mfCanonRarity, mfDefaultSellCfg,
     mfNormalizeSellCfg, mfEncodeSellCfg, mfDecodeSellCfg,
     mfInlineSellDecision, mfEncodeResults, mfDecodeResults,
+    mfBuildReturnUrl, mfShouldActivate, MF_ACTIVE_WINDOW_MS,
   };
 }
 
 /* Only ever act on sheet-generated links. Normal browsing is untouched. */
 const params = typeof location !== 'undefined'
   ? new URLSearchParams(location.search) : new URLSearchParams();
-if (!params.has('mobilefarm')) {
-  /* Still remember nothing, change nothing. */
-} else {
+let mfActiveAt = 0;
+try { mfActiveAt = Number(sessionStorage.getItem('mf_active_at')) || 0; } catch (e) {}
+if (mfShouldActivate(params.has('mobilefarm'), mfActiveAt, Date.now())) {
+  try { sessionStorage.setItem('mf_active_at', String(Date.now())); } catch (e) {}
   main();
 }
 
@@ -836,11 +863,13 @@ function main() {
   const mfreturn = params.get('mfreturn');
   const mfitem = params.get('mfitem');
   try {
-    if (mfreturn) localStorage.setItem('mf_return', mfreturn);
-    if (mfitem) localStorage.setItem('mf_item', mfitem);
+    if (mfreturn) { localStorage.setItem('mf_return', mfreturn);
+      sessionStorage.setItem('mf_return', mfreturn); }
+    if (mfitem) { localStorage.setItem('mf_item', mfitem);
+      sessionStorage.setItem('mf_item', mfitem); }
   } catch (e) { /* private mode etc. — back button falls back to history */ }
-  const returnUrl = mfreturn || safeLs('mf_return');
-  const itemId = mfitem || safeLs('mf_item');
+  const returnUrl = mfreturn || safeSs('mf_return') || safeLs('mf_return');
+  const itemId = mfitem || safeSs('mf_item') || safeLs('mf_item');
   /* Inline pack opening preference: sheet mfInline param wins and syncs
      the userscript setting; otherwise ⚙ setting; default ON. */
   const inlinePacks = mfResolveInlinePref(params.get('mfInline'),
@@ -851,7 +880,7 @@ function main() {
   const swipeDeck = mfResolveInlinePref(params.get('mfSwipe'),
     loadPrefs().swipeDeck);
   if (params.has('mfSwipe')) savePrefs({ swipeDeck });
-  /* Inline-sell mode (v3.8.0): own toggle, sheet mfSellMode wins +
+  /* Inline-sell mode : own toggle, sheet mfSellMode wins +
      syncs, else ⚙, default OFF. Threshold cfg rides mfSellCfg
      (base64url JSON); sheet wins + syncs, else stored, else defaults
      (sell any bid; gift >= 2x JV, gift beats sell).
@@ -887,7 +916,7 @@ function main() {
   try { if (params.get('mfkind')) localStorage.setItem('mf_kind', mfkind); } catch (e) {}
   /* Did we just open a pack and land here? (pending flag set by the
      open press, or the open URL itself). Inline OFF uses this to
-     open-and-move-on instead of processing (v3.1.0). */
+     open-and-move-on instead of processing . */
   let openPending = false;
   try { openPending = !!sessionStorage.getItem('mf_open_pending'); } catch (e) {}
   const justOpenedPack = openPending || /open_loot_box/.test(location.href);
@@ -931,7 +960,7 @@ function main() {
   if (isDeck) {
     /* INLINE (one button): the fixed RIGHT button is 🎁 Open pack and
        pressing it literally clicks the deck page's OWN open-pack
-       button (scrolled into view + outlined so he can see it). The
+       button (scrolled into view + outlined so it is visible). The
        page then does whatever it does — navigate or reveal in place —
        and pack processing picks up from there. No fetch, no
        constructed URL. If no real button is on the deck, show what
@@ -1022,6 +1051,7 @@ function main() {
 
   /* ================= helpers ================= */
   function safeLs(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
+  function safeSs(k) { try { return sessionStorage.getItem(k); } catch (e) { return null; } }
 
   /* Plain deck URL for a nation, carrying our markers so the userscript
      stays active there and Back-to-queue still knows the queue item. */
@@ -1034,7 +1064,7 @@ function main() {
       + '&mfSellMode=' + (sellMode ? '1' : '0')
       + '&mfSellCfg=' + encodeURIComponent(mfEncodeSellCfg(sellCfg))
       + '&mfmain=' + encodeURIComponent(mainNation || '')
-      + '&script=MobileFarm__by_9003__usedBy_' + encodeURIComponent(loadCreds().main || 'unknown')
+      + '&script=MobileFarm__usedBy_' + encodeURIComponent(loadCreds().main || 'unknown')
       + '&userclick=' + Date.now();
   }
 
@@ -1182,7 +1212,7 @@ function main() {
     }
     /* Clicked, but no reveal and no navigation: say so, show what
        controls are on the page, and re-arm the button — the next
-       press is his, nothing auto-retries. */
+       press is the user's, nothing auto-retries. */
     openingBusy = false;
     showNoOpenButton(nation,
       'clicked the page open-pack button; no pack cards appeared and the page did not navigate');
@@ -1268,12 +1298,12 @@ function main() {
       mfSellCfg: mfEncodeSellCfg(sellCfg),
       mfmain: mainNation || '',
       mfkind: mfkind || 'pack',
-      script: 'MobileFarm__by_9003__usedBy_' + (loadCreds().main || 'unknown'),
+      script: 'MobileFarm__usedBy_' + (loadCreds().main || 'unknown'),
       userclick: String(Date.now()),
     };
   }
 
-  /* Non-inline: his tap/swipe on the giant left button literally
+  /* Non-inline: the user's tap/swipe on the giant left button literally
      clicks the page's real open-pack button — same as inline, just on
      the left. */
   function triggerOpenPack(openPack) {
@@ -1284,19 +1314,18 @@ function main() {
     return {
       label: '⬅ Back to queue', cls: 'mf-back',
       fn: () => {
-        if (ret) {
-          let u = ret + (ret.includes('?') ? '&' : '?') + 'done=' + encodeURIComponent(item || '');
-          if (mfPackCards.length || mfSessionResults) {
-            u += '&mfResults=' + encodeURIComponent(mfEncodeResults(mfCurrentResults()));
-          }
-          location.href = u;
-        } else history.back();
+        const results = (mfPackCards.length || mfSessionResults)
+          ? mfCurrentResults() : null;
+        const u = mfBuildReturnUrl(ret, item, results);
+        try { sessionStorage.removeItem('mf_active_at'); } catch (e) {}
+        if (u) location.href = u;
+        else history.back();
       },
     };
   }
 
   /* ==== SHARED BUTTON GEOMETRY — mirrored exactly in index.html ====
-     Primary (proceed): FULL-WIDTH bar across the bottom (v3.5.0),
+     Primary (proceed): FULL-WIDTH bar across the bottom ,
      height 120px, left/right 12px+safe-area, bottom 12px+safe-area.
      Body bottom padding reserves bar height + safe area so the bar
      NEVER covers Keep/Sell (they sit above it, fully tappable).
@@ -1478,7 +1507,7 @@ function main() {
   }
   function mfIdentified(href) {
     return mfWithMarkers(href, {
-      script: 'MobileFarm__by_9003__usedBy_' + (loadCreds().main || 'unknown'),
+      script: 'MobileFarm__usedBy_' + (loadCreds().main || 'unknown'),
       userclick: String(Date.now()),
     });
   }
@@ -1542,7 +1571,7 @@ function main() {
     const titleEl = panel.querySelector('.mf-pack-title');
 
     /* Grid fallback only: pre-flip everything face-up. Reveal mode
-       deals cards FACE-DOWN; Jeremy flips each one himself. */
+       deals cards FACE-DOWN; the user flips each one himself. */
     if (!swipeDeck && !sellMode) {
       let flipped = 0;
       for (const c of containers) {
@@ -1557,7 +1586,7 @@ function main() {
     }
 
     /* The REAL cards, moved (not cloned — cloning rendered black).
-       Reveal and grid both sort highest value first (v3.7.0).
+       Reveal and grid both sort highest value first .
        Values come from DOM badges only — no automatic fetches. */
     hidePack(); /* no opening another pack mid-processing (sequential) */
     const grid = document.createElement('div');
@@ -1593,7 +1622,7 @@ function main() {
   }
 
   /* Pack-opening burst: glow + particles over the stage, display
-     only, auto-dismisses. The pack itself was opened by Jeremy's
+     only, auto-dismisses. The pack itself was opened by the user's
      press on the page's own button before we got here. */
   function mfPackBurst(panel) {
     const burst = document.createElement('div');
@@ -1753,7 +1782,7 @@ function main() {
     if (card.flipState !== 'decided') card.flipState = 'decided';
     card.confirm = null; card.sellPhase = 'done';
     card.noteEl.textContent = note || card.state;
-    /* Streamlined (v3.4.0): processed card leaves the list NOW —
+    /* Streamlined : processed card leaves the list NOW —
        deck and grid alike — next card is ready immediately, no
        greyed/collapsed leftovers, summary only after the last card.
        The registry (mfPackCards) keeps it for totals. */
@@ -1765,14 +1794,14 @@ function main() {
   }
 
   /* Inject KEEP / SELL onto the REAL card (moved, not cloned). No
-     card-back overlay of ours (v3.2.0): the page's own card element
+     card-back overlay of ours : the page's own card element
      is shown exactly as the page renders it, face-down, and a tap
      clicks that element so the page flips it. */
   function mfAttachCardControls(container, info, index, panel, grid, statusEl) {
     const titleEl = panel.querySelector('.mf-pack-title');
     const wrap = document.createElement('div');
     wrap.className = 'mf-card-wrap';
-    /* Buttons ABOVE the card (v3.6.0): value/name, then
+    /* Buttons ABOVE the card : value/name, then
        Keep / Gift to main / Sell-or-Junk, note, then the card. */
     wrap.innerHTML =
       '<div class="mf-card-value"></div>' +
@@ -1821,7 +1850,7 @@ function main() {
     wrap._mfCard = card;
     return card;
   }
-  /* Value/name labels: always visible (v3.3.0) — read from the card
+  /* Value/name labels: always visible — read from the card
      DOM before flipping; no spoiler hiding, no locked buttons. */
   function mfRefreshCardFace(card) {
     card.row.querySelector('.mf-card-value').textContent =
@@ -1836,7 +1865,7 @@ function main() {
     return Array.from(document.querySelectorAll('#mf-pack-cards .mf-card-wrap'))
       .map(r => r._mfCard).filter(Boolean);
   }
-  /* One pair of buttons, in line (v3.4.0): Sell becomes
+  /* One pair of buttons, in line : Sell becomes
      "✓ Confirm @ price" in the exact same spot; Keep becomes
      "✕ Cancel" beside it. No confirm box, no bottom-bar borrow.
      While confirming, this pair stays live and every other card
@@ -1861,7 +1890,7 @@ function main() {
     card.sellBtn.classList.toggle('mf-nobid', !confirming && !st.enabled);
     /* Only another card's in-flight action, submitting, or
        already-decided disables the pair; never flip-locked, and
-       no-bid Junk is always live (v3.5.0). */
+       no-bid Junk is always live . */
     const pairLocked = card.state !== 'open' || card.submitting
       || (mfBusy && !confirming);
     card.sellBtn.disabled = pairLocked || (!confirming && !st.enabled);
@@ -1917,14 +1946,14 @@ function main() {
     mfDeckIdx = next >= 0 ? next : cards.length;
     mfSwipeShow(titleEl);
   }
-  /* Flip (v3.3.0): page's own card element, tap flips visually.
+  /* Flip : page's own card element, tap flips visually.
      Keep/Sell never gated by flip state. */
   function mfFlipTarget(container) {
     const specific = mfFaceDownControl(container);
     if (specific && specific !== container) return specific;
     return container.querySelector('.deckcard') || container;
   }
-  /* Flip is visual only (v3.3.0): Keep/Sell are enabled from the
+  /* Flip is visual only : Keep/Sell are enabled from the
      moment the card is dealt, values already read from the DOM.
      Tap clicks the page's own flip target so the page reveals it;
      we just animate/glow. No reveal detection, no gating. */
@@ -2072,14 +2101,14 @@ function main() {
   }
 
 
-  /* No-bid Junk (v3.5.0): one tap, no confirm — click the card's
+  /* No-bid Junk : one tap, no confirm — click the card's
      real .deckcard-junk-button and let the page's own ajax junk do
      it. window.confirm is suppressed for the duration and any DOM
      confirmation is clicked through. Completion = container/junk
      button removed or disabled, or card content changed; 4s with
      no visible change = honest message, card stays, no auto-retry.
      Sequential: busy-lock held until the ajax settles. */
-  /* API card command (v3.6.0): prepare (X-Password) -> token +
+  /* API card command : prepare (X-Password) -> token +
      X-Pin -> execute. Password from ⚙ settings, sent only to
      nationstates.net. One manual action, sequential, no auto-retry.
      Returns {ok, message}. */
@@ -2090,7 +2119,7 @@ function main() {
   }
   async function mfApiPost(params, headers) {
     const apiUrl = 'https://www.nationstates.net/cgi-bin/api.cgi?script='
-      + 'MobileFarm__by_9003__usedBy_' + encodeURIComponent(loadCreds().main || 'unknown')
+      + 'MobileFarm__usedBy_' + encodeURIComponent(loadCreds().main || 'unknown')
       + '&userclick=' + Date.now();
     const wait = Math.max(0, 700 - (Date.now() - mfLastFetchAt));
     if (wait) await mfSleep(wait);
@@ -2139,7 +2168,7 @@ function main() {
     return mfApiExecute(command, card, extra, prep);
   }
 
-  /* Junk via API first (v3.6.0); fallback to page ajax junk. */
+  /* Junk via API first ; fallback to page ajax junk. */
   async function mfJunkCard(card, cards, titleEl, statusEl) {
     if (mfBusy || card.state !== 'open' || card.confirm) return false;
     const creds = loadCreds();
@@ -2297,7 +2326,7 @@ function main() {
     mfEnterSellConfirm(card, cards, titleEl, statusEl, form, pricing);
   }
 
-  /* Inline confirm (v3.4.0): Sell button -> ✓ Confirm @ price in the
+  /* Inline confirm : Sell button -> ✓ Confirm @ price in the
      same spot/size, Keep -> ✕ Cancel, breakdown on the card above
      the buttons. Primary/pack thumb buttons are untouched. */
   function mfEnterSellConfirm(card, cards, titleEl, statusEl, form, pricing) {
@@ -2378,7 +2407,7 @@ function main() {
 
 
 
-  /* ===== inline-sell mode (v3.8.0) =====
+  /* ===== inline-sell mode =====
      Big bottom bar drives everything: for each actionable card
      (value desc, thresholds from sellCfg, gift beats sell) tap 1
      fetches localid / prepares the gift, tap 2 submits. Two taps
@@ -2493,7 +2522,7 @@ function main() {
       const b = showPrimary(st.phase === 'fetching' ? 'Fetching…' : 'Submitting…',
         'mf-packgold', () => {});
       b.disabled = true;
-      hideEscape();
+      showEscape('⬅ Back to queue', backButton(returnUrl, itemId).fn);
     } else if (d.action === 'gift') {
       const gs = mfGiftButtonState(mainNation, loggedNation || targetNation);
       st.statusEl.textContent = gs.enabled
@@ -2726,6 +2755,7 @@ function main() {
       wrap.appendChild(note);
       document.body.appendChild(wrap);
       showPrimary('⚙ Settings', 'mf-go', showSettings);
+      showEscape('⬅ Back to queue', backButton(returnUrl, itemId).fn);
       return;
     }
 
@@ -2735,7 +2765,7 @@ function main() {
     form.method = 'POST';
     const sep = url.search ? '&' : '?';
     const main = creds.main || 'unknown';
-    form.action = url.href + sep + 'script=MobileFarm__by_9003__usedBy_'
+    form.action = url.href + sep + 'script=MobileFarm__usedBy_'
       + encodeURIComponent(main) + '&userclick=' + Date.now();
     form.innerHTML =
       '<input type="hidden" name="logging_in" value="1">' +
@@ -2759,6 +2789,7 @@ function main() {
     form.appendChild(submit);
     wrap.appendChild(form);
     document.body.appendChild(wrap);
+    showEscape('⬅ Back to queue', backButton(returnUrl, itemId).fn);
     showGear();
   }
 

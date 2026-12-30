@@ -14,16 +14,16 @@ let H;
 try { H = require(tmp); } finally { fs.unlinkSync(tmp); }
 
 /* puppet parsing: optional ",password" override kept for the API queue */
-const puppets = H.parsePuppets('Cardmania 1\ncardmania 2,specialsecret\n\ncardmania 1\n9007');
+const puppets = H.parsePuppets('Puppet One\npuppet two,example-password\n\npuppet one\npuppet_three');
 assert.deepStrictEqual(puppets, [
-  { nation: 'cardmania_1' },
-  { nation: 'cardmania_2', password: 'specialsecret' },
-  { nation: '9007' },
+  { nation: 'puppet_one' },
+  { nation: 'puppet_two', password: 'example-password' },
+  { nation: 'puppet_three' },
 ]);
 assert(html.includes('type="password"'), 'sheet has shared password field');
 assert(html.includes('X-Password'), 'sheet queries API with X-Password');
-assert.strictEqual(H.passwordFor(puppets[1], 'sharedpw'), 'specialsecret', 'override wins');
-assert.strictEqual(H.passwordFor(puppets[0], 'sharedpw'), 'sharedpw', 'shared fallback');
+assert.strictEqual(H.passwordFor(puppets[1], 'example-shared'), 'example-password', 'override wins');
+assert.strictEqual(H.passwordFor(puppets[0], 'example-shared'), 'example-shared', 'shared fallback');
 
 /* API fixture: parse issues+packs XML, build grouped exact queue */
 const fixture = '<NATION><ISSUES><ISSUE id="101"><TITLE>x</TITLE></ISSUE>' +
@@ -31,44 +31,44 @@ const fixture = '<NATION><ISSUES><ISSUE id="101"><TITLE>x</TITLE></ISSUE>' +
 assert.deepStrictEqual(H.parseIssuesPacks(fixture), { issues: ['101', '102'], packs: 3 });
 assert.deepStrictEqual(H.parseIssuesPacks('<NATION></NATION>'), { issues: [], packs: 0 });
 const apiItems = H.buildApiQueueItems([
-  { nation: 'cardmania_1', issues: ['101', '102'], packs: 1 },
-  { nation: '9007', issues: [], packs: 2 },
+  { nation: 'puppet_one', issues: ['101', '102'], packs: 1 },
+  { nation: 'puppet_three', issues: [], packs: 2 },
 ]);
 assert.deepStrictEqual(apiItems.map(i => i.nation + ':' + i.type + (i.dilemma ? ':' + i.dilemma : '')), [
-  'cardmania_1:issue:101', 'cardmania_1:issue:102', 'cardmania_1:pack',
-  '9007:pack', '9007:pack',
+  'puppet_one:issue:101', 'puppet_one:issue:102', 'puppet_one:pack',
+  'puppet_three:pack', 'puppet_three:pack',
 ]);
-const iu = H.itemUrl(apiItems[0], '9005', 'https://example.com/farm/');
-assert(iu.startsWith('https://www.nationstates.net/nation=cardmania_1/page=show_dilemma/dilemma=101/template-overall=none/?'));
-const pu = H.itemUrl(apiItems[2], '9005', 'https://example.com/farm/');
+const iu = H.itemUrl(apiItems[0], 'main_nation', 'https://example.com/farm/');
+assert(iu.startsWith('https://www.nationstates.net/nation=puppet_one/page=show_dilemma/dilemma=101/template-overall=none/?'));
+const pu = H.itemUrl(apiItems[2], 'main_nation', 'https://example.com/farm/');
 /* pack stop: plain deck page, no open_loot_box, no template-overall=none
    (bare template may break the loot-box button/reveal), mfkind=pack so
    the one button offers Open immediately */
-assert(pu.startsWith('https://www.nationstates.net/page=deck/nation=cardmania_1/?'));
+assert(pu.startsWith('https://www.nationstates.net/page=deck/nation=puppet_one/?'));
 assert(!pu.includes('open_loot_box'), 'pack URL has no open_loot_box');
 assert(!pu.includes('template-overall'), 'pack URL has no template-overall');
 assert(pu.includes('mfkind=pack'), 'pack URL carries mfkind=pack');
 assert(pu.includes('mobilefarm=1') && pu.includes('mfitem=' + apiItems[2].id));
-assert(pu.includes('script=MobileFarm__by_9003__usedBy_9005'));
+assert(pu.includes('script=MobileFarm__usedBy_main_nation'));
 
 /* links-only queue: issues page then deck page per puppet, grouped by nation */
 const items = H.buildQueueItems(puppets);
 assert.deepStrictEqual(items.map(i => i.nation + ':' + i.type), [
-  'cardmania_1:issues-page', 'cardmania_1:deck',
-  'cardmania_2:issues-page', 'cardmania_2:deck',
-  '9007:issues-page', '9007:deck',
+  'puppet_one:issues-page', 'puppet_one:deck',
+  'puppet_two:issues-page', 'puppet_two:deck',
+  'puppet_three:issues-page', 'puppet_three:deck',
 ]);
 assert.strictEqual(new Set(items.map(i => i.id)).size, items.length, 'unique ids');
 assert.deepStrictEqual(H.buildQueueItems([]), []);
 
 /* URLs carry marker, return, script identification, userclick */
-const u = H.itemUrl(items[0], '9005', 'https://example.com/farm/');
-assert(u.startsWith('https://www.nationstates.net/nation=cardmania_1/page=dilemmas/template-overall=none/?'));
+const u = H.itemUrl(items[0], 'main_nation', 'https://example.com/farm/');
+assert(u.startsWith('https://www.nationstates.net/nation=puppet_one/page=dilemmas/template-overall=none/?'));
 assert(u.includes('mobilefarm=1') && u.includes('mfitem=' + items[0].id));
-assert(u.includes('script=MobileFarm__by_9003__usedBy_9005'));
+assert(u.includes('script=MobileFarm__usedBy_main_nation'));
 assert(/userclick=\d+/.test(u));
-const du = H.itemUrl(items[1], '9005', 'https://example.com/farm/');
-assert(du.startsWith('https://www.nationstates.net/page=deck/nation=cardmania_1/?'));
+const du = H.itemUrl(items[1], 'main_nation', 'https://example.com/farm/');
+assert(du.startsWith('https://www.nationstates.net/page=deck/nation=puppet_one/?'));
 assert(du.includes('mfkind=deck'), 'deck URL carries mfkind=deck');
 assert(du.includes('mobilefarm=1'));
 
@@ -228,12 +228,12 @@ pick = U.mfPickOpenPack([
   cand({ text: 'Open a pack' }),
 ]);
 assert.strictEqual(pick.cand.text, 'Open a pack', 'falls through to text match');
-/* (b2) Jeremy's deck (9007): no .lootboxbutton, the control is a FORM
+/* (b2) the user's deck (puppet_one): no .lootboxbutton, the control is a FORM
    reading "Open Pack" — picked as form, beats an open-URL link */
 pick = U.mfPickOpenPack([
   cand({ tag: 'A', href: 'https://www.nationstates.net/page=deck/?open_loot_box=1', text: 'Open' }),
   cand({ tag: 'FORM', text: 'Open Pack',
-    formAction: 'https://www.nationstates.net/page=deck/nation=9007/', id: 'openform' }),
+    formAction: 'https://www.nationstates.net/page=deck/nation=puppet_one/', id: 'openform' }),
   cand({ tag: 'INPUT', type: 'submit', name: 'open', value: 'Open Pack' }),
 ]);
 assert.strictEqual(pick.kind, 'form', 'Open Pack form picked');
@@ -383,7 +383,7 @@ for (const frag of ['initPackProcessing', 'mfFaceDownControl', 'mf-pack-panel',
   'mfAssembleSellFields', '🗑 Junk', 'Sell @ ']) {
   assert(user.includes(frag), 'pack processing wiring: ' + frag);
 }
-assert(user.includes('@version      3.8.0'), 'userscript version bumped');
+assert(user.includes('@version      3.9.0'), 'userscript version bumped');
 
 /* bid badge labeling: NO automatic auction fetches (10/min rule).
    .deckcard-card-buyers is the pack-reveal badge community scripts read. */
@@ -408,7 +408,7 @@ assert.strictEqual(U.mfBidBadge(
 assert.strictEqual(U.mfBidBadge(
   [{ className: 'deckcard-junk-button', text: 'Junk bid' }]).kind, 'unknown',
   'junk button never counts as badge');
-/* sell pricing: max(MV, bid) with a bid; NO bid -> Junk (v3.5.0) */
+/* sell pricing: max(MV, bid) with a bid; NO bid -> Junk */
 let pr = U.mfSellPricing(2.00, { kind: 'amount', amount: 1.20 });
 assert.strictEqual(pr.price, 2, 'MV higher wins');
 assert.strictEqual(pr.source, 'mv');
@@ -460,7 +460,7 @@ console.log('test-queue.js: bid-badge assertions passed');
 console.log('test-queue.js: pack-processing assertions passed');
 
 /* ---- inline pack opening: toggle + literal real-button click ---- */
-assert(user.includes('@version      3.8.0'), 'userscript version bumped');
+assert(user.includes('@version      3.9.0'), 'userscript version bumped');
 /* no fetch-based opening left: no constructed open URL, no form copying,
    no retry ladder */
 for (const gone of ['mfInlineOpenUrl', 'mfPlainDeckUrl', 'mfExtractOpenPackAction',
@@ -475,9 +475,9 @@ assert.strictEqual(U.mfResolveInlinePref(null, false), false, 'userscript settin
 assert.strictEqual(U.mfResolveInlinePref(null, undefined), true, 'default inline ON');
 assert.strictEqual(U.mfResolveInlinePref('junk', undefined), true, 'junk param ignored');
 /* sheet sends mfInline with queue links; checkbox persisted in setup */
-assert(H.itemUrl(apiItems[2], '9005', 'https://example.com/farm/', true).includes('mfInline=1'));
-assert(H.itemUrl(apiItems[2], '9005', 'https://example.com/farm/', false).includes('mfInline=0'));
-assert(H.itemUrl(apiItems[2], '9005', 'https://example.com/farm/').includes('mfInline=1'),
+assert(H.itemUrl(apiItems[2], 'main_nation', 'https://example.com/farm/', true).includes('mfInline=1'));
+assert(H.itemUrl(apiItems[2], 'main_nation', 'https://example.com/farm/', false).includes('mfInline=0'));
+assert(H.itemUrl(apiItems[2], 'main_nation', 'https://example.com/farm/').includes('mfInline=1'),
   'inline defaults on in sheet links');
 assert(html.includes('id="inlinePacks"'), 'sheet setup checkbox');
 assert(html.includes('Open packs inline'), 'sheet toggle copy');
@@ -501,7 +501,7 @@ assert(user.includes('triggerOpenPack'), 'toggle-off deck route preserved');
 assert(user.includes('Pack — go to deck'), 'toggle-off result route preserved');
 console.log('test-queue.js: inline pack assertions passed');
 
-/* ---- one-button inline mode + real-button click (v2.7.0) ---- */
+/* ---- one-button inline mode + real-button click ---- */
 /* state machine sequence: login -> answer -> open -> opening -> back ->
    open-next / back; confirm-sell wins; retry only after failure */
 assert.strictEqual(U.mfOneButtonState({ needLogin: true }), 'login');
@@ -520,7 +520,7 @@ assert.strictEqual(U.mfOneButtonLabel('go-to-deck'), '🎁 Go to deck');
 assert.strictEqual(U.mfOneButtonState({}), 'back');
 assert.strictEqual(U.mfOneButtonLabel('open-pack'), '🎁 Open pack');
 assert.strictEqual(U.mfOneButtonLabel('open-next-pack'), '🎁 Open next pack');
-assert.strictEqual(U.mfOneButtonLabel('login', 'cardmania_1'), '👆 Log in as cardmania 1');
+assert.strictEqual(U.mfOneButtonLabel('login', 'puppet_one'), '👆 Log in as puppet one');
 /* no-button diagnostics: lists controls found, leaks nothing */
 const diag = U.mfControlsDiagnostics([
   cand({ className: 'button big', text: 'Sell card' }),
@@ -528,7 +528,7 @@ const diag = U.mfControlsDiagnostics([
     text: 'Deck', id: 'decklink' }),
   cand({ id: 'mf-primary', className: 'mf-packgold', text: '🎁 Open pack', isOurs: true }),
   cand({ name: 'localid', value: 'secretlid', hidden: true }),
-], 'deck / cardmania_1');
+], 'deck / puppet_one');
 assert.strictEqual(diag.count, 3, 'our own button excluded from diagnostics');
 assert(diag.text.includes('no on-page open-pack button found'));
 assert(diag.text.includes('class="button big"'));
@@ -542,12 +542,12 @@ const diag2 = U.mfControlsDiagnostics([
   ...Array.from({ length: 45 }, (_, i) =>
     cand({ tag: 'A', href: 'https://www.nationstates.net/page=x' + i, text: 'nav' + i })),
   cand({ tag: 'FORM', text: 'Open Pack', method: 'post',
-    formAction: 'https://www.nationstates.net/page=deck/nation=9007/?chk=secretchk' }),
+    formAction: 'https://www.nationstates.net/page=deck/nation=puppet_one/?chk=secretchk' }),
   cand({ tag: 'INPUT', type: 'submit', name: 'open', value: 'Open Pack' }),
   cand({ tag: 'INPUT', type: 'hidden', name: 'localid', value: 'secretlid', hidden: true }),
   cand({ tag: 'INPUT', type: 'password', name: 'password', value: 'secretpw' }),
-], 'deck / 9007');
-assert(diag2.text.includes('form action-path=/page=deck/nation=9007/ method="POST" text="Open Pack"'),
+], 'deck / puppet_one');
+assert(diag2.text.includes('form action-path=/page=deck/nation=puppet_one/ method="POST" text="Open Pack"'),
   'form action path + method listed');
 assert(diag2.text.includes('input type="submit" name="open" value="Open Pack"'),
   'submit input listed with value');
@@ -569,8 +569,8 @@ assert(html.includes('one button does everything'), 'sheet one-button copy');
 assert(user.includes('hidePack()'), 'inline hides left pack button');
 console.log('test-queue.js: one-button/real-button assertions passed');
 
-/* ---- on-card buttons + value sort (v2.11.0) ----
-   Mini-clone rendered black on Jeremy's phone: abandoned. The REAL
+/* ---- on-card buttons + value sort ----
+   Mini-clone rendered black on the user's phone: abandoned. The REAL
    cards move to the top, sorted by value, buttons injected on-card. */
 /* value = max(bid badge price, MV); presence bid has no number */
 assert.deepStrictEqual(U.mfCardValue({ kind: 'amount', amount: 1.23 }, 'MV: 0.50'),
@@ -642,7 +642,7 @@ assert.strictEqual(U.mfRarityTier('legendary', 0.1).celebration, 3);
 assert.strictEqual(U.mfRarityTier('ultra-rare', 0.1).celebration, 2);
 assert.strictEqual(U.mfRarityTier('common', 0.01).celebration, 0);
 assert.strictEqual(U.mfRarityTier('', 25).celebration, 3, 'value fallback pops');
-/* reveal order (v3.7.0): highest value first, unknown last, stable */
+/* reveal order : highest value first, unknown last, stable */
 assert.deepStrictEqual(U.mfSortCardsForReveal([
   { id: 'a', value: 5, index: 0 }, { id: 'b', value: null, index: 1 },
   { id: 'c', value: 0.5, index: 2 }, { id: 'd', value: 50, index: 3 },
@@ -664,9 +664,9 @@ assert.strictEqual(summary.soldTotal, 12.25);
 assert.strictEqual(summary.best.name, 'C');
 assert(/Kept 2/.test(summary.label) && /Best: C/.test(summary.label));
 /* sheet carries mfSwipe toggle */
-assert(H.itemUrl(apiItems[2], '9005', 'https://example.com/farm/', true, true)
+assert(H.itemUrl(apiItems[2], 'main_nation', 'https://example.com/farm/', true, true)
   .includes('mfSwipe=1'));
-assert(H.itemUrl(apiItems[2], '9005', 'https://example.com/farm/', true, false)
+assert(H.itemUrl(apiItems[2], 'main_nation', 'https://example.com/farm/', true, false)
   .includes('mfSwipe=0'));
 for (const frag of ['mfInitRevealDeck', 'mfAttachCardSwipe', 'mfFlipCardUp',
   'mf-stamp-keep', 'mf-stamp-sell', 'mfPackBurst', 'mfParticles',
@@ -680,7 +680,7 @@ assert(html.includes('id="swipeDeck"'), 'sheet reveal toggle');
 assert(html.includes('Power-pack reveal'), 'sheet reveal copy');
 console.log('test-queue.js: power-pack reveal assertions passed');
 
-/* ---- v3.1.0: tap-to-flip fix + inline-off open-and-move-on ---- */
+/* ---- tap-to-flip fix + inline-off open-and-move-on ---- */
 assert.strictEqual(U.mfIsTap(0, 0, 120), true, 'plain tap flips');
 assert.strictEqual(U.mfIsTap(20, -18, 400), true, 'small movement still a tap');
 assert.strictEqual(U.mfIsTap(90, 0, 300), false, 'swipe is not a flip tap');
@@ -692,14 +692,14 @@ for (const frag of ['mfIsTap(dx, dy, ms)',
   'showOpenedMoveOn', 'justOpenedPack', 'mfShouldProcessPack(inlinePacks, sellMode)',
   'no processing — cards are in the deck',
   'Open packs inline & process']) {
-  assert(user.includes(frag), 'v3.1.0 wiring: ' + frag);
+  assert(user.includes(frag), 'wiring: ' + frag);
 }
 assert((user.match(/initPackProcessing\(\)/g) || []).length >= 2
   && !user.includes('    initPackProcessing();\n    return;'),
   'processing gated on inline in both branches');
-console.log('test-queue.js: v3.1.0 flip/inline-off assertions passed');
+console.log('test-queue.js: flip/inline-off assertions passed');
 
-/* ---- v3.3.0: Keep/Sell NEVER locked; values read before flip ---- */
+/* ---- Keep/Sell NEVER locked; values read before flip ---- */
 for (const gone of ['mfRevealDetected', 'mfRevealUnlock', 'MF_REVEAL_FALLBACK_MS',
   'mfCardSnapshot', '_preFlipSnapshot', 'MutationObserver',
   'Mystery card', 'Tap to reveal',
@@ -709,16 +709,16 @@ for (const gone of ['mfRevealDetected', 'mfRevealUnlock', 'MF_REVEAL_FALLBACK_MS
 }
 for (const frag of ['mfFlipTarget', 'NEVER locked by flip state',
   'values are read', 'Swipe works face-down too', 'mf-confirming']) {
-  assert(user.includes(frag), 'v3.3.0 wiring: ' + frag);
+  assert(user.includes(frag), 'wiring: ' + frag);
 }
 /* Sell label/pricing available pre-flip from DOM badges */
 assert.strictEqual(U.mfSellButtonState(
   { kind: 'amount', amount: 1.23 }, true, 0.5).label, 'Sell @ 1.23');
 assert.strictEqual(U.mfSellButtonState(null, true, null).enabled, true,
   'no-bid Junk is never locked');
-console.log('test-queue.js: v3.3.0 never-locked assertions passed');
+console.log('test-queue.js: never-locked assertions passed');
 
-/* ---- v3.4.0: confirm IS the Sell button; processed cards removed ---- */
+/* ---- confirm IS the Sell button; processed cards removed ---- */
 /* state machine: sell -> fetching -> confirm -> submitting -> done;
    cancel / fetch-fail / submit-fail revert to plain Sell */
 let phase = 'idle';
@@ -759,16 +759,16 @@ for (const frag of ['mfEnterSellConfirm', 'mfCancelSellConfirm',
   "card.keepBtn.textContent = '✕ Cancel'",
   'card.row.remove()', 'mfPackCards = cards',
   'next card ready', 'mf-confirm-note', 'mf-confirming']) {
-  assert(user.includes(frag), 'v3.4.0 wiring: ' + frag);
+  assert(user.includes(frag), 'wiring: ' + frag);
 }
 for (const gone of ['mfShowSellConfirm', "overlay.id = 'mf-confirm'",
   'mf-confirm-cancel', 'Confirm (bottom-right)',
   "card.row.classList.add('mf-card-done')"]) {
   assert(!user.includes(gone), 'separate confirm/leftover removed: ' + gone);
 }
-console.log('test-queue.js: v3.4.0 inline-confirm/removal assertions passed');
+console.log('test-queue.js: inline-confirm/removal assertions passed');
 
-/* ---- v3.5.0: full-width bottom bar + no-bid Junk ---- */
+/* ---- full-width bottom bar + no-bid Junk ---- */
 for (const frag of ['mfJunkCard', "querySelector('.deckcard-junk-button')",
   'window.confirm = () => true', 'mf-junking', '🗑 Junked',
   'calc(156px + env(safe-area-inset-bottom))',
@@ -776,7 +776,7 @@ for (const frag of ['mfJunkCard', "querySelector('.deckcard-junk-button')",
   'body.mf-packbtn-shown', 'height:120px', 'height:96px',
   'bottom:calc(144px + env(safe-area-inset-bottom))',
   "mfNextCardState(card.state, state === 'sold' ? 'sell' : state)"]) {
-  assert(user.includes(frag), 'v3.5.0 wiring: ' + frag);
+  assert(user.includes(frag), 'wiring: ' + frag);
 }
 assert(!user.includes("Can't sell"), "can't-sell state gone");
 assert.strictEqual(U.mfNextCardState('open', 'junk'), 'junked');
@@ -786,30 +786,30 @@ assert.strictEqual(U.mfPackSummary([
   { state: 'kept', name: 'B', value: 1 },
 ]).junked, 1);
 assert(/Junked 1/.test(U.mfPackSummary([{ state: 'junked', name: 'A', value: 0 }]).label));
-console.log('test-queue.js: v3.5.0 bottom-bar/no-bid-junk assertions passed');
+console.log('test-queue.js: bottom-bar/no-bid-junk assertions passed');
 
-/* ---- v3.6.0: API junk/gift + gift button above card ---- */
+/* ---- API junk/gift + gift button above card ---- */
 assert.deepStrictEqual(
   U.mfApiCommandParams('junkcard', 'Test Nation', 123, 5, {}, 'prepare'),
   { nation: 'test_nation', c: 'junkcard', cardid: '123', season: '5', mode: 'prepare' });
 assert.deepStrictEqual(
-  U.mfApiCommandParams('giftcard', '9007', '42', '4', { to: '9005' }, 'execute', 'tok'),
-  { nation: '9007', c: 'giftcard', cardid: '42', season: '4', to: '9005', mode: 'execute', token: 'tok' });
+  U.mfApiCommandParams('giftcard', 'puppet_one', '42', '4', { to: 'main_nation' }, 'execute', 'tok'),
+  { nation: 'puppet_one', c: 'giftcard', cardid: '42', season: '4', to: 'main_nation', mode: 'execute', token: 'tok' });
 assert.strictEqual(U.mfParseApiSuccess('<NATION><SUCCESS>abc</SUCCESS></NATION>'), 'abc');
 assert.strictEqual(U.mfParseApiSuccess('<ERROR>no</ERROR>'), null);
 assert.strictEqual(U.mfJunkRoute(true, '1', '5'), 'api');
 assert.strictEqual(U.mfJunkRoute(false, '1', '5'), 'page', 'no password -> page junk fallback');
 assert.strictEqual(U.mfJunkRoute(true, null, '5'), 'page');
-assert.strictEqual(U.mfGiftButtonState('9005', '9007').enabled, true);
-assert.strictEqual(U.mfGiftButtonState('9005', '9007').label, '🎁 Gift → 9005');
-assert.strictEqual(U.mfGiftButtonState('', '9007').enabled, false);
-assert.strictEqual(U.mfGiftButtonState('9005', '9005').reason, 'already-main');
+assert.strictEqual(U.mfGiftButtonState('main_nation', 'puppet_one').enabled, true);
+assert.strictEqual(U.mfGiftButtonState('main_nation', 'puppet_one').label, '🎁 Gift → main nation');
+assert.strictEqual(U.mfGiftButtonState('', 'puppet_one').enabled, false);
+assert.strictEqual(U.mfGiftButtonState('main_nation', 'main_nation').reason, 'already-main');
 assert.strictEqual(U.mfNextCardState('open', 'gift'), 'gifted');
 assert.strictEqual(U.mfSwipeAction('up'), 'gift');
 for (const frag of ['mfApiCardCommand', "'junkcard'", "'giftcard'",
   'mfPageJunkCard', 'mfGiftCard', 'mf-gift', '🎁 Gift → ',
   'falling back to page junk button', 'X-Password', 'X-Pin']) {
-  assert(user.includes(frag), 'v3.6.0 wiring: ' + frag);
+  assert(user.includes(frag), 'wiring: ' + frag);
 }
 /* buttons above card: actions markup precedes stage markup */
 assert(user.indexOf('mf-card-actions') < user.indexOf('mf-card-stage'),
@@ -817,9 +817,9 @@ assert(user.indexOf('mf-card-actions') < user.indexOf('mf-card-stage'),
 assert(user.indexOf('mf-keep') < user.indexOf('mf-gift')
   && user.indexOf('mf-gift') < user.indexOf('mf-sell'),
   'order Keep / Gift / Sell');
-console.log('test-queue.js: v3.6.0 api-junk/gift/buttons-above assertions passed');
+console.log('test-queue.js: api-junk/gift/buttons-above assertions passed');
 
-/* ---- v3.8.0: inline-sell mode thresholds / two-tap / results ---- */
+/* ---- inline-sell mode thresholds / two-tap / results ---- */
 for (const M of [H, U]) {
   const dflt = M.mfDefaultSellCfg();
   assert.strictEqual(dflt.rarities.common.giftMin, 0.02, 'common gift default 2xJV');
@@ -895,27 +895,80 @@ for (const M of [H, U]) {
     { sold: 0, gifted: 0, kept: 0, junked: 0, placed: 0, skipped: 0, soldTotal: 0 });
 }
 /* sheet links carry mode + cfg; userscript wiring */
-const sellUrl = H.itemUrl(apiItems[2], '9005', 'https://example.com/farm/',
+const sellUrl = H.itemUrl(apiItems[2], 'main_nation', 'https://example.com/farm/',
   false, true, { sellMode: true, sellCfg: H.mfDefaultSellCfg() });
 assert(sellUrl.includes('mfSellMode=1'), 'sell mode param');
 assert(sellUrl.includes('mfSellCfg=' + encodeURIComponent(H.mfEncodeSellCfg(H.mfDefaultSellCfg()))),
   'sell cfg param');
-assert(H.itemUrl(apiItems[2], '9005', 'https://example.com/farm/').includes('mfSellMode=0'),
+assert(H.itemUrl(apiItems[2], 'main_nation', 'https://example.com/farm/').includes('mfSellMode=0'),
   'sell mode off by default in links');
 for (const frag of ['mfSellMode', 'mfSellCfg', 'mfInitSellMode', 'mfSellModeTap',
   'mfSellModeSubmitSell', 'mfSellModeSubmitGift', 'mfApiPrepare', 'mfApiExecute',
   'tap to fetch', 'Confirm sell @', 'Confirm gift', 'Skip card',
-  'Manual processing', 'mfResults', 'mfEncodeResults(mfCurrentResults())',
+  'Manual processing', 'mfResults', 'mfCurrentResults()',
   'mf-set-sellmode', 'inline-sell > inline process',
   'mfShouldProcessPack(inlinePacks, sellMode)']) {
-  assert(user.includes(frag), 'v3.8.0 wiring: ' + frag);
+  assert(user.includes(frag), 'inline-sell wiring: ' + frag);
 }
 for (const frag of ['id="sellMode"', 'Inline sell mode', 'sellCfgBox',
   'mfResults', 'Last pack:', 'mfDecodeResults']) {
-  assert(html.includes(frag), 'v3.8.0 sheet: ' + frag);
+  assert(html.includes(frag), 'inline-sell sheet: ' + frag);
 }
 assert.strictEqual(U.mfShouldProcessPack(false, true), true, 'sell mode processes even inline off');
 assert.strictEqual(U.mfShouldProcessPack(false, false), false);
 assert.strictEqual(U.mfNextCardState('open', 'skip'), 'skipped');
 assert.strictEqual(U.mfPackSummary([{ state: 'skipped', name: 'A', value: 0 }]).skipped, 1);
-console.log('test-queue.js: v3.8.0 inline-sell assertions passed');
+console.log('test-queue.js: inline-sell assertions passed');
+/* ---- back-to-queue flow: return URL build/parse + sheet apply ---- */
+{
+  const U2 = require(path.join(__dirname, 'ns-mobile-farm.user.js'));
+  assert.strictEqual(U2.mfBuildReturnUrl('https://example.com/farm/', 'i7', null),
+    'https://example.com/farm/?done=i7');
+  assert.strictEqual(U2.mfBuildReturnUrl('https://example.com/farm/?done=old&mfResults=v1.s9&x=1', 'i8',
+    { sold: 1, soldTotal: 0.5 }),
+    'https://example.com/farm/?x=1&done=i8&mfResults=v1.s1.g0.k0.j0.p0.x0.t50');
+  assert.strictEqual(U2.mfBuildReturnUrl('', 'i1', null), null);
+  assert.strictEqual(U2.mfBuildReturnUrl('javascript:alert(1)', 'i1', null), null);
+  /* round-trip: userscript builds, sheet parses */
+  const back = U2.mfBuildReturnUrl('https://example.com/farm/', 'i3',
+    { sold: 2, gifted: 1, soldTotal: 3.45 });
+  const q = new URL(back).searchParams;
+  assert.strictEqual(q.get('done'), 'i3');
+  assert.deepStrictEqual(H.mfDecodeResults(q.get('mfResults')),
+    { sold: 2, gifted: 1, kept: 0, junked: 0, placed: 0, skipped: 0, soldTotal: 3.45 });
+  /* activation survives param-dropping hops, expires after the window */
+  assert.strictEqual(U2.mfShouldActivate(true, 0, 1000), true);
+  assert.strictEqual(U2.mfShouldActivate(false, 1000, 2000), true);
+  assert.strictEqual(U2.mfShouldActivate(false, 1000, 1000 + U2.MF_ACTIVE_WINDOW_MS + 1), false);
+  assert.strictEqual(U2.mfShouldActivate(false, 0, 2000), false);
+  /* sheet applies the return: marks done, advances, clears pending */
+  const queue = { idx: 1, pendingId: 'i2', items: [
+    { id: 'i1', type: 'issue', status: 'done' },
+    { id: 'i2', type: 'pack', status: 'todo' },
+    { id: 'i3', type: 'issue', status: 'todo' } ] };
+  const applied = H.mfApplyReturn(queue, 'i2');
+  assert(applied.applied && applied.wasTodo);
+  assert.strictEqual(queue.items[1].status, 'done');
+  assert.strictEqual(queue.idx, 2);
+  assert.strictEqual(queue.pendingId, null);
+  /* missing/unknown done id falls back to the pending item */
+  const queue2 = { idx: 0, pendingId: 'i1', items: [
+    { id: 'i1', type: 'issue', status: 'todo' },
+    { id: 'i2', type: 'pack', status: 'todo' } ] };
+  assert(H.mfApplyReturn(queue2, '').applied);
+  assert.strictEqual(queue2.idx, 1);
+  /* already-done return never moves the index backwards */
+  const queue3 = { idx: 2, pendingId: null, items: [
+    { id: 'i1', type: 'issue', status: 'done' },
+    { id: 'i2', type: 'pack', status: 'todo' } ] };
+  const again = H.mfApplyReturn(queue3, 'i1');
+  assert(again.applied && !again.wasTodo && queue3.idx === 2);
+  assert.strictEqual(H.mfApplyReturn(null, 'i1').applied, false);
+  /* wiring: session activation + escape on login/sell-fetch states */
+  for (const frag of ['mf_active_at', 'mfBuildReturnUrl(ret, item, results)',
+    "showEscape('⬅ Back to queue', backButton(returnUrl, itemId).fn)"]) {
+    assert(user.includes(frag), 'back-to-queue wiring: ' + frag);
+  }
+  console.log('test-queue.js: back-to-queue assertions passed');
+}
+

@@ -11,7 +11,7 @@
 <style>
   :root{--bg:#10131a;--card:#1b2030;--ink:#f2f4fa;--mut:#9aa4bd;--acc:#37c978;--acc2:#2b8fe0;--warn:#e0a02b;--bad:#e05252;
     /* ==== SHARED BUTTON GEOMETRY — mirrored exactly in ns-mobile-farm.user.js ====
-       Primary (proceed): FULL-WIDTH bar across the bottom (v3.5.0), 120px tall;
+       Primary (proceed): FULL-WIDTH bar across the bottom , 120px tall;
        body padding reserves its height so it never covers content/Keep/Sell. */
     --mf-btn-w:calc(100vw - 24px - env(safe-area-inset-left) - env(safe-area-inset-right));
     --mf-btn-h:120px;
@@ -77,12 +77,12 @@ Every issue, pack and login is your own gesture — nothing fires on its own.</d
 <section id="setup" class="card">
   <div class="item">Setup</div>
   <label for="main">Main nation (script identification)</label>
-  <input id="main" autocomplete="off" autocapitalize="none" placeholder="9005">
+  <input id="main" autocomplete="off" autocapitalize="none" placeholder="your_main_nation">
   <label for="shared">Shared puppet password (for the API queue)</label>
   <input id="shared" type="password" autocomplete="off" placeholder="shared password">
   <label for="puppets">Puppets — one per line, optional <code>nation,password</code> override</label>
   <textarea id="puppets" autocapitalize="none" autocomplete="off" spellcheck="false"
-    placeholder="cardmania 1&#10;cardmania 2&#10;9007"></textarea>
+    placeholder="puppet_one&#10;puppet_two,password&#10;puppet_three"></textarea>
   <p class="small">🔒 Enter the password in <b>both</b> places: here, so this page can query the
   NationStates API for each puppet's exact issues + packs, and once in the companion userscript's
   ⚙ settings, so it can switch logins. In each place it's stored only on this phone and sent only
@@ -211,7 +211,7 @@ function parseIssuesPacks(xml){
   var pm=String(xml||'').match(/<PACKS>(\d+)<\/PACKS>/);
   return {issues:issues,packs:pm?parseInt(pm[1],10):0};
 }
-function scriptId(main){return 'MobileFarm__by_9003__usedBy_'+(canonNation(main)||'unknown');}
+function scriptId(main){return 'MobileFarm__usedBy_'+(canonNation(main)||'unknown');}
 function itemUrl(item, main, returnUrl, inlinePacks, swipeDeck, opts){
   var base, n=encodeURIComponent(item.nation);
   if(item.type==='issue')
@@ -310,7 +310,7 @@ function appendItems(items,newItems){
   newItems.forEach(function(x){if(!have[x.id]){items.push(x);have[x.id]=1;added++;}});
   return added;
 }
-/* ---- inline-sell mode config (v3.8.0, mirrored in sheet + userscript) ----
+/* ---- inline-sell mode config ----
    Per-rarity sell/gift thresholds. Defaults: sell any bid marker
    (sellMin 0); gift to main when value >= 2x junk value (JV), gift
    takes precedence over sell. JV: common .01 uncommon .05 rare .10
@@ -401,6 +401,26 @@ function mfDecodeResults(str){
     else if(m[1]==='t')out.soldTotal=v/100;});
   return out;}
 
+/* Apply a Back-to-queue return (?done=<id>) to the persisted queue.
+   Falls back to the pending item when the id is missing/unknown (params
+   can be dropped by redirects), never moves the index backwards, and
+   clears pending so the sheet lands ready on the next stop. Pure. */
+function mfApplyReturn(queue,doneId){
+  if(!queue||!queue.items)return {applied:false,reason:'no-queue'};
+  var id=doneId||queue.pendingId;
+  var i=queue.items.findIndex(function(x){return x.id===id;});
+  if(i<0&&queue.pendingId&&queue.pendingId!==id){
+    id=queue.pendingId;
+    i=queue.items.findIndex(function(x){return x.id===id;});
+  }
+  if(i<0)return {applied:false,reason:'unknown-item'};
+  var it=queue.items[i], wasTodo=it.status==='todo';
+  if(wasTodo)it.status='done';
+  if(queue.idx<=i)queue.idx=i+1;
+  queue.pendingId=null;
+  return {applied:true,item:it,wasTodo:wasTodo};
+}
+
 if(typeof module!=='undefined'&&module.exports){
   module.exports={canonNation:canonNation,isStandalone:isStandalone,parsePuppets:parsePuppets,passwordFor:passwordFor,
     parseIssuesPacks:parseIssuesPacks,itemUrl:itemUrl,
@@ -411,7 +431,7 @@ if(typeof module!=='undefined'&&module.exports){
     MF_RARITIES:MF_RARITIES,MF_JUNK_VALUES:MF_JUNK_VALUES,mfCanonRarity:mfCanonRarity,
     mfDefaultSellCfg:mfDefaultSellCfg,mfNormalizeSellCfg:mfNormalizeSellCfg,
     mfEncodeSellCfg:mfEncodeSellCfg,mfDecodeSellCfg:mfDecodeSellCfg,
-    mfInlineSellDecision:mfInlineSellDecision,mfEncodeResults:mfEncodeResults,mfDecodeResults:mfDecodeResults,
+    mfInlineSellDecision:mfInlineSellDecision,mfEncodeResults:mfEncodeResults,mfDecodeResults:mfDecodeResults,mfApplyReturn:mfApplyReturn,
     MF_SWIPE_MIN_PX:MF_SWIPE_MIN_PX};
 }
 
@@ -795,10 +815,16 @@ async function openCurrent(){
     stats.sellTotal=(stats.sellTotal||0)+res.soldTotal;
     lsSet(LS.stats,stats);
   }
-  if(doneId&&queue){
-    var it=queue.items.find(function(x){return x.id===doneId;});
-    if(it&&it.status==='todo'){
-      queue.idx=queue.items.indexOf(it);view='queue';advance('done');
+  if((doneId||queue&&queue.pendingId)&&queue){
+    var applied=mfApplyReturn(queue,doneId);
+    if(applied.applied){
+      view='queue';
+      if(applied.wasTodo){
+        if(applied.item.type==='issue'||applied.item.type==='issues-page')stats.issues++;
+        if(applied.item.type==='pack'||applied.item.type==='deck')stats.packs++;
+        lsSet(LS.stats,stats);
+      }
+      lsSet(LS.queue,queue);
     }
     history.replaceState(null,'',returnUrl());
   }else if(q.get('mfResults')){
