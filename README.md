@@ -110,12 +110,13 @@ Two pieces:
      particles, haptics), then cards are **dealt one at a time
      face-down** — cheapest first, best card last — next card peeking
      behind, progress dots + "Card 2/5" + a running kept/sold total.
-     **Tap the card to flip it** (v3.1.0: tap anywhere on the
-     face-down card — small movement, short press; a swipe/drag
-     doesn't flip. The page's real flip control is clicked, display
-     only, and if it's missing or its click changes nothing the
-     card is force-revealed directly, with the card's classes shown
-     in the status line for diagnosis) with a 3D flip, holo shine sweep, and a
+     **Tap the card to flip it** (v3.2.0: the card shown is the
+     page's own card element exactly as the page renders it — no
+     overlay of ours. A tap reaches that element as a normal user
+     tap and the page flips it; we watch the element for the reveal
+     (1.5s) before unlocking Keep/Sell. If nothing changes, the
+     status line shows the card's classes before/after for
+     diagnosis — screenshot it) with a 3D flip, holo shine sweep, and a
      **rarity-colored glow + confetti** on bigger pulls (rare and up;
      legendary/epic get the full celebration). Then exactly **two
      options**:

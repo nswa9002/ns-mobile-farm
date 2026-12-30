@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NS Mobile Farm
 // @namespace    mobilefarm.9003
-// @version      3.1.0
+// @version      3.2.0
 // @description  Touch companion for the Mobile Farm tap-through sheet: ONE huge fixed right-side button (tap or swipe up) drives everything in inline mode — Next, log in, answer, open pack, back to queue. Pack opening feels like a power-pack app: burst, cards dealt face-down one at a time, tap to flip (rarity glow), then KEEP or SELL — sell at max(MV, standing bid) with price confirm + localid, disabled with no MV/bid. Only acts on URLs carrying mobilefarm=1. Never auto-clicks a restricted action — every login/answer/open/sell is your gesture (card flips are display-only).
 // @match        https://www.nationstates.net/*
 // @grant        GM_getValue
@@ -614,6 +614,17 @@ function mfIsTap(dx, dy, ms) {
   return Math.max(Math.abs(dx || 0), Math.abs(dy || 0)) <= MF_TAP_MAX_PX
     && (ms == null || ms <= MF_TAP_MAX_MS);
 }
+/* Reveal detection (v3.2.0): the PAGE flips its own card element;
+   we only watch. Snapshot = {classes, text, faceDown}. Revealed when
+   the face-down marker disappears or the card's classes/text change
+   (badges/name appear). No DOM surgery of our own. */
+function mfRevealDetected(before, after) {
+  if (!before || !after) return false;
+  if (before.faceDown && !after.faceDown) return true;
+  if (before.classes !== after.classes) return true;
+  if (before.text !== after.text) return true;
+  return false;
+}
 /* Inline OFF = open the pack and move right on: never process.
    Processing (flip deck / Keep-Sell) only ever runs inline. */
 function mfShouldProcessPack(inlinePacks) { return !!inlinePacks; }
@@ -645,7 +656,7 @@ if (typeof module !== 'undefined' && module.exports) {
     mfLooksLikeLogin,
     mfCardValue, mfSortCardsByValue, mfPickCardName,
     mfRarityTier, mfFlipTransition, mfPackSummary, mfSortCardsForReveal,
-    MF_CARD_SWIPE_PX, mfSwipeDirection, mfSwipeAction, mfIsTap, mfShouldProcessPack,
+    MF_CARD_SWIPE_PX, mfSwipeDirection, mfSwipeAction, mfIsTap, mfRevealDetected, mfShouldProcessPack,
     mfDeckNextIndex, mfDeckProgress,
   };
 }
@@ -1342,7 +1353,7 @@ function main() {
     if (!swipeDeck) {
       let flipped = 0;
       for (const c of containers) {
-        const control = mfFaceDownControl(c);
+        const control = mfFaceDownControl(c) ? mfFlipTarget(c) : null;
         if (control) { try { control.click(); flipped++; } catch (e) { /* keep going */ } await mfSleep(150); }
       }
       if (flipped) await mfSleep(650);
@@ -1554,9 +1565,10 @@ function main() {
     if (swipeDeck) mfSwipeAdvance(cards, titleEl, card);
   }
 
-  /* Inject KEEP / SELL onto the REAL card (moved, not cloned), with a
-     card-back overlay in reveal mode so nothing is spoiled before
-     Jeremy flips it. The card's own action buttons are hidden. */
+  /* Inject KEEP / SELL onto the REAL card (moved, not cloned). No
+     card-back overlay of ours (v3.2.0): the page's own card element
+     is shown exactly as the page renders it, face-down, and a tap
+     clicks that element so the page flips it. */
   function mfAttachCardControls(container, info, index, panel, grid, statusEl) {
     const titleEl = panel.querySelector('.mf-pack-title');
     const wrap = document.createElement('div');
@@ -1565,10 +1577,6 @@ function main() {
       '<div class="mf-card-value"></div>' +
       '<div class="mf-card-stage">' +
       '<div class="mf-card-slot"></div>' +
-      '<div class="mf-card-back"><div class="mf-card-back-inner">' +
-      '<div class="mf-card-back-mark">🎁</div>' +
-      '<div class="mf-card-back-text">TAP TO FLIP</div>' +
-      '</div></div>' +
       '<div class="mf-card-shine"></div>' +
       '<div class="mf-stamp mf-stamp-keep">KEEP</div>' +
       '<div class="mf-stamp mf-stamp-sell">SELL</div>' +
@@ -1673,56 +1681,55 @@ function main() {
     mfDeckIdx = next >= 0 ? next : cards.length;
     mfSwipeShow(titleEl);
   }
-  /* Flip the current card: click the page's real flip control
-     (display only), animate, re-read badge/MV (they may only appear
-     after the flip), celebrate by rarity, unlock Keep/Sell. */
-  /* Force-reveal a card face ourselves when the page's flip control
-     is missing or its click changed nothing (v3.1.0 tap-to-flip fix:
-     overlay lifted but card stayed face-down = "flip doesn't work").
-     Strip face-down classes, unhide the face, drop our card-back. */
-  function mfForceRevealCard(card) {
-    const nodes = [card.container,
-      ...card.container.querySelectorAll('*')];
-    for (const n of nodes) {
-      if (!n.classList) continue;
-      [...n.classList].forEach(c => {
-        if (/(facedown|face-down|unflipped|cardback|card-back|flipped-down)/i.test(c)
-          && !/^mf-/.test(c)) n.classList.remove(c);
-      });
-      if (n.style) {
-        if (n.style.transform && /rotateY\(1[89]0/.test(n.style.transform)) n.style.transform = '';
-        if (n.style.visibility === 'hidden') n.style.visibility = 'visible';
-        if (n.style.opacity === '0') n.style.opacity = '';
-      }
-    }
-    const back = card.row.querySelector('.mf-card-back');
-    if (back) back.remove();
+  /* Flip (v3.2.0): use the page's OWN card element. No overlay, no
+     force-reveal surgery. A tap on the card reaches the page exactly
+     as a user tap would (we don't capture/intercept it); a tap on
+     our stage/bar dispatches a click on the page's flip target.
+     Then we WATCH the container (MutationObserver + poll, 1.5s) for
+     the page to reveal it; only then Keep/Sell unlock. */
+  function mfFlipTarget(container) {
+    const specific = mfFaceDownControl(container);
+    if (specific && specific !== container) return specific;
+    return container.querySelector('.deckcard') || container;
   }
-  function mfFlipCardUp(card, titleEl, statusEl) {
+  function mfCardSnapshot(container) {
+    const nodes = [container, ...container.querySelectorAll('*')];
+    return {
+      classes: nodes.map(n => String(n.className || '')).join('|'),
+      text: (container.textContent || '').replace(/\s+/g, ' ').trim(),
+      faceDown: !!mfFaceDownControl(container),
+    };
+  }
+  function mfFlipCardUp(card, titleEl, statusEl, naturalTap) {
     if (card.flipState !== 'facedown' || mfBusy) return;
     card.flipState = mfFlipTransition(card.flipState, 'flip');
     card.row.classList.add('mf-flipping');
     mfVibrate(20);
-    const control = mfFaceDownControl(card.container);
-    const classesSeen = [...new Set(
-      [...card.container.querySelectorAll('*')].flatMap(n =>
-        String(n.className || '').split(/\s+/)).filter(Boolean))].slice(0, 20);
-    if (control) { try { control.click(); } catch (e) { /* display only */ } }
-    setTimeout(() => {
-      /* Did the real flip take? If a face-down control is still there
-         (or there never was one), reveal it ourselves. */
-      const stillDown = !control || !!mfFaceDownControl(card.container);
-      if (stillDown) {
-        mfForceRevealCard(card);
-        if (!control && statusEl) statusEl.textContent =
-          'No flip control found on this card — revealed it directly. ' +
-          'Card classes seen: ' + (classesSeen.join(', ') || '(none)');
+    const before = card._preFlipSnapshot || mfCardSnapshot(card.container);
+    card._preFlipSnapshot = null;
+    if (!naturalTap) {
+      const target = mfFlipTarget(card.container);
+      try { target.click(); } catch (e) { /* page handles it */ }
+    }
+    let done = false;
+    const finish = (revealed) => {
+      if (done) return; done = true;
+      observer.disconnect(); clearInterval(poll); clearTimeout(timer);
+      card.row.classList.remove('mf-flipping');
+      if (!revealed) {
+        card.flipState = mfFlipTransition(card.flipState, 'reset');
+        const after = mfCardSnapshot(card.container);
+        if (statusEl) statusEl.textContent =
+          'Tap did not flip this card — tap the card itself again. ' +
+          'Classes before: ' + (before.classes.split('|')[0] || '(none)') +
+          ' · after: ' + (after.classes.split('|')[0] || '(none)') +
+          ' — screenshot this if it keeps happening.';
+        if (titleEl) mfUpdatePackTitle(mfDeckCards, titleEl);
+        return;
       }
       card.flipState = mfFlipTransition(card.flipState, 'revealed');
-      card.row.classList.remove('mf-flipping');
       card.row.classList.add('mf-faceup');
       const fresh = mfCardInfo(card.container);
-      /* Keep the better-known identity if the re-read lost the name. */
       if (!fresh.name || fresh.name === 'Card') fresh.name = card.info.name;
       card.badge = fresh.badge; card.info = fresh;
       mfRefreshCardFace(card);
@@ -1738,9 +1745,18 @@ function main() {
         if (statusEl) statusEl.textContent =
           (tier.label ? tier.label + '! ' : '') + fresh.name +
           (fresh.value.value != null ? ' — ' + mfFormatPrice(fresh.value.value) : '');
-      } else if (statusEl && control) statusEl.textContent = ''; /* keep flip diagnostics */
+      } else if (statusEl) statusEl.textContent = '';
       if (titleEl) mfUpdatePackTitle(mfDeckCards, titleEl);
-    }, 380);
+    };
+    const check = () => {
+      if (mfRevealDetected(before, mfCardSnapshot(card.container))) finish(true);
+    };
+    const observer = new MutationObserver(check);
+    observer.observe(card.container,
+      { subtree: true, attributes: true, childList: true, characterData: true });
+    const poll = setInterval(check, 100);
+    const timer = setTimeout(() => { check(); finish(false); }, 1500);
+    check();
   }
   function mfAttachCardSwipe(card, cards, titleEl, statusEl) {
     const el = card.row;
@@ -1772,8 +1788,16 @@ function main() {
     el.addEventListener('pointerdown', (e) => {
       if (mfBusy || card.state !== 'open' || card.deckIndex !== mfDeckIdx) return;
       if (e.target.closest('.mf-card-actions button')) return;
-      start = { id: e.pointerId, x: e.clientX, y: e.clientY, t: Date.now() };
-      try { el.setPointerCapture(e.pointerId); } catch (err) { /* optional */ }
+      start = { id: e.pointerId, x: e.clientX, y: e.clientY, t: Date.now(),
+        onCard: !!e.target.closest('.deckcard-container') };
+      if (card.flipState === 'facedown') {
+        card._preFlipSnapshot = mfCardSnapshot(card.container);
+      }
+      /* Face-down: do NOT capture — the tap must reach the page's own
+         card element exactly as a user tap would. */
+      if (card.flipState === 'faceup') {
+        try { el.setPointerCapture(e.pointerId); } catch (err) { /* optional */ }
+      }
     });
     el.addEventListener('pointermove', (e) => {
       if (!start || e.pointerId !== start.id) return;
@@ -1788,7 +1812,7 @@ function main() {
       start = null;
       if (mfBusy || card.state !== 'open') { reset(); return; }
       if (card.flipState === 'facedown') {
-        if (mfIsTap(dx, dy, ms)) mfFlipCardUp(card, titleEl, statusEl);
+        if (mfIsTap(dx, dy, ms)) mfFlipCardUp(card, titleEl, statusEl, start.onCard);
         else reset(); /* a swipe/drag on a face-down card is not a flip tap */
         return;
       }
@@ -1821,7 +1845,8 @@ function main() {
     el.addEventListener('click', (e) => {
       if (e.target.closest('.mf-card-actions button')) return;
       if (card.flipState === 'facedown' && card.state === 'open'
-        && card.deckIndex === mfDeckIdx) mfFlipCardUp(card, titleEl, statusEl);
+        && card.deckIndex === mfDeckIdx) mfFlipCardUp(card, titleEl, statusEl,
+          !!e.target.closest('.deckcard-container'));
     });
   }
 
@@ -2244,18 +2269,6 @@ function main() {
       .mf-card-slot .deckcard-container{max-width:100%}
       .mf-glow .mf-card-slot{box-shadow:0 0 34px 6px var(--mf-rarity),
         0 0 90px 18px color-mix(in srgb,var(--mf-rarity) 45%,transparent)}
-      /* card back overlay: spoils nothing until the flip */
-      .mf-card-back{position:absolute;inset:0;z-index:4;display:flex;
-        align-items:center;justify-content:center;border-radius:14px;cursor:pointer;
-        background:repeating-linear-gradient(45deg,#232f57 0 18px,#1a2344 18px 36px);
-        border:3px solid #ffd23e;box-shadow:inset 0 0 60px rgba(0,0,0,.65);
-        backface-visibility:hidden;transition:transform .38s ease,opacity .38s ease}
-      .mf-card-back-inner{text-align:center;color:#ffd23e}
-      .mf-card-back-mark{font-size:72px;animation:mf-back-pulse 1.4s ease-in-out infinite}
-      .mf-card-back-text{font-size:22px;font-weight:900;letter-spacing:3px;margin-top:8px}
-      @keyframes mf-back-pulse{0%,100%{transform:scale(1)}50%{transform:scale(1.12)}}
-      .mf-flipping .mf-card-back{transform:rotateY(90deg);opacity:0}
-      .mf-faceup .mf-card-back{display:none}
       .mf-flipping .mf-card-slot{animation:mf-flip .38s ease}
       @keyframes mf-flip{0%{transform:rotateY(90deg) scale(.94)}100%{transform:rotateY(0) scale(1)}}
       /* holo shine sweep on reveal */

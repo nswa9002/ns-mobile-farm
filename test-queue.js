@@ -377,12 +377,12 @@ assert.strictEqual(U.mfNextCardState('kept', 'sell'), 'kept');
 
 /* wiring markers: power-pack reveal, confirm flow */
 for (const frag of ['initPackProcessing', 'mfFaceDownControl', 'mf-pack-panel',
-  '.deckcard-container', 'mfPackBurst', 'mf-card-back', 'TAP TO FLIP',
+  '.deckcard-container', 'mfPackBurst', 'mfFlipTarget', 'mfRevealDetected',
   'mfHighestBidFromHtml', 'mfExtractSellForm', 'Confirm sell @',
   'mfAssembleSellFields', "Can't sell", 'Sell @ ']) {
   assert(user.includes(frag), 'pack processing wiring: ' + frag);
 }
-assert(user.includes('@version      3.1.0'), 'userscript version bumped');
+assert(user.includes('@version      3.2.0'), 'userscript version bumped');
 
 /* bid badge labeling: NO automatic auction fetches (10/min rule).
    .deckcard-card-buyers is the pack-reveal badge community scripts read. */
@@ -450,7 +450,7 @@ console.log('test-queue.js: bid-badge assertions passed');
 console.log('test-queue.js: pack-processing assertions passed');
 
 /* ---- inline pack opening: toggle + literal real-button click ---- */
-assert(user.includes('@version      3.1.0'), 'userscript version bumped');
+assert(user.includes('@version      3.2.0'), 'userscript version bumped');
 /* no fetch-based opening left: no constructed open URL, no form copying,
    no retry ladder */
 for (const gone of ['mfInlineOpenUrl', 'mfPlainDeckUrl', 'mfExtractOpenPackAction',
@@ -675,8 +675,7 @@ assert.strictEqual(U.mfIsTap(0, -90, 300), false, 'vertical drag is not a tap');
 assert.strictEqual(U.mfIsTap(2, 2, 900), false, 'long press is not a tap');
 assert.strictEqual(U.mfShouldProcessPack(true), true, 'inline processes');
 assert.strictEqual(U.mfShouldProcessPack(false), false, 'inline off never processes');
-for (const frag of ['mfForceRevealCard', 'mfIsTap(dx, dy, ms)',
-  'No flip control found on this card', 'Card classes seen',
+for (const frag of ['mfIsTap(dx, dy, ms)',
   'showOpenedMoveOn', 'justOpenedPack', 'mfShouldProcessPack(inlinePacks)',
   'no processing — cards are in the deck',
   'Open packs inline & process']) {
@@ -686,3 +685,25 @@ assert((user.match(/initPackProcessing\(\)/g) || []).length >= 2
   && !user.includes('    initPackProcessing();\n    return;'),
   'processing gated on inline in both branches');
 console.log('test-queue.js: v3.1.0 flip/inline-off assertions passed');
+
+/* ---- v3.2.0: flip uses the page's own card element ---- */
+assert.strictEqual(U.mfRevealDetected(
+  { classes: 'a facedown', text: '', faceDown: true },
+  { classes: 'a', text: 'Viridiann', faceDown: false }), true, 'facedown marker gone = revealed');
+assert.strictEqual(U.mfRevealDetected(
+  { classes: 'a', text: '', faceDown: false },
+  { classes: 'a flipped', text: '', faceDown: false }), true, 'class change = revealed');
+assert.strictEqual(U.mfRevealDetected(
+  { classes: 'a', text: 'x', faceDown: false },
+  { classes: 'a', text: 'x Buyers: 1.23', faceDown: false }), true, 'badge text appears = revealed');
+assert.strictEqual(U.mfRevealDetected(
+  { classes: 'a', text: 'x', faceDown: true },
+  { classes: 'a', text: 'x', faceDown: true }), false, 'no change = not revealed');
+for (const frag of ['mfFlipTarget', 'mfCardSnapshot', 'MutationObserver',
+  'Tap did not flip this card', '_preFlipSnapshot']) {
+  assert(user.includes(frag), 'v3.2.0 wiring: ' + frag);
+}
+for (const gone of ['mf-card-back', 'mfForceRevealCard', 'TAP TO FLIP']) {
+  assert(!user.includes(gone), 'our overlay/force-reveal removed: ' + gone);
+}
+console.log('test-queue.js: v3.2.0 page-element flip assertions passed');
