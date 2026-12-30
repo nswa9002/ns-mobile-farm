@@ -41,6 +41,17 @@ swipe up on it.
    "💰 Inline sell ON — all puppets" while it's on. **Auto-flip cards**
    (default on) is the same kind of global setting: toggle it in the
    sheet's Setup (auto-saves) or in ⚙; newest change wins, all puppets.
+   **Template none / ultra-light** (default off) is the same kind of
+   global setting: every NationStates link carries `template=none`
+   (bare template, deck/pack pages included), all images are hidden on
+   the sheet and on NationStates, and animations, gradients, shadows,
+   burst/particles and stagger delays are off — card name, value,
+   bid/MV badges and buttons still show and DOM flip still works.
+   Maximum speed, minimum load. Note the bare template may change the
+   deck page's open-pack control; if no open-pack button is found, turn
+   ultra-light off for pack stops. Form submits we carry get a hidden
+   `template=none` field, but NationStates redirects can still drop it
+   — the session/buttons survive either way.
 4. Set your own main nation before sharing/forking: requests identify
    the tool as `MobileFarm__usedBy_<main nation>` with a `userclick`
    timestamp, per the NationStates script rules. If you redistribute a
@@ -84,8 +95,10 @@ swipe up on it.
      first, otherwise the card is skipped (left in the deck); if the
      fresh bid fetched on tap 1 has dropped below MV, the sale
      aborts, nothing submits, and the card is re-evaluated for
-     gift/skip. Two taps fire exactly one sale or gift: tap 1
-     fetches `localid`/prepares, tap 2 submits.
+     gift/skip. A sale is two taps: tap 1 fetches `localid`, tap 2
+     submits. A gift is **one tap**: the pulled card is shown
+     face-up with its value, and one tap gifts it via the API
+     (`c=giftcard` prepare+execute), no confirm step.
 
      Default gift knobs (value = max of market value and bid):
 
@@ -119,7 +132,8 @@ Built to the NationStates script rules:
 
 - Every restricted action (login, issue answer, pack open, sell, junk,
   gift) is initiated by your own tap — nothing auto-clicks, queues, or
-  delays an action. Two taps per sale/gift in inline sell mode. The
+  delays an action. Two taps per sale, one tap per gift in inline
+  sell mode. The
   one display-only exception is auto-flip (toggleable, default on):
   it sets each shown card face-up directly in the DOM. Real card
   semantics: a div with classes `flipped ready` shows the card
@@ -150,8 +164,9 @@ Built to the NationStates script rules:
 - **No open-pack button found:** the panel lists the controls found on
   the page (copyable, no hidden field values). The deck page is where
   the real open-pack control lives.
-- **Sell/gift/junk errors:** nothing auto-retries. The status line says
-  what failed; tap again to re-fetch/re-prepare.
+- **Sell/gift/junk errors:** nothing auto-retries. The status line
+  shows the API's own error text when it sends one; tap again to
+  re-fetch (sell) or re-gift.
 - **Back to queue does nothing:** tap the small **i** button under the
   gear — it shows the session branch, queue item, and return target,
   with a Copy button for bug reports. The top-left Back to queue is a

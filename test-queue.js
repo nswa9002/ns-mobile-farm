@@ -383,7 +383,7 @@ for (const frag of ['initPackProcessing', 'mfFaceDownControl', 'mf-pack-panel',
   'mfAssembleSellFields', '🗑 Junk', 'Sell @ ']) {
   assert(user.includes(frag), 'pack processing wiring: ' + frag);
 }
-assert(user.includes('@version      3.15.0'), 'userscript version bumped');
+assert(user.includes('@version      3.17.0'), 'userscript version bumped');
 
 /* bid badge labeling: NO automatic auction fetches (10/min rule).
    .deckcard-card-buyers is the pack-reveal badge community scripts read. */
@@ -483,7 +483,7 @@ console.log('test-queue.js: bid-badge assertions passed');
 console.log('test-queue.js: pack-processing assertions passed');
 
 /* ---- inline pack opening: toggle + literal real-button click ---- */
-assert(user.includes('@version      3.15.0'), 'userscript version bumped');
+assert(user.includes('@version      3.17.0'), 'userscript version bumped');
 /* no fetch-based opening left: no constructed open URL, no form copying,
    no retry ladder */
 for (const gone of ['mfInlineOpenUrl', 'mfPlainDeckUrl', 'mfExtractOpenPackAction',
@@ -820,6 +820,17 @@ assert.deepStrictEqual(
   { nation: 'puppet_one', c: 'giftcard', cardid: '42', season: '4', to: 'main_nation', mode: 'execute', token: 'tok' });
 assert.strictEqual(U.mfParseApiSuccess('<NATION><SUCCESS>abc</SUCCESS></NATION>'), 'abc');
 assert.strictEqual(U.mfParseApiSuccess('<ERROR>no</ERROR>'), null);
+assert.strictEqual(U.mfParseApiSuccess('<SUCCESS></SUCCESS>'), '', 'empty SUCCESS still success');
+assert.strictEqual(
+  U.mfApiCommandParams('giftcard', 'Puppet One', '42', '4', { to: 'Main Nation' }, 'prepare').to,
+  'main_nation', 'gift recipient canonicalized');
+assert.strictEqual(U.mfParseApiError('<NATION><ERROR>Card not owned &amp; gone</ERROR></NATION>'),
+  'Card not owned & gone', 'API error text parsed');
+assert.strictEqual(U.mfParseApiError('<SUCCESS>ok</SUCCESS>'), null);
+assert.strictEqual(U.mfApiFailureMessage('prepare', 403, '<ERROR>Bad password</ERROR>'),
+  'prepare failed (HTTP 403): Bad password', 'API error surfaced');
+assert.strictEqual(U.mfApiFailureMessage('execute', 200, '<NATION></NATION>', 'no SUCCESS in API response'),
+  'execute failed (HTTP 200): no SUCCESS in API response');
 assert.strictEqual(U.mfJunkRoute(true, '1', '5'), 'api');
 assert.strictEqual(U.mfJunkRoute(false, '1', '5'), 'page', 'no password -> page junk fallback');
 assert.strictEqual(U.mfJunkRoute(true, null, '5'), 'page');
@@ -1023,8 +1034,9 @@ assert(sellUrl.includes('mfSellCfg=' + encodeURIComponent(H.mfEncodeSellCfg(H.mf
 assert(H.itemUrl(apiItems[2], 'main_nation', 'https://example.com/farm/').includes('mfSellMode=0'),
   'sell mode off by default in links');
 for (const frag of ['mfSellMode', 'mfSellCfg', 'mfInitSellMode', 'mfSellModeTap',
-  'mfSellModeSubmitSell', 'mfSellModeSubmitGift', 'mfApiPrepare', 'mfApiExecute',
-  'tap to fetch', 'Confirm sell @', 'Confirm gift', 'Skip card',
+  'mfSellModeSubmitSell', 'mfApiPrepare', 'mfApiExecute',
+  'tap to fetch', 'Confirm sell @', 'You pulled ', 'One tap gifts',
+  'Gifted ', 'Skip card',
   'Manual processing', 'mfResults', 'mfCurrentResults()',
   'mf-set-sellmode', 'inline-sell > inline process',
   'mfShouldProcessPack(inlinePacks, sellMode)']) {
@@ -1038,6 +1050,9 @@ assert.strictEqual(U.mfShouldProcessPack(false, true), true, 'sell mode processe
 assert.strictEqual(U.mfShouldProcessPack(false, false), false);
 assert.strictEqual(U.mfNextCardState('open', 'skip'), 'skipped');
 assert.strictEqual(U.mfPackSummary([{ state: 'skipped', name: 'A', value: 0 }]).skipped, 1);
+assert(!user.includes('confirm-gift'), 'no gift confirm phase');
+assert(!user.includes('Confirm gift'), 'no gift confirm label');
+assert(user.includes("mfApiCardCommand('giftcard'"), 'gift runs prepare+execute in one tap');
 console.log('test-queue.js: inline-sell assertions passed');
 /* ---- back-to-queue flow: return URL build/parse + sheet apply ---- */
 {
@@ -1300,4 +1315,65 @@ console.log('test-queue.js: compact settings assertions passed');
     assert(user.includes(frag), 'userscript auto-flip wiring: ' + frag);
   }
   console.log('test-queue.js: auto-flip assertions passed');
+}
+
+/* ---- template none / ultra-light (v3.16.0) ---- */
+{
+  const U6 = require('./ns-mobile-farm.user.js');
+  /* sync: default OFF, newest change wins, dropped params keep stored */
+  assert.deepStrictEqual(U6.mfResolveUltraLightSync(null, null, undefined, 0),
+    { ultraLight: false, ts: 0, source: 'stored' }, 'ultra default OFF');
+  assert.strictEqual(U6.mfResolveUltraLightSync('0', 0, true, 200).ultraLight, true,
+    'gear ON survives older sheet link');
+  assert.strictEqual(U6.mfResolveUltraLightSync('1', 300, false, 200).ultraLight, true,
+    'later sheet ON wins');
+  assert.strictEqual(U6.mfResolveUltraLightSync('0', 300, true, 200).ultraLight, false,
+    'later sheet OFF wins');
+  assert.strictEqual(U6.mfResolveUltraLightSync(null, null, true, 200).ultraLight, true,
+    'dropped params keep stored ON');
+  /* template=none appended once */
+  assert.strictEqual(
+    U6.mfApplyTemplateNone('https://www.nationstates.net/page=deck/nation=x/?a=1'),
+    'https://www.nationstates.net/page=deck/nation=x/?a=1&template=none');
+  assert.strictEqual(
+    U6.mfApplyTemplateNone('https://www.nationstates.net/page=deck/?template=none'),
+    'https://www.nationstates.net/page=deck/?template=none', 'no duplicate');
+  /* every queue link carries ultra + ts; template=none only when ON,
+     deck/pack gets template-overall=none path only when ON */
+  for (const it of apiItems) {
+    const on = H.itemUrl(it, 'main_nation', 'https://example.com/farm/',
+      true, true, { ultraLight: true, ultraLightTs: 777 });
+    assert(on.includes('mfUltraLight=1'), 'all links ultra: ' + it.type);
+    assert(on.includes('mfUltraLightTs=777'), 'all links ultra ts: ' + it.type);
+    assert(on.includes('template=none'), 'all links template=none: ' + it.type);
+    const off = H.itemUrl(it, 'main_nation', 'https://example.com/farm/',
+      true, true, { ultraLight: false, ultraLightTs: 777 });
+    assert(off.includes('mfUltraLight=0'), 'all links ultra off: ' + it.type);
+    assert(!off.includes('&template=none'), 'no template=none when off: ' + it.type);
+  }
+  assert(H.itemUrl(apiItems[2], 'main_nation', 'https://example.com/farm/',
+    true, true, { ultraLight: true }).includes('/template-overall=none/?'),
+    'pack/deck bare template when ultra ON');
+  assert(!H.itemUrl(apiItems[2], 'main_nation', 'https://example.com/farm/')
+    .includes('template-overall'), 'pack/deck plain when ultra OFF (default)');
+  /* sheet wiring + ultra CSS */
+  for (const frag of ['id="ultraLight"', 'Template none / ultra-light',
+    "$('ultraLight').addEventListener('change'",
+    'ultraLightTs:ultraChanged?Date.now()', 'mfUltraLight=',
+    'body.mf-ultralight img', 'animation:none!important']) {
+    assert(html.includes(frag), 'sheet ultra wiring: ' + frag);
+  }
+  /* userscript wiring: img hiding, flat UI, carry/login/deck template,
+     hidden form field, burst off, gear toggle, diag */
+  for (const frag of ['mfResolveUltraLightSync', 'mfApplyTemplateNone',
+    'mf-set-ultralight', 'html.mf-ultralight img', 'display:none!important',
+    'animation:none!important', 'background-image:none!important',
+    "'&mfUltraLight=' + (ultraLight ? '1' : '0')",
+    'mfUltraLightTs: String(ultraLightTs)',
+    "hidden.name = 'template'; hidden.value = 'none'",
+    'if (ultraLight) return; /* ultra-light: no burst',
+    'ultra-light: ', "template-overall=none/' : ''"]) {
+    assert(user.includes(frag), 'userscript ultra wiring: ' + frag);
+  }
+  console.log('test-queue.js: ultra-light assertions passed');
 }

@@ -51,6 +51,14 @@
     font-size:15px;font-weight:600;opacity:.75}
   #primary.mf-swiping{filter:brightness(1.3)}
   #primary.blue{background:var(--acc2);color:#04182b}
+  /* Template none / ultra-light: no images, no decoration, flat + fast. */
+  body.mf-ultralight img,body.mf-ultralight picture,body.mf-ultralight video,
+  body.mf-ultralight canvas,body.mf-ultralight svg{display:none!important}
+  body.mf-ultralight *,body.mf-ultralight *::before,body.mf-ultralight *::after{
+    animation:none!important;transition:none!important;box-shadow:none!important;
+    background-image:none!important;text-shadow:none!important}
+  body.mf-ultralight .card,body.mf-ultralight button,body.mf-ultralight input,
+  body.mf-ultralight textarea{border-radius:4px}
   /* Left mirror spot stays empty on the sheet. Inline mode (default) is
      ONE button everywhere: the right button itself becomes 🎁 Open pack.
      Only with inline off does a pack button appear bottom-left on NS. */
@@ -120,13 +128,25 @@ Every issue, pack and login is your own gesture — nothing fires on its own.</d
   the userscript ⚙ has the same toggle; whichever you changed most recently wins
   and applies to <b>all puppets</b>. Toggling here auto-saves.</p>
   <label style="display:flex;gap:10px;align-items:center;font-size:16px;color:var(--ink)">
+    <input type="checkbox" id="ultraLight" style="width:26px;height:26px">
+    Template none / ultra-light — all puppets (no images, fastest)</label>
+  <p class="small">On: every NationStates link carries <code>template=none</code>
+  (bare template, incl. deck/pack pages), all images are hidden here and on
+  NationStates, and animations/gradients/shadows/burst effects are off —
+  card name, value, bid/MV badges and buttons still show, DOM flip still
+  works. Maximum speed, minimum load. Sent with every queue link
+  (<code>mfUltraLight</code>); the userscript ⚙ has the same toggle;
+  whichever you changed most recently wins and applies to <b>all
+  puppets</b>. Toggling here auto-saves.</p>
+  <label style="display:flex;gap:10px;align-items:center;font-size:16px;color:var(--ink)">
     <input type="checkbox" id="sellMode" style="width:26px;height:26px">
     Inline sell mode — big bar sells/gifts pack cards</label>
   <p class="small">Own mode, takes precedence over inline processing and
   open-and-move-on. Flow: answer → 🎁 Open pack → the big bottom bar offers
   each actionable card (highest value first): <b>tap 1</b> fetches the
-  localid / prepares the gift, <b>tap 2</b> submits — two taps fire exactly
-  one sale/gift, all NS rules followed. Cards matching no rule are skipped
+  localid, <b>tap 2</b> submits — two taps fire exactly one sale. A gift
+  is <b>one tap</b>: the pulled card is shown, one tap gifts it via the API
+  (prepare+execute), no confirm. All NS rules followed. Cards matching no rule are skipped
   (left in the deck). Results come back in the return URL and show in the
   queue stats. Thresholds per rarity below (sent as <code>mfSellMode</code> +
   <code>mfSellCfg</code>; userscript ⚙ mirrors the toggle; whichever you changed most recently — sheet or ⚙ — wins and applies to <b>all puppets</b>. Toggling here auto-saves).
@@ -235,11 +255,12 @@ function itemUrl(item, main, returnUrl, inlinePacks, swipeDeck, opts){
       +encodeURIComponent(item.dilemma)+'/template-overall=none/';
   else if(item.type==='issues-page')
     base='https://www.nationstates.net/nation='+n+'/page=dilemmas/template-overall=none/';
-  else /* pack + deck: plain deck page, NO template-overall=none (the bare
-          template may break the loot-box button/reveal). Inline mode: the
-          one right button becomes 🎁 Open pack there. mfkind tells the
+  else /* pack + deck: plain deck page; template-overall=none ONLY in
+          ultra-light mode (bare template may break the loot-box
+          button/reveal, so it stays opt-in). mfkind tells the
           userscript a pack stop is guaranteed a pack. */
-    base='https://www.nationstates.net/page=deck/nation='+n+'/';
+    base='https://www.nationstates.net/page=deck/nation='+n+'/'
+      +((opts&&opts.ultraLight)?'template-overall=none/':'');
   return base+(base.indexOf('?')>=0?'&':'?')+'mobilefarm=1&mfkind='+encodeURIComponent(item.type)
     +'&mfitem='+encodeURIComponent(item.id)
     +'&mfreturn='+encodeURIComponent(returnUrl||'')
@@ -251,6 +272,9 @@ function itemUrl(item, main, returnUrl, inlinePacks, swipeDeck, opts){
     +'&mfSellTs='+((opts&&opts.sellTs)||0)
     +'&mfAutoFlip='+((opts&&opts.autoFlip===false)?'0':'1')
     +'&mfAutoFlipTs='+((opts&&opts.autoFlipTs)||0)
+    +'&mfUltraLight='+((opts&&opts.ultraLight)?'1':'0')
+    +'&mfUltraLightTs='+((opts&&opts.ultraLightTs)||0)
+    +((opts&&opts.ultraLight)?'&template=none':'')
     +'&script='+encodeURIComponent(scriptId(main))+'&userclick='+Date.now();
 }
 /* Streaming queue building (like Hare): items for ONE puppet at a time,
@@ -486,7 +510,7 @@ var $=function(id){return document.getElementById(id);};
 var LS={setup:'mf_setup',queue:'mf_queue',stats:'mf_stats'};
 function lsGet(k,d){try{var v=localStorage.getItem(k);return v?JSON.parse(v):d;}catch(e){return d;}}
 function lsSet(k,v){try{localStorage.setItem(k,JSON.stringify(v));}catch(e){}}
-var setup=lsGet(LS.setup,{main:'',shared:'',puppets:'',inlinePacks:true,swipeDeck:true,sellMode:false,sellCfg:null,sellTs:0,autoFlip:true,autoFlipTs:0});
+var setup=lsGet(LS.setup,{main:'',shared:'',puppets:'',inlinePacks:true,swipeDeck:true,sellMode:false,sellCfg:null,sellTs:0,autoFlip:true,autoFlipTs:0,ultraLight:false,ultraLightTs:0});
 setup.sellCfg=mfNormalizeSellCfg(setup.sellCfg);
 var queue=lsGet(LS.queue,null); /* {items:[],idx:0,pendingId:null,builtAt} */
 var stats=lsGet(LS.stats,{issues:0,packs:0,startedAt:null,sold:0,gifted:0,sellTotal:0,lastPack:null});
@@ -514,7 +538,8 @@ function readSellCfg(){
       giftAlways:$('sc-always-'+k).checked};});
   return mfNormalizeSellCfg({rarities:r});
 }
-function fillSetup(){$('main').value=setup.main||'';$('shared').value=setup.shared||'';$('puppets').value=setup.puppets||'';$('inlinePacks').checked=setup.inlinePacks!==false;$('swipeDeck').checked=setup.swipeDeck!==false;$('sellMode').checked=!!setup.sellMode;$('autoFlip').checked=setup.autoFlip!==false;renderSellCfg();}
+function applyUltraLight(){document.body.classList.toggle('mf-ultralight',!!setup.ultraLight);}
+function fillSetup(){$('main').value=setup.main||'';$('shared').value=setup.shared||'';$('puppets').value=setup.puppets||'';$('inlinePacks').checked=setup.inlinePacks!==false;$('swipeDeck').checked=setup.swipeDeck!==false;$('sellMode').checked=!!setup.sellMode;$('autoFlip').checked=setup.autoFlip!==false;$('ultraLight').checked=!!setup.ultraLight;applyUltraLight();renderSellCfg();}
 function readSetup(){
   var prev=setup, cfg=readSellCfg();
   /* sellTs = when inline-sell (toggle or knobs) last CHANGED here. It rides
@@ -526,12 +551,16 @@ function readSetup(){
   /* autoFlipTs likewise: only a real change stamps it (legacy setup
      without autoFlip counts as ON, the default, so first read is no change). */
   var flipChanged=(prev.autoFlip!==false)!==$('autoFlip').checked;
+  var ultraChanged=!!prev.ultraLight!==$('ultraLight').checked;
   setup={main:$('main').value.trim(),shared:$('shared').value,
     puppets:$('puppets').value.trim(),inlinePacks:$('inlinePacks').checked,swipeDeck:$('swipeDeck').checked,
     sellMode:$('sellMode').checked,sellCfg:cfg,
     sellTs:changed?Date.now():(prev.sellTs||0),
     autoFlip:$('autoFlip').checked,
-    autoFlipTs:flipChanged?Date.now():(prev.autoFlipTs||0)};
+    autoFlipTs:flipChanged?Date.now():(prev.autoFlipTs||0),
+    ultraLight:$('ultraLight').checked,
+    ultraLightTs:ultraChanged?Date.now():(prev.ultraLightTs||0)};
+  applyUltraLight();
   lsSet(LS.setup,setup);return setup;
 }
 function returnUrl(){return location.href.split('?')[0].split('#')[0];}
@@ -776,7 +805,8 @@ function render(){
     return;
   }
   $('setup').classList.add('hidden');$('queue').classList.remove('hidden');
-  $('sellModeBadge').textContent=setup.sellMode?'💰 Inline sell ON — all puppets':'';
+  $('sellModeBadge').textContent=(setup.sellMode?'💰 Inline sell ON — all puppets ':'')
+    +(setup.ultraLight?'⚡ Template none / ultra-light ON':'');
   var total=queue.items.length, done=queue.items.filter(function(x){return x.status==='done';}).length;
   var skipped=queue.items.filter(function(x){return x.status==='skipped';}).length;
   var issuesLeft=queue.items.slice(queue.idx).filter(function(x){return x.type==='issue'||x.type==='issues-page';}).length;
@@ -861,7 +891,7 @@ async function openCurrent(){
   readSetup();
   queue.pendingId=cur.id;lsSet(LS.queue,queue);
   await pauseBuild(); /* pause + abort in-flight fetch BEFORE navigating */
-  location.href=itemUrl(cur,setup.main,returnUrl(),setup.inlinePacks,setup.swipeDeck,{sellMode:setup.sellMode,sellCfg:setup.sellCfg,sellTs:setup.sellTs,autoFlip:setup.autoFlip,autoFlipTs:setup.autoFlipTs});
+  location.href=itemUrl(cur,setup.main,returnUrl(),setup.inlinePacks,setup.swipeDeck,{sellMode:setup.sellMode,sellCfg:setup.sellCfg,sellTs:setup.sellTs,autoFlip:setup.autoFlip,autoFlipTs:setup.autoFlipTs,ultraLight:setup.ultraLight,ultraLightTs:setup.ultraLightTs});
 }
 
 /* return flow: userscript links back with ?done=<itemid> */
@@ -906,6 +936,8 @@ $('sellMode').addEventListener('change',function(){readSetup();
   log('Inline sell '+(setup.sellMode?'ON':'OFF')+' — saved for all puppets.');render();});
 $('autoFlip').addEventListener('change',function(){readSetup();
   log('Auto-flip '+(setup.autoFlip?'ON':'OFF')+' — saved for all puppets.');});
+$('ultraLight').addEventListener('change',function(){readSetup();
+  log('Template none / ultra-light '+(setup.ultraLight?'ON':'OFF')+' — saved for all puppets.');render();});
 $('sellCfgBox').addEventListener('change',function(){readSetup();
   log('Inline-sell thresholds saved for all puppets.');});
 $('save').onclick=function(){readSetup();log('Saved on this phone.');};
@@ -914,7 +946,7 @@ $('clear').onclick=function(){
   if(!confirm('Delete setup, queue and stats from this phone?'))return;
   pauseBuildNow(); /* cancel any pending build */
   Object.values(LS).forEach(function(k){localStorage.removeItem(k);});
-  setup={main:'',shared:'',puppets:'',inlinePacks:true,swipeDeck:true,sellMode:false,sellCfg:mfDefaultSellCfg(),sellTs:0,autoFlip:true,autoFlipTs:0};queue=null;stats={issues:0,packs:0,startedAt:null,sold:0,gifted:0,sellTotal:0,lastPack:null};
+  setup={main:'',shared:'',puppets:'',inlinePacks:true,swipeDeck:true,sellMode:false,sellCfg:mfDefaultSellCfg(),sellTs:0,autoFlip:true,autoFlipTs:0,ultraLight:false,ultraLightTs:0};queue=null;stats={issues:0,packs:0,startedAt:null,sold:0,gifted:0,sellTotal:0,lastPack:null};
   view='setup';fillSetup();$('log').textContent='Cleared.';render();
 };
 $('editSetup').onclick=function(){pauseBuildNow();view='setup';fillSetup();render();};

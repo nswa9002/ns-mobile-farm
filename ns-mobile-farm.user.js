@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         NS Mobile Farm
 // @namespace    ns-mobile-farm
-// @version      3.15.0
-// @description  Touch companion for the Mobile Farm tap-through sheet: ONE huge fixed right-side button (tap or swipe up) drives everything in inline mode — Next, log in, answer, open pack, back to queue. Pack opening feels like a power-pack app: burst, cards dealt one at a time, highest value first, auto-flipped face-up as shown (toggleable, rarity glow); KEEP or SELL never locked — values read from the card before flipping — sell at the standing bid price only when bid >= MV (bid below MV never sells — gift rules or skip; manual Sell disabled) — the Sell button itself becomes Confirm — + localid, disabled with no MV/bid. Optional inline-sell mode: big bar two-tap sells/gifts pack cards by per-rarity thresholds (gift when value is over 1.00 by default, legendaries always gift, gift beats sell; bid below MV never sells), results pass back to queue. Only acts on URLs carrying mobilefarm=1. Never auto-clicks a restricted action — every login/answer/open/sell is your gesture (card flips are display-only; auto-flip removes the page's "flipped" class (flipped+ready = back showing; ready alone = face showing) in the DOM, display-only, no clicks or requests).
+// @version      3.17.0
+// @description  Touch companion for the Mobile Farm tap-through sheet: ONE huge fixed right-side button (tap or swipe up) drives everything in inline mode — Next, log in, answer, open pack, back to queue. Pack opening feels like a power-pack app: burst, cards dealt one at a time, highest value first, auto-flipped face-up as shown (toggleable, rarity glow); KEEP or SELL never locked — values read from the card before flipping — sell at the standing bid price only when bid >= MV (bid below MV never sells — gift rules or skip; manual Sell disabled) — the Sell button itself becomes Confirm — + localid, disabled with no MV/bid. Optional inline-sell mode: big bar two-tap sells and one-tap gifts pack cards by per-rarity thresholds (gift when value is over 1.00 by default, legendaries always gift, gift beats sell; bid below MV never sells), results pass back to queue. Only acts on URLs carrying mobilefarm=1. Never auto-clicks a restricted action — every login/answer/open/sell is your gesture (card flips are display-only; auto-flip removes the page's "flipped" class (flipped+ready = back showing; ready alone = face showing) in the DOM, display-only, no clicks or requests).
 // @match        https://www.nationstates.net/*
 // @grant        GM_getValue
 // @grant        GM_setValue
@@ -757,14 +757,27 @@ function mfDeckProgress(states, current) {
 function mfApiCommandParams(command, nation, cardId, season, extra, mode, token) {
   const params = { nation: mfCanonNationName(nation), c: command,
     cardid: String(cardId), season: String(season) };
-  for (const k of Object.keys(extra || {})) params[k] = extra[k];
+  for (const k of Object.keys(extra || {})) {
+    params[k] = k === 'to' ? mfCanonNationName(extra[k]) : extra[k];
+  }
   params.mode = mode;
   if (mode === 'execute') params.token = token || '';
   return params;
 }
 function mfParseApiSuccess(text) {
-  const m = String(text || '').match(/<SUCCESS>([^<]+)<\/SUCCESS>/i);
+  const m = String(text || '').match(/<SUCCESS>([^<]*)<\/SUCCESS>/i);
   return m ? m[1].trim() : null;
+}
+function mfParseApiError(text) {
+  const m = String(text || '').match(/<ERROR>([\s\S]*?)<\/ERROR>/i);
+  if (!m) return null;
+  const msg = mfStripHtmlText(m[1]);
+  return msg || null;
+}
+function mfApiFailureMessage(phase, status, text, detail) {
+  const err = mfParseApiError(text);
+  return phase + ' failed (HTTP ' + status + ')'
+    + (err ? ': ' + err : detail ? ': ' + detail : '');
 }
 function mfJunkRoute(hasPassword, cardId, season) {
   return (hasPassword && cardId && season) ? 'api' : 'page';
@@ -972,10 +985,32 @@ function mfResolveAutoFlipSync(param, paramTs, stored, storedTs) {
     return { autoFlip: mfResolveInlinePref(param, null), ts: pTs, source: 'sheet' };
   return { autoFlip: stored !== false, ts: sTs, source: 'stored' };
 }
+/* Template none / ultra-light: same global newest-wins sync, default
+   OFF. Sheet mfUltraLight + mfUltraLightTs vs a ⚙ save's ultraLightTs. */
+function mfResolveUltraLightSync(param, paramTs, stored, storedTs) {
+  const pTs = Number(paramTs) || 0, sTs = Number(storedTs) || 0;
+  const valid = ['0','1','true','false'].includes(param);
+  if (valid && pTs >= sTs)
+    return { ultraLight: mfResolveInlinePref(param, null), ts: pTs, source: 'sheet' };
+  return { ultraLight: stored === true, ts: sTs, source: 'stored' };
+}
+/* Append template=none (bare NationStates template) to a URL, once.
+   Path-style template-overall=none is added by link builders; this
+   query form rides links/forms/fetches we construct or carry. */
+function mfApplyTemplateNone(href) {
+  try {
+    const u = new URL(href);
+    if (u.searchParams.get('template') !== 'none')
+      u.searchParams.set('template', 'none');
+    return u.toString();
+  } catch (e) {
+    return href + (String(href).includes('?') ? '&' : '?') + 'template=none';
+  }
+}
 function mfStripSyncParams(href) {
   try {
     const u = new URL(href);
-    for (const k of ['mfInline', 'mfSwipe', 'mfSellMode', 'mfSellCfg', 'mfSellTs', 'mfAutoFlip', 'mfAutoFlipTs', 'mfmain']) {
+    for (const k of ['mfInline', 'mfSwipe', 'mfSellMode', 'mfSellCfg', 'mfSellTs', 'mfAutoFlip', 'mfAutoFlipTs', 'mfUltraLight', 'mfUltraLightTs', 'mfmain']) {
       u.searchParams.delete(k);
     }
     return u.toString();
@@ -1000,12 +1035,14 @@ if (typeof module !== 'undefined' && module.exports) {
     mfShouldProcessPack,
     mfDeckNextIndex, mfDeckProgress,
     mfSellFlowTransition, mfProcessedAdvance,
-    mfApiCommandParams, mfParseApiSuccess, mfJunkRoute, mfGiftButtonState,
+    mfApiCommandParams, mfParseApiSuccess, mfParseApiError,
+    mfApiFailureMessage, mfJunkRoute, mfGiftButtonState,
     MF_RARITIES, MF_JUNK_VALUES, mfCanonRarity, mfDefaultSellCfg,
     mfNormalizeSellCfg, mfEncodeSellCfg, mfDecodeSellCfg,
     mfInlineSellDecision, mfEncodeResults, mfDecodeResults,
     mfBuildReturnUrl, mfShouldActivate, MF_ACTIVE_WINDOW_MS,
     mfWrapStored, mfUnwrapStored, mfPickStored, mfStripSyncParams, mfResolveSellSync, mfResolveAutoFlipSync,
+    mfResolveUltraLightSync, mfApplyTemplateNone,
   };
 }
 
@@ -1074,6 +1111,13 @@ function main() {
   const autoFlip = autoFlipSync.autoFlip;
   const autoFlipTs = autoFlipSync.ts;
   savePrefs({ autoFlip, autoFlipTs });
+  /* Template none / ultra-light: default OFF, global for all puppets,
+     newest sheet/⚙ change wins. Bare template + no images + flat UI. */
+  const ultraSync = mfResolveUltraLightSync(params.get('mfUltraLight'),
+    params.get('mfUltraLightTs'), loadPrefs().ultraLight, loadPrefs().ultraLightTs);
+  const ultraLight = ultraSync.ultraLight;
+  const ultraLightTs = ultraSync.ts;
+  savePrefs({ ultraLight, ultraLightTs });
   const inlineEffective = inlinePacks || sellMode;
   /* Main nation for gift-to-main: sheet mfmain param wins (stored),
      else the ⚙ main nation. */
@@ -1252,7 +1296,8 @@ function main() {
      stays active there and Back-to-queue still knows the queue item. */
   function deckUrl(nation) {
     return 'https://www.nationstates.net/page=deck/nation=' + encodeURIComponent(nation)
-      + '/?mobilefarm=1&mfkind=pack&mfitem=' + encodeURIComponent(itemId || '')
+      + '/' + (ultraLight ? 'template-overall=none/' : '')
+      + '?mobilefarm=1&mfkind=pack&mfitem=' + encodeURIComponent(itemId || '')
       + '&mfreturn=' + encodeURIComponent(returnUrl || '')
       + '&mfInline=' + (inlinePacks ? '1' : '0')
       + '&mfSwipe=' + (swipeDeck ? '1' : '0')
@@ -1261,6 +1306,9 @@ function main() {
       + '&mfSellTs=' + sellModeTs
       + '&mfAutoFlip=' + (autoFlip ? '1' : '0')
       + '&mfAutoFlipTs=' + autoFlipTs
+      + '&mfUltraLight=' + (ultraLight ? '1' : '0')
+      + '&mfUltraLightTs=' + ultraLightTs
+      + (ultraLight ? '&template=none' : '')
       + '&mfmain=' + encodeURIComponent(mainNation || '')
       + '&script=MobileFarm__usedBy_' + encodeURIComponent(loadCreds().main || 'unknown')
       + '&userclick=' + Date.now();
@@ -1397,7 +1445,7 @@ function main() {
        the landing page picks up via markers + mf_open_pending. */
     const deadline = Date.now() + 6000;
     while (Date.now() < deadline) {
-      await mfSleep(250);
+      await mfSleep(ultraLight ? 60 : 250);
       const found = findPackCards();
       const nowCount = document.querySelectorAll('.deckcard-container').length;
       if (found.length && (nowCount > before || /open_loot_box/.test(location.href)
@@ -1495,6 +1543,8 @@ function main() {
       mfSellMode: sellMode ? '1' : '0',
       mfSellCfg: mfEncodeSellCfg(sellCfg), mfSellTs: String(sellModeTs),
       mfAutoFlip: autoFlip ? '1' : '0', mfAutoFlipTs: String(autoFlipTs),
+      mfUltraLight: ultraLight ? '1' : '0', mfUltraLightTs: String(ultraLightTs),
+      ...(ultraLight ? { template: 'none' } : {}),
       mfmain: mainNation || '',
       mfkind: mfkind || 'pack',
       script: 'MobileFarm__usedBy_' + (loadCreds().main || 'unknown'),
@@ -1659,7 +1709,7 @@ function main() {
       if (panel) { panel.remove(); return; }
       let ret = '(none)';
       try { const u = new URL(returnUrl); ret = u.host + u.pathname; } catch (e) {}
-      const text = 'Mobile Farm v3.13.1\nbranch: ' + mfBranch
+      const text = 'Mobile Farm v3.16.0\nbranch: ' + mfBranch
         + '\npage: ' + location.pathname
         + '\nitem: ' + (itemId || '(none)')
         + '\nreturn: ' + ret
@@ -1669,6 +1719,8 @@ function main() {
         + ' (source ' + sellSync.source + ', ts ' + sellModeTs + ')'
         + '\nauto-flip: ' + (autoFlip ? 'ON' : 'off')
         + ' (source ' + autoFlipSync.source + ', ts ' + autoFlipTs + ')'
+        + '\nultra-light: ' + (ultraLight ? 'ON' : 'off')
+        + ' (source ' + ultraSync.source + ', ts ' + ultraLightTs + ')'
         + '\npack cards: ' + mfPackCards.length
         + '\nsettings backend: ' + mfStorageBackend()
         + '\nmain set: ' + (loadCreds().main ? 'yes' : 'no')
@@ -1711,6 +1763,9 @@ function main() {
       + '&mfSellTs=' + sellModeTs
       + '&mfAutoFlip=' + (autoFlip ? '1' : '0')
       + '&mfAutoFlipTs=' + autoFlipTs
+      + '&mfUltraLight=' + (ultraLight ? '1' : '0')
+      + '&mfUltraLightTs=' + ultraLightTs
+      + (ultraLight ? '&template=none' : '')
       + '&mfmain=' + encodeURIComponent(mainNation || '')
       + '&mfkind=' + encodeURIComponent(mfkind || '');
     const add = (u) => u + (u.includes('?') ? '&' : '?') + extra;
@@ -1718,6 +1773,15 @@ function main() {
     if (el.tagName === 'FORM' && el.action) el.action = add(el.action);
     const form = el.closest && el.closest('form');
     if (form && form.action && !form.action.includes('mobilefarm')) form.action = add(form.action);
+    /* Ultra-light through form submits: hidden template=none field on
+       forms WE carry/submit (query params can be dropped by POST). */
+    const targetForm = el.tagName === 'FORM' ? el : form;
+    if (ultraLight && targetForm
+        && !targetForm.querySelector('input[name="template"]')) {
+      const hidden = document.createElement('input');
+      hidden.type = 'hidden'; hidden.name = 'template'; hidden.value = 'none';
+      targetForm.appendChild(hidden);
+    }
   }
 
   function compactDilemma() {
@@ -1771,6 +1835,7 @@ function main() {
       url: res.url || url, redirected: !!res.redirected };
   }
   function mfIdentified(href) {
+    if (ultraLight) href = mfApplyTemplateNone(href);
     return mfWithMarkers(href, {
       script: 'MobileFarm__usedBy_' + (loadCreds().main || 'unknown'),
       userclick: String(Date.now()),
@@ -1883,6 +1948,7 @@ function main() {
      only, auto-dismisses. The pack itself was opened by the user's
      press on the page's own button before we got here. */
   function mfPackBurst(panel) {
+    if (ultraLight) return; /* ultra-light: no burst/particles/vibrate */
     const burst = document.createElement('div');
     burst.className = 'mf-pack-burst';
     burst.innerHTML = '<div class="mf-burst-pack">🎁</div>' +
@@ -1894,12 +1960,13 @@ function main() {
     setTimeout(() => { burst.remove(); }, 1250);
   }
   function mfVibrate(pattern) {
+    if (ultraLight) return;
     try { if (navigator.vibrate) navigator.vibrate(pattern); } catch (e) { /* optional */ }
   }
   /* CSS-particle confetti: spans with random vectors, transform-only
      animation, removed after. Count scaled by celebration tier. */
   function mfParticles(host, count, color) {
-    if (!host || !count) return;
+    if (ultraLight || !host || !count) return;
     const wrap = document.createElement('div');
     wrap.className = 'mf-particles';
     for (let i = 0; i < count; i++) {
@@ -2206,8 +2273,10 @@ function main() {
       if (rel === 0 && card.state === 'open') {
         card.row.style.transform = ''; card.row.style.opacity = '';
         card.row.classList.remove('mf-dealt');
-        void card.row.offsetWidth; /* restart deal-in animation */
-        card.row.classList.add('mf-dealt');
+        if (!ultraLight) {
+          void card.row.offsetWidth; /* restart deal-in animation */
+          card.row.classList.add('mf-dealt');
+        }
       }
     });
     if (titleEl) mfUpdatePackTitle(mfDeckCards, titleEl);
@@ -2295,9 +2364,10 @@ function main() {
         if (reverted) mfApplyDomFlip(card.container);
       });
       try {
-        card.flipObserver.observe(card.container,
-          { attributes: true, attributeFilter: ['class', 'style'],
-            subtree: true, childList: true });
+        card.flipObserver.observe(card.container, ultraLight
+          ? { attributes: true, attributeFilter: ['class'], subtree: true }
+          : { attributes: true, attributeFilter: ['class', 'style'],
+              subtree: true, childList: true });
       } catch (e) { card.flipObserver = null; }
     }
   }
@@ -2310,7 +2380,8 @@ function main() {
         && card.container.classList.contains('mf-dom-faceup')) return false;
     card.flipState = 'faceup';
     mfAutoFlippedIds.add(card.autoFlipKey); /* never auto re-flip */
-    card.row.classList.add('mf-flipping', 'mf-faceup');
+    card.row.classList.add('mf-faceup');
+    if (!ultraLight) card.row.classList.add('mf-flipping');
     if (!opts || !opts.quiet) mfVibrate(20);
     mfForceFaceUp(card);
     const fresh = mfCardInfo(card.container);
@@ -2318,7 +2389,7 @@ function main() {
     mfRefreshCardFace(card);
     mfRenderSellButton(card);
     const tier = mfRarityTier(card.info.rarity, card.info.value.value);
-    if (tier.celebration >= 1) {
+    if (!ultraLight && tier.celebration >= 1) {
       card.row.classList.add('mf-glow');
       mfParticles(card.row.querySelector('.mf-card-stage'),
         tier.celebration * 14, tier.color);
@@ -2329,7 +2400,7 @@ function main() {
         (tier.label ? tier.label + '! ' : '') + card.info.name +
         (card.info.value.value != null ? ' — ' + mfFormatPrice(card.info.value.value) : '');
     }
-    setTimeout(() => card.row.classList.remove('mf-flipping'), 650);
+    if (!ultraLight) setTimeout(() => card.row.classList.remove('mf-flipping'), 650);
     if (titleEl && mfDeckCards.includes(card)) mfUpdatePackTitle(mfDeckCards, titleEl);
     return true;
   }
@@ -2349,7 +2420,7 @@ function main() {
         faceDown: !!mfFaceDownControl(card.container) });
       if (!d.flip) return;
       mfFlipCardUp(card, titleEl, statusEl, false, { quiet: true });
-    }, delay == null ? 120 : delay);
+    }, ultraLight ? 0 : (delay == null ? 120 : delay));
   }
   function mfAutoFlipCards(cards, titleEl, statusEl) {
     for (const card of cards) {
@@ -2424,7 +2495,7 @@ function main() {
         el.style.transform = 'translate(120vw,6vh) rotate(18deg)';
         el.style.opacity = '0';
         setStamps(0, 0);
-        await mfSleep(310);
+        await mfSleep(ultraLight ? 0 : 310);
         el.style.transition = ''; el.style.transform = ''; el.style.opacity = '';
         await mfJunkCard(card, cards, titleEl, statusEl);
         return;
@@ -2449,7 +2520,7 @@ function main() {
         el.style.transform = 'translate(0,-120vh) rotate(-6deg)';
         el.style.opacity = '0';
         setStamps(0, 0);
-        await mfSleep(310);
+        await mfSleep(ultraLight ? 0 : 310);
         el.style.transition = ''; el.style.transform = ''; el.style.opacity = '';
         await mfGiftCard(card, cards, titleEl, statusEl);
         return;
@@ -2458,7 +2529,7 @@ function main() {
       el.style.transform = 'translate(-120vw,6vh) rotate(-18deg)';
       el.style.opacity = '0';
       setStamps(0, 0);
-      await mfSleep(310);
+      await mfSleep(ultraLight ? 0 : 310);
       mfKeepCard(card, cards, titleEl, statusEl);
     });
     el.addEventListener('pointercancel', () => { start = null; reset(); });
@@ -2486,14 +2557,22 @@ function main() {
      nationstates.net. One manual action, sequential, no auto-retry.
      Returns {ok, message}. */
   function mfApiCreds(card) {
-    const nation = loggedNation || targetNation || '';
+    const nation = mfCanonNationName(loggedNation || targetNation || '');
     const creds = loadCreds();
-    return { nation, password: creds.overrides[nation] || creds.shared || '' };
+    let password = creds.shared || '';
+    for (const k of Object.keys(creds.overrides || {})) {
+      if (mfCanonNationName(k) === nation && creds.overrides[k]) {
+        password = creds.overrides[k]; break;
+      }
+    }
+    return { nation, password };
   }
   async function mfApiPost(params, headers) {
     const apiUrl = 'https://www.nationstates.net/cgi-bin/api.cgi?script='
-      + 'MobileFarm__usedBy_' + encodeURIComponent(loadCreds().main || 'unknown')
-      + '&userclick=' + Date.now();
+      + 'MobileFarm__usedBy_' + encodeURIComponent(
+        mfCanonNationName(loadCreds().main) || 'unknown')
+      + '&userclick=' + Date.now()
+      + '&' + new URLSearchParams(params).toString();
     const wait = Math.max(0, 700 - (Date.now() - mfLastFetchAt));
     if (wait) await mfSleep(wait);
     mfLastFetchAt = Date.now();
@@ -2503,7 +2582,8 @@ function main() {
     return { status: res.status, text: await res.text(),
       pin: res.headers.get('X-Pin') };
   }
-  /* Tap 1 of an API command: prepare -> {token, pin}. */
+  /* API command step 1: prepare -> {token, pin}. Gift/junk run
+     prepare+execute from the one tap; sell keeps its two taps. */
   async function mfApiPrepare(command, card, extra) {
     const { nation, password } = mfApiCreds(card);
     if (!password) return { ok: false, message: 'no password saved in ⚙ settings' };
@@ -2516,20 +2596,23 @@ function main() {
         { 'X-Password': password });
       const token = mfParseApiSuccess(prep.text);
       if (prep.status !== 200 || !token || !prep.pin) {
-        return { ok: false, message: 'prepare failed (HTTP ' + prep.status + ')' };
+        return { ok: false, message: mfApiFailureMessage('prepare',
+          prep.status, prep.text,
+          !token ? 'no token in API response' : 'no X-Pin header') };
       }
       return { ok: true, token, pin: prep.pin, message: '' };
     } catch (e) { return { ok: false, message: e.message }; }
   }
-  /* Tap 2: execute with the prepared token + X-Pin. */
+  /* API command step 2: execute with the prepared token + X-Pin. */
   async function mfApiExecute(command, card, extra, prep) {
     const { nation } = mfApiCreds(card);
     try {
       const exec = await mfApiPost(mfApiCommandParams(command, nation,
         card.info.cardId, card.info.season, extra, 'execute', prep.token),
         { 'X-Pin': prep.pin });
-      if (exec.status !== 200 || !mfParseApiSuccess(exec.text)) {
-        return { ok: false, message: 'execute failed (HTTP ' + exec.status + ')' };
+      if (exec.status !== 200 || mfParseApiSuccess(exec.text) == null) {
+        return { ok: false, message: mfApiFailureMessage('execute',
+          exec.status, exec.text, 'no SUCCESS in API response') };
       }
       return { ok: true, message: '' };
     } catch (e) { return { ok: false, message: e.message }; }
@@ -2795,9 +2878,10 @@ function main() {
 
   /* ===== inline-sell mode =====
      Big bottom bar drives everything: for each actionable card
-     (value desc, thresholds from sellCfg, gift beats sell) tap 1
-     fetches localid / prepares the gift, tap 2 submits. Two taps
-     fire exactly ONE sale/gift. Non-actionable cards are skipped
+     (value desc, thresholds from sellCfg, gift beats sell) a sale
+     is two taps (fetch localid, submit); a gift is ONE tap — the
+     pulled card is shown face-up, one tap runs API prepare+execute.
+     Non-actionable cards are skipped
      in labeling (left in deck, counted skipped). Small top-left
      escapes: Skip card / Manual processing. Results pass back in
      the return URL (mfResults). */
@@ -2899,10 +2983,6 @@ function main() {
       showPrimary('✓ Confirm sell @ ' + mfFormatPrice(st.pending.price),
         'mf-packgold', () => mfSellModeTap());
       showEscape('✕ Cancel sale', () => mfSellModeCancel());
-    } else if (st.phase === 'confirm-gift' && st.pending) {
-      showPrimary('✓ Confirm gift → ' + mainNation.replace(/_/g, ' '),
-        'mf-packgold', () => mfSellModeTap());
-      showEscape('✕ Cancel gift', () => mfSellModeCancel());
     } else if (st.phase === 'fetching' || st.phase === 'submitting') {
       const b = showPrimary(st.phase === 'fetching' ? 'Fetching…' : 'Submitting…',
         'mf-packgold', () => {});
@@ -2911,13 +2991,16 @@ function main() {
     } else if (d.action === 'gift') {
       const gs = mfGiftButtonState(mainNation, loggedNation || targetNation);
       st.statusEl.textContent = gs.enabled
-        ? 'Gift rule hit (' + d.reason + ', value '
-          + (d.value != null ? mfFormatPrice(d.value) : '—')
-          + '). Tap 1 prepares, tap 2 gifts. Fee = junk value.'
+        ? 'You pulled ' + card.info.name
+          + (card.info.rarity ? ' (' + card.info.rarity + ')' : '')
+          + ' — value ' + (d.value != null ? mfFormatPrice(d.value) : '—')
+          + ' · MV ' + (d.mv != null ? mfFormatPrice(d.mv) : '—')
+          + ' · Bid ' + (d.bid != null ? mfFormatPrice(d.bid) : '—')
+          + '. One tap gifts it via API (fee = junk value), no confirm.'
         : 'Gift rule hit but ' + (gs.reason === 'already-main'
           ? 'already on main' : 'no main set') + ' — Skip or Manual.';
       showPrimary('🎁 Gift ' + card.info.name + ' → '
-        + (mainNation || 'main').replace(/_/g, ' ') + ' — tap to prepare',
+        + (mainNation || 'main').replace(/_/g, ' '),
         'mf-packgold', () => mfSellModeTap());
       showEscape('Skip card', () => mfSellModeSkip());
     } else {
@@ -2981,7 +3064,6 @@ function main() {
     const card = st.cards[st.idx];
     if (!card || card.state !== 'open') { mfSellModeRender(); return; }
     if (st.phase === 'confirm-sell') return mfSellModeSubmitSell(card);
-    if (st.phase === 'confirm-gift') return mfSellModeSubmitGift(card);
     if (st.phase !== 'idle') return;
     const d = mfDecisionFor(card); st.decision = d;
     if (d.action === 'gift') {
@@ -2991,19 +3073,27 @@ function main() {
           ? 'Already on main — Skip or Manual.' : 'Set main nation to gift.';
         return;
       }
-      st.phase = 'fetching'; mfSetBusy(st.cards, true); mfSellModeRender();
-      const prep = await mfApiPrepare('giftcard', card, { to: mainNation });
-      mfSetBusy(st.cards, false);
-      if (!prep.ok) {
-        st.phase = 'idle';
-        st.statusEl.textContent = '⚠️ Gift prepare failed (' + prep.message
-          + ') — tap to retry, Skip, or Manual. Nothing auto-retried.';
-        mfSellModeRender(); return;
+      /* One tap gifts: API prepare+execute run sequentially from
+         this tap, no confirm step. Card stays shown until done. */
+      st.phase = 'submitting'; mfSetBusy(st.cards, true);
+      st.statusEl.textContent = '🎁 Gifting ' + card.info.name + ' to '
+        + mainNation.replace(/_/g, ' ') + ' via API…';
+      mfSellModeRender();
+      const r = await mfApiCardCommand('giftcard', card, { to: mainNation });
+      st.pending = null; st.phase = 'idle';
+      if (r.ok) {
+        st.statusEl.textContent = '🎁 Gifted ' + card.info.name + ' ✓ to '
+          + mainNation.replace(/_/g, ' ') + ' — next.';
+        mfVibrate([25, 40, 25]);
+        mfMarkCard(card, st.cards, st.titleEl, 'gifted',
+          'Gifted 🎁 → ' + mainNation.replace(/_/g, ' '));
+      } else {
+        st.statusEl.textContent = '⚠️ Gift failed (' + r.message
+          + ') — card stays; tap to retry, Skip, or Manual. '
+          + 'Nothing auto-retried.';
+        mfSetBusy(st.cards, false); mfSellModeRender();
       }
-      st.pending = prep; st.phase = 'confirm-gift';
-      st.statusEl.textContent = 'Prepared. Tap 2 gifts ' + card.info.name
-        + ' to ' + mainNation.replace(/_/g, ' ') + ' (fee = junk value).';
-      mfSellModeRender(); return;
+      return;
     }
     if (d.action !== 'sell' || !card.auctionUrl) { mfSellModeRender(); return; }
     st.phase = 'fetching'; mfSetBusy(st.cards, true); mfSellModeRender();
@@ -3092,24 +3182,6 @@ function main() {
       mfMarkCard(card, st.cards, st.titleEl, 'pending', 'Sell unknown — verify');
     }
   }
-  async function mfSellModeSubmitGift(card) {
-    const st = mfSellState; const prep = st.pending;
-    st.phase = 'submitting'; mfSetBusy(st.cards, true); mfSellModeRender();
-    const r = await mfApiExecute('giftcard', card, { to: mainNation }, prep);
-    st.pending = null; st.phase = 'idle';
-    if (r.ok) {
-      st.statusEl.textContent = '🎁 Gifted ' + card.info.name + ' to '
-        + mainNation.replace(/_/g, ' ') + ' — next.';
-      mfVibrate([25, 40, 25]);
-      mfMarkCard(card, st.cards, st.titleEl, 'gifted',
-        'Gifted 🎁 → ' + mainNation.replace(/_/g, ' '));
-    } else {
-      st.statusEl.textContent = '⚠️ Gift execute failed (' + r.message
-        + ') — tap to prepare again. Nothing auto-retried.';
-      mfSetBusy(st.cards, false); mfSellModeRender();
-    }
-  }
-
   /* Panel shell, shared by pack processing and the no-open-button
      diagnostics. Opening itself never fetches anything — see
      clickRealOpenButton. */
@@ -3162,8 +3234,10 @@ function main() {
     const sep = url.search ? '&' : '?';
     const main = creds.main || 'unknown';
     form.action = url.href + sep + 'script=MobileFarm__usedBy_'
-      + encodeURIComponent(main) + '&userclick=' + Date.now();
+      + encodeURIComponent(main) + '&userclick=' + Date.now()
+      + (ultraLight ? '&template=none' : '');
     form.innerHTML =
+      (ultraLight ? '<input type="hidden" name="template" value="none">' : '') +
       '<input type="hidden" name="logging_in" value="1">' +
       '<input type="hidden" name="nation" value="">' +
       '<input type="hidden" name="password" value="">' +
@@ -3237,7 +3311,7 @@ function main() {
   function saveCreds(c) { return mfStoreBoth('mf_creds', c); }
 
   function loadPrefs() {
-    let p = { inlinePacks: true, swipeDeck: true, sellMode: false, sellCfg: null, autoFlip: true, autoFlipTs: 0 };
+    let p = { inlinePacks: true, swipeDeck: true, sellMode: false, sellCfg: null, autoFlip: true, autoFlipTs: 0, ultraLight: false, ultraLightTs: 0 };
     const data = mfPickStored(gmGet('mf_prefs'), safeLs('mf_prefs'));
     if (data && typeof data === 'object') p = Object.assign(p, data);
     return p;
@@ -3268,6 +3342,7 @@ function main() {
       '<label class="mf-check"><input type="checkbox" id="mf-set-swipe"> Power-pack reveal (flip each card)</label>' +
       '<label class="mf-check"><input type="checkbox" id="mf-set-sellmode"> Inline sell mode — all puppets (big bar sells/gifts)</label>' +
       '<label class="mf-check"><input type="checkbox" id="mf-set-autoflip"> Auto-flip cards as shown — all puppets</label>' +
+      '<label class="mf-check"><input type="checkbox" id="mf-set-ultralight"> Template none / ultra-light — all puppets (no images)</label>' +
       '<p class="mf-note">Same password in sheet + here. Stored on this phone only. ' +
       'Thresholds: sheet Setup. Priority: inline-sell &gt; inline process &gt; open-and-move-on.</p>' +
       '</div>' +
@@ -3283,6 +3358,7 @@ function main() {
     overlay.querySelector('#mf-set-swipe').checked = swipeDeck;
     overlay.querySelector('#mf-set-sellmode').checked = sellMode;
     overlay.querySelector('#mf-set-autoflip').checked = autoFlip;
+    overlay.querySelector('#mf-set-ultralight').checked = ultraLight;
     overlay.querySelector('#mf-set-close').addEventListener('click', () => overlay.remove());
     overlay.querySelector('#mf-set-x').addEventListener('click', () => overlay.remove());
     overlay.querySelector('#mf-set-save').addEventListener('click', () => {
@@ -3294,12 +3370,15 @@ function main() {
           if (i > 0) overrides[line.slice(0, i).trim().toLowerCase().replace(/\s+/g, '_')] = line.slice(i + 1).trim();
         });
         const autoFlipNext = overlay.querySelector('#mf-set-autoflip').checked;
+        const ultraNext = overlay.querySelector('#mf-set-ultralight').checked;
         const okPrefs = savePrefs({ inlinePacks: overlay.querySelector('#mf-set-inline').checked,
           swipeDeck: overlay.querySelector('#mf-set-swipe').checked,
           sellMode: overlay.querySelector('#mf-set-sellmode').checked,
           sellModeTs: Date.now(), /* newest change wins for ALL puppets */
           autoFlip: autoFlipNext,
-          autoFlipTs: autoFlipNext !== autoFlip ? Date.now() : autoFlipTs });
+          autoFlipTs: autoFlipNext !== autoFlip ? Date.now() : autoFlipTs,
+          ultraLight: ultraNext,
+          ultraLightTs: ultraNext !== ultraLight ? Date.now() : ultraLightTs });
         const okCreds = saveCreds({
           main: overlay.querySelector('#mf-set-main').value.trim(),
           shared: overlay.querySelector('#mf-set-shared').value,
@@ -3310,7 +3389,13 @@ function main() {
         saveBtn.disabled = true;
         /* Strip sheet sync params so the reload cannot revert what was
            just saved; the next queue link re-syncs from the sheet. */
-        try { history.replaceState(null, '', mfStripSyncParams(location.href)); } catch (e) {}
+        try {
+          let reloadUrl = mfStripSyncParams(location.href);
+          const ru = new URL(reloadUrl);
+          if (ultraNext) ru.searchParams.set('template', 'none');
+          else ru.searchParams.delete('template');
+          history.replaceState(null, '', ru.toString());
+        } catch (e) {}
         setTimeout(() => { overlay.remove(); location.reload(); }, 700);
       } catch (e) {
         saveBtn.textContent = 'Save failed \u2014 tap i for diagnostics';
@@ -3322,6 +3407,10 @@ function main() {
   function disableOtherSubmitsLater() { /* placeholder: login path disables eagerly */ }
 
   function injectStyles() {
+    if (ultraLight) {
+      document.documentElement.classList.add('mf-ultralight');
+      if (document.body) document.body.classList.add('mf-ultralight');
+    }
     const style = document.createElement('style');
     style.textContent = `
       #mf-primary{position:fixed;z-index:99999;height:120px;
@@ -3521,6 +3610,28 @@ function main() {
       .mf-card-note.mf-confirm-note{color:#ffe9a8;font-weight:700;
         background:rgba(255,210,62,.12);border:1px solid rgba(255,210,62,.45);
         border-radius:10px;padding:8px;line-height:1.4}
+      /* Template none / ultra-light: no images anywhere, no animation,
+         gradients, shadows or shine — flat, fast. Card name/value/
+         badges/buttons are text/DOM and remain; DOM flip is class-only. */
+      html.mf-ultralight img,html.mf-ultralight picture,
+      html.mf-ultralight video,html.mf-ultralight canvas,
+      body.mf-ultralight img,body.mf-ultralight picture,
+      body.mf-ultralight video,body.mf-ultralight canvas{display:none!important}
+      html.mf-ultralight *,html.mf-ultralight *::before,html.mf-ultralight *::after{
+        animation:none!important;transition:none!important;
+        box-shadow:none!important;background-image:none!important;
+        text-shadow:none!important}
+      html.mf-ultralight .mf-pack-burst,html.mf-ultralight .mf-particles,
+      html.mf-ultralight .mf-card-shine{display:none!important}
+      html.mf-ultralight #mf-pack-panel,html.mf-ultralight .mf-card-wrap,
+      html.mf-ultralight .mf-card-actions button,
+      html.mf-ultralight #mf-primary,html.mf-ultralight #mf-pack{
+        background:#141926;border-radius:6px}
+      html.mf-ultralight .mf-card-actions .mf-sell{background:#37c978}
+      html.mf-ultralight .mf-card-actions .mf-keep{background:#27335c}
+      html.mf-ultralight .mf-card-actions .mf-gift{background:#7d4fc9}
+      html.mf-ultralight .mf-card-stage{min-height:0}
+      html.mf-ultralight .mf-glow .mf-card-slot{box-shadow:none!important}
     `;
     document.head.appendChild(style);
   }
