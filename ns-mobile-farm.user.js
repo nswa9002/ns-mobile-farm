@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NS Mobile Farm
 // @namespace    ns-mobile-farm
-// @version      3.17.0
+// @version      3.17.1
 // @description  Touch companion for the Mobile Farm tap-through sheet: ONE huge fixed right-side button (tap or swipe up) drives everything in inline mode — Next, log in, answer, open pack, back to queue. Pack opening feels like a power-pack app: burst, cards dealt one at a time, highest value first, auto-flipped face-up as shown (toggleable, rarity glow); KEEP or SELL never locked — values read from the card before flipping — sell at the standing bid price only when bid >= MV (bid below MV never sells — gift rules or skip; manual Sell disabled) — the Sell button itself becomes Confirm — + localid, disabled with no MV/bid. Optional inline-sell mode: big bar two-tap sells and one-tap gifts pack cards by per-rarity thresholds (gift when value is over 1.00 by default, legendaries always gift, gift beats sell; bid below MV never sells), results pass back to queue. Only acts on URLs carrying mobilefarm=1. Never auto-clicks a restricted action — every login/answer/open/sell is your gesture (card flips are display-only; auto-flip removes the page's "flipped" class (flipped+ready = back showing; ready alone = face showing) in the DOM, display-only, no clicks or requests).
 // @match        https://www.nationstates.net/*
 // @grant        GM_getValue
@@ -1583,8 +1583,11 @@ function main() {
      height 120px, left/right 12px+safe-area, bottom 12px+safe-area.
      Body bottom padding reserves bar height + safe area so the bar
      NEVER covers Keep/Sell (they sit above it, fully tappable).
-     Pack button (NON-inline only): half-width, stacked ABOVE the bar
-     so nothing overlaps; extra body padding while it shows.
+     Pack button (NON-inline only): IDENTICAL size/style to the bar
+     (full-width, 120px, same font/padding), stacked ABOVE it so
+     nothing overlaps; extra body padding while it shows. Answer,
+     Open pack, Sell, Gift, Back — the button never changes size
+     between states.
      Inline mode is ONE button: the bar itself becomes 🎁 Open pack.
      Tap OR swipe up on either button fires it (see attachSwipe). */
   /* Swipe-up gesture, same rule as the sheet: deliberate upward swipe
@@ -1662,7 +1665,7 @@ function main() {
     packBtn.disabled = false;
     packBtn.style.display = '';
     document.body.classList.add('mf-packbtn-shown');
-    document.body.style.paddingBottom = 'calc(268px + env(safe-area-inset-bottom))';
+    document.body.style.paddingBottom = 'calc(288px + env(safe-area-inset-bottom))';
     return packBtn;
   }
   function hidePack() {
@@ -3413,22 +3416,22 @@ function main() {
     }
     const style = document.createElement('style');
     style.textContent = `
-      #mf-primary{position:fixed;z-index:99999;height:120px;
+      /* ONE shared geometry for every big-button state — Answer,
+         Open pack, Sell, Gift, Back, Log in: full-width, 120px,
+         same font/padding, so the button never changes size. */
+      #mf-primary,#mf-pack{position:fixed;z-index:99999;height:120px;
+        min-height:120px;max-height:120px;box-sizing:border-box;
         width:calc(100vw - 24px - env(safe-area-inset-left) - env(safe-area-inset-right));
         left:calc(12px + env(safe-area-inset-left));
         right:calc(12px + env(safe-area-inset-right));
-        bottom:calc(12px + env(safe-area-inset-bottom));
         font-size:28px;font-weight:700;border:0;border-radius:22px;padding:12px 16px;
-        background:#37c978;color:#06240f;box-shadow:0 6px 24px rgba(0,0,0,.5);
+        box-shadow:0 6px 24px rgba(0,0,0,.5);
         touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;
         will-change:transform}
-      #mf-pack{position:fixed;z-index:99999;width:calc(50vw - 18px);height:96px;
-        left:calc(12px + env(safe-area-inset-left));
-        bottom:calc(144px + env(safe-area-inset-bottom));
-        font-size:24px;font-weight:700;border:0;border-radius:22px;padding:12px 16px;
-        background:#e0a02b;color:#2b1a02;box-shadow:0 6px 24px rgba(0,0,0,.5);
-        touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;
-        will-change:transform}
+      #mf-primary{bottom:calc(12px + env(safe-area-inset-bottom));
+        background:#37c978;color:#06240f}
+      #mf-pack{bottom:calc(144px + env(safe-area-inset-bottom));
+        background:#e0a02b;color:#2b1a02}
       .mf-inlinesell-tag{display:block;font-size:14px;font-weight:700;opacity:.85;margin-top:2px}
       #mf-primary::after,#mf-pack::after{content:"tap or swipe ↑";display:block;margin-top:4px;
         font-size:15px;font-weight:600;opacity:.75}
@@ -3495,7 +3498,7 @@ function main() {
       body.mf-packmode #banner,body.mf-packmode #header,body.mf-packmode header,
       body.mf-packmode nav,body.mf-packmode .banner{display:none!important}
       body.mf-packmode{padding-bottom:calc(156px + env(safe-area-inset-bottom));background:#0b0e16}
-      body.mf-packbtn-shown{padding-bottom:calc(268px + env(safe-area-inset-bottom))}
+      body.mf-packbtn-shown{padding-bottom:calc(288px + env(safe-area-inset-bottom))}
       .mf-original-hidden{display:none!important}
       #mf-pack-panel{position:sticky;top:calc(6px + env(safe-area-inset-top));z-index:99990;
         margin:calc(8px + env(safe-area-inset-top)) 8px 12px;overflow:hidden;

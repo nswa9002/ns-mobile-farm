@@ -383,7 +383,7 @@ for (const frag of ['initPackProcessing', 'mfFaceDownControl', 'mf-pack-panel',
   'mfAssembleSellFields', '🗑 Junk', 'Sell @ ']) {
   assert(user.includes(frag), 'pack processing wiring: ' + frag);
 }
-assert(user.includes('@version      3.17.0'), 'userscript version bumped');
+assert(user.includes('@version      3.17.1'), 'userscript version bumped');
 
 /* bid badge labeling: NO automatic auction fetches (10/min rule).
    .deckcard-card-buyers is the pack-reveal badge community scripts read. */
@@ -483,7 +483,7 @@ console.log('test-queue.js: bid-badge assertions passed');
 console.log('test-queue.js: pack-processing assertions passed');
 
 /* ---- inline pack opening: toggle + literal real-button click ---- */
-assert(user.includes('@version      3.17.0'), 'userscript version bumped');
+assert(user.includes('@version      3.17.1'), 'userscript version bumped');
 /* no fetch-based opening left: no constructed open URL, no form copying,
    no retry ladder */
 for (const gone of ['mfInlineOpenUrl', 'mfPlainDeckUrl', 'mfExtractOpenPackAction',
@@ -795,13 +795,19 @@ console.log('test-queue.js: inline-confirm/removal assertions passed');
 for (const frag of ['mfJunkCard', "querySelector('.deckcard-junk-button')",
   'window.confirm = () => true', 'mf-junking', '🗑 Junked',
   'calc(156px + env(safe-area-inset-bottom))',
-  'calc(268px + env(safe-area-inset-bottom))',
-  'body.mf-packbtn-shown', 'height:120px', 'height:96px',
+  'calc(288px + env(safe-area-inset-bottom))',
+  'body.mf-packbtn-shown', 'height:120px',
+  /* Answer and Open pack share ONE geometry rule, so every big-button
+     state (Answer/Open pack/Sell/Gift/Back) is the same size */
+  '#mf-primary,#mf-pack{position:fixed;z-index:99999;height:120px;',
+  'min-height:120px;max-height:120px;box-sizing:border-box;',
   'bottom:calc(144px + env(safe-area-inset-bottom))',
   "mfNextCardState(card.state, state === 'sold' ? 'sell' : state)"]) {
   assert(user.includes(frag), 'wiring: ' + frag);
 }
 assert(!user.includes("Can't sell"), "can't-sell state gone");
+assert(!user.includes('height:96px') && !user.includes('calc(50vw'),
+  'pack button no longer smaller than Answer bar');
 assert.strictEqual(U.mfNextCardState('open', 'junk'), 'junked');
 assert.strictEqual(U.mfNextCardState('junked', 'keep'), 'junked', 'junked terminal');
 assert.strictEqual(U.mfPackSummary([
