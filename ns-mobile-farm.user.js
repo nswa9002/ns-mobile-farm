@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NS Mobile Farm
 // @namespace    mobilefarm.9003
-// @version      3.4.0
+// @version      3.5.0
 // @description  Touch companion for the Mobile Farm tap-through sheet: ONE huge fixed right-side button (tap or swipe up) drives everything in inline mode — Next, log in, answer, open pack, back to queue. Pack opening feels like a power-pack app: burst, cards dealt face-down one at a time, tap to flip (rarity glow); KEEP or SELL never locked — values read from the card before flipping — sell at max(MV, standing bid) — the Sell button itself becomes Confirm — + localid, disabled with no MV/bid. Only acts on URLs carrying mobilefarm=1. Never auto-clicks a restricted action — every login/answer/open/sell is your gesture (card flips are display-only).
 // @match        https://www.nationstates.net/*
 // @grant        GM_getValue
@@ -170,8 +170,12 @@ function mfBidBadge(cands) {
   }
   return { kind: 'unknown', amount: null, source: null };
 }
-/* Sell pricing (Jeremy's overhaul): sell at MV or standing bid,
-   whatever is higher. No MV and no bid badge -> cannot sell.
+/* Sell pricing: with a standing bid, sell at MV or bid, whatever is
+   higher. NO bid badge -> the button is Junk instead (v3.5.0, Jeremy:
+   "If the card has no bid the sell should junk the card") — even when
+   MV is present, and even with neither MV nor bid (replaces the old
+   can't-sell disabled state). Label always says Junk, one tap, no
+   confirm, so it is never a surprise.
    mv: number|null (from .deckcard-card-mv); badge: mfBidBadge result;
    freshBid: number|null|undefined from the Sell-tap auction fetch
    (undefined = not fetched yet; null = fetched, no bid anymore).
@@ -188,14 +192,15 @@ function mfSellPricing(mv, badge, freshBid) {
   } else if (badge && badge.kind === 'presence') {
     hasBid = true;
   }
-  const canSell = mvN != null || hasBid;
+  const canSell = hasBid;
+  const action = hasBid ? 'sell' : 'junk';
   let price = null, source = 'none';
   if (mvN != null && bidN != null) {
     price = Math.max(mvN, bidN);
     source = bidN >= mvN ? 'bid' : 'mv';
   } else if (bidN != null) { price = bidN; source = 'bid'; }
   else if (mvN != null) { price = mvN; source = 'mv'; }
-  const note = !canSell ? 'Can\'t sell — no MV/bid'
+  const note = !canSell ? 'No standing bid — junk it'
     : source === 'mv' && bidN != null
       ? 'Ask at MV (above the ' + mfFormatPrice(bidN) + ' bid) — may not match immediately'
       : source === 'mv' && freshBid === null
@@ -203,14 +208,16 @@ function mfSellPricing(mv, badge, freshBid) {
         : source === 'mv' ? 'Ask at MV — may not match immediately'
         : price == null ? 'Standing bid — price fetched on Sell tap'
         : 'Matches the standing bid';
-  return { canSell, price, source, mv: mvN, bid: bidN, hasBid, note,
-    label: !canSell ? "Can't sell — no MV/bid"
+  return { canSell, action, price, source, mv: mvN, bid: bidN, hasBid, note,
+    label: !canSell ? '🗑 Junk'
       : price != null ? 'Sell @ ' + mfFormatPrice(price) : 'Sell (has bid)' };
 }
 function mfSellButtonState(badge, hasAuctionUrl, mv) {
-  if (!hasAuctionUrl) return { label: 'No card link', enabled: false };
   const pr = mfSellPricing(mv, badge);
-  return { label: pr.label, enabled: pr.canSell, pricing: pr };
+  /* Junk needs no auction link — the page's ajax junk button does it. */
+  if (pr.action === 'junk') return { label: pr.label, enabled: true, action: 'junk', pricing: pr };
+  if (!hasAuctionUrl) return { label: 'No card link', enabled: false, action: 'sell', pricing: pr };
+  return { label: pr.label, enabled: true, action: 'sell', pricing: pr };
 }
 
 /* Highest standing bid from auction-page HTML: bid rows are
@@ -337,10 +344,11 @@ function mfParseCardLink(href) {
 
 /* Per-card processing state transitions. Terminal states never reopen. */
 function mfNextCardState(current, action) {
-  if (['sold', 'kept'].includes(current)) return current;
+  if (['sold', 'kept', 'junked'].includes(current)) return current;
   if (action === 'sell') return 'sold';
   if (action === 'placed') return 'placed';
   if (action === 'keep') return 'kept';
+  if (action === 'junk') return 'junked';
   if (action === 'pending') return 'pending';
   return current || 'open';
 }
@@ -564,6 +572,7 @@ function mfPackSummary(cards) {
   const sold = list.filter(c => c.state === 'sold');
   const placed = list.filter(c => c.state === 'placed');
   const pending = list.filter(c => c.state === 'pending');
+  const junked = list.filter(c => c.state === 'junked');
   const sum = (arr, f) => arr.reduce((a, c) => a + (f(c) || 0), 0);
   const soldTotal = sum(sold.concat(placed), c => c.sellPrice);
   const keptValue = sum(kept, c => c.value);
@@ -575,9 +584,10 @@ function mfPackSummary(cards) {
   const parts = ['Kept ' + kept.length];
   if (sold.length) parts.push('Sold ' + sold.length + ' for ' + mfFormatPrice(sum(sold, c => c.sellPrice)));
   if (placed.length) parts.push(placed.length + ' ask' + (placed.length === 1 ? '' : 's') + ' placed @ ' + mfFormatPrice(sum(placed, c => c.sellPrice)));
+  if (junked.length) parts.push('Junked ' + junked.length);
   if (pending.length) parts.push(pending.length + ' to verify');
   if (best) parts.push('Best: ' + best.name + ' (' + mfFormatPrice(best.value) + ')');
-  return { kept: kept.length, sold: sold.length, placed: placed.length,
+  return { kept: kept.length, sold: sold.length, placed: placed.length, junked: junked.length,
     pending: pending.length, soldTotal, keptValue, best,
     label: parts.join(' · ') };
 }
@@ -864,7 +874,7 @@ function main() {
   }
 
   /* Any other sheet-linked page (e.g. dilemmas list): keep issue links
-     carrying our params, proceed button bottom-right as always. */
+     carrying our params, proceed bar across the bottom as always. */
   document.querySelectorAll('a[href*="page=show_dilemma"]').forEach(carryParams);
   if (inlinePacks) hidePack();
   showPrimary('⬅ Back to queue', 'mf-back', backButton(returnUrl, itemId).fn);
@@ -1060,7 +1070,7 @@ function main() {
     panel.querySelector('.mf-pack-title').textContent = '🎁 Pack opened';
     panel.querySelector('.mf-pack-status').textContent =
       'Inline packs are off, so no processing — cards are in the deck. ' +
-      'Hit ⬅ Back to queue (bottom-right) to move right on.';
+      'Hit ⬅ Back to queue (bottom bar) to move right on.';
     showPrimary('⬅ Back to queue', 'mf-back', backButton(returnUrl, itemId).fn);
   }
 
@@ -1137,12 +1147,13 @@ function main() {
   }
 
   /* ==== SHARED BUTTON GEOMETRY — mirrored exactly in index.html ====
-     Primary (proceed): fixed right, width calc(50vw - 18px) (half the
-     screen), height 200px, right 12px+safe-area, bottom 16px+safe-area.
-     Pack: fixed mirror, left, same size (12px gap between them) —
-     NON-inline mode only. Inline mode is ONE button: the right button
-     itself becomes 🎁 Open pack, left stays empty.
-     Same spot/size on every screen so the thumb never moves.
+     Primary (proceed): FULL-WIDTH bar across the bottom (v3.5.0),
+     height 120px, left/right 12px+safe-area, bottom 12px+safe-area.
+     Body bottom padding reserves bar height + safe area so the bar
+     NEVER covers Keep/Sell (they sit above it, fully tappable).
+     Pack button (NON-inline only): half-width, stacked ABOVE the bar
+     so nothing overlaps; extra body padding while it shows.
+     Inline mode is ONE button: the bar itself becomes 🎁 Open pack.
      Tap OR swipe up on either button fires it (see attachSwipe). */
   /* Swipe-up gesture, same rule as the sheet: deliberate upward swipe
      (>=48px, mostly vertical, within 1.2s) fires the same action as a tap;
@@ -1197,7 +1208,7 @@ function main() {
     primaryBtn.textContent = label;
     primaryBtn.disabled = false;
     primaryBtn.style.display = '';
-    document.body.style.paddingBottom = '240px';
+    document.body.style.paddingBottom = 'calc(156px + env(safe-area-inset-bottom))';
     return primaryBtn;
   }
   function showPack(label, fn) {
@@ -1212,12 +1223,15 @@ function main() {
     packBtn.textContent = label;
     packBtn.disabled = false;
     packBtn.style.display = '';
-    document.body.style.paddingBottom = '240px';
+    document.body.classList.add('mf-packbtn-shown');
+    document.body.style.paddingBottom = 'calc(268px + env(safe-area-inset-bottom))';
     return packBtn;
   }
   function hidePack() {
     packFn = null; packLabel = '';
     if (packBtn) packBtn.style.display = 'none';
+    document.body.classList.remove('mf-packbtn-shown');
+    document.body.style.paddingBottom = 'calc(156px + env(safe-area-inset-bottom))';
   }
   /* Small top-left secondary (escape / try-open) — never a thumb button. */
   function showEscape(label, fn) {
@@ -1269,7 +1283,7 @@ function main() {
     const btns = document.querySelectorAll('button.button.big.icon.approve');
     btns.forEach(b => b.classList.add('mf-option'));
     /* Highlight the middle option, like the desktop CompactorRand setup.
-       The fixed bottom-right proceed button answers with that highlighted
+       The fixed bottom proceed bar answers with that highlighted
        option (your tap on it is the answer); every option also stays
        tappable in the list above if you want a different one. */
     const chosen = btns.length ? btns[Math.floor(btns.length / 2)] : null;
@@ -1293,8 +1307,9 @@ function main() {
      After a pack opens: burst, then cards dealt one at a time
      FACE-DOWN (cheapest first, best last). Tap flips (real flip
      control, display only) with rarity glow; then two options —
-     KEEP or SELL at max(MV, standing bid), disabled with no MV/bid
-     badge. Bid/MV labels read from DOM badges (no automatic
+     KEEP or SELL at max(MV, standing bid); NO bid badge -> the
+     button is 🗑 Junk (page ajax junk, one tap). Bid/MV labels read
+     from DOM badges (no automatic
      fetches); Sell tap fetches fresh bid+localid and that same
      button becomes ✓ Confirm @ max(MV, fresh bid) (Keep becomes
      ✕ Cancel); submit only on Confirm, processed card removed and
@@ -1414,12 +1429,12 @@ function main() {
     } else {
       titleEl.textContent = '🎁 Pack — keep or sell each card';
       mfUpdatePackTitle(cards, titleEl);
-      if (cards.length && cards.every(c => !mfSellPricing(c.info.mvNum, c.badge).canSell)) {
+      if (cards.length && cards.every(c => !mfSellPricing(c.info.mvNum, c.badge).hasBid)) {
         const seen = Array.from(new Set(cards.flatMap(c => c.info.badgeClasses)))
           .slice(0, 24);
-        statusEl.textContent = 'No MV/bid badge found on any card — Sell is ' +
-          'disabled. Card element classes seen: ' + (seen.join(', ') || '(none)') +
-          ' — screenshot this if a card actually has MV/a bid.';
+        statusEl.textContent = 'No bid badge found on any card — buttons read ' +
+          '🗑 Junk. Card element classes seen: ' + (seen.join(', ') || '(none)') +
+          ' — screenshot this if a card actually has a bid.';
       }
     }
   }
@@ -1554,7 +1569,7 @@ function main() {
     } else {
       titleEl.textContent = left
         ? '🎁 Pack — ' + left + ' card' + (left === 1 ? '' : 's') + ' to process'
-        : '🎁 Pack done — ⬅ Back to queue (bottom-right)';
+        : '🎁 Pack done — ⬅ Back to queue (bottom bar)';
     }
     const nextCtrl = !left && targetNation && !openingBusy
       ? findOpenPackControl() : null;
@@ -1658,7 +1673,7 @@ function main() {
   }
   /* One pair of buttons, in line (v3.4.0): Sell becomes
      "✓ Confirm @ price" in the exact same spot; Keep becomes
-     "✕ Cancel" beside it. No confirm box, no bottom-right borrow.
+     "✕ Cancel" beside it. No confirm box, no bottom-bar borrow.
      While confirming, this pair stays live and every other card
      locks (sequential rule). */
   function mfRenderSellButton(card) {
@@ -1677,10 +1692,11 @@ function main() {
     }
     card.sellBtn.classList.toggle('mf-confirming', confirming);
     card.keepBtn.classList.toggle('mf-canceling', confirming);
+    card.sellBtn.classList.toggle('mf-junking', !confirming && st.action === 'junk');
     card.sellBtn.classList.toggle('mf-nobid', !confirming && !st.enabled);
-    /* Only can't-sell (no MV/bid), another card's in-flight action,
-       submitting, or already-decided disables the pair; never
-       flip-locked (v3.3.0). */
+    /* Only another card's in-flight action, submitting, or
+       already-decided disables the pair; never flip-locked, and
+       no-bid Junk is always live (v3.5.0). */
     const pairLocked = card.state !== 'open' || card.submitting
       || (mfBusy && !confirming);
     card.sellBtn.disabled = pairLocked || (!confirming && !st.enabled);
@@ -1784,9 +1800,8 @@ function main() {
           const pr = mfSellPricing(card.info.mvNum, card.badge);
           stamps[k].textContent = card.confirm
             ? '✓ CONFIRM @ ' + mfFormatPrice(card.confirm.price)
-            : pr.canSell
-              ? (pr.price != null ? 'SELL @ ' + mfFormatPrice(pr.price) : 'SELL')
-              : "CAN'T SELL";
+            : pr.action === 'junk' ? '🗑 JUNK'
+              : (pr.price != null ? 'SELL @ ' + mfFormatPrice(pr.price) : 'SELL');
         }
         if (k === 'keep') {
           stamps[k].textContent = card.confirm ? '✕ CANCEL' : 'KEEP';
@@ -1829,10 +1844,17 @@ function main() {
       const dir = mfSwipeDirection(dx, dy, ms);
       const act = mfSwipeAction(dir);
       if (!act) { reset(); return; }
-      if (act === 'sell' && !mfSellPricing(card.info.mvNum, card.badge).canSell) {
-        statusEl.textContent = "Can't sell " + card.info.name + ' — no MV/bid. Keep it 💎';
-        mfVibrate(40);
-        reset(); return;
+      if (act === 'sell' && !card.confirm
+        && mfSellPricing(card.info.mvNum, card.badge).action === 'junk') {
+        /* No bid: swipe right junks (same as the 🗑 Junk button). */
+        el.style.transition = 'transform .3s ease, opacity .3s ease';
+        el.style.transform = 'translate(120vw,6vh) rotate(18deg)';
+        el.style.opacity = '0';
+        setStamps(0, 0);
+        await mfSleep(310);
+        el.style.transition = ''; el.style.transform = ''; el.style.opacity = '';
+        await mfJunkCard(card, cards, titleEl, statusEl);
+        return;
       }
       if (card.confirm) {
         /* Second swipe in line: → confirms, ← cancels. Card stays
@@ -1868,19 +1890,79 @@ function main() {
     });
   }
 
+
+  /* No-bid Junk (v3.5.0): one tap, no confirm — click the card's
+     real .deckcard-junk-button and let the page's own ajax junk do
+     it. window.confirm is suppressed for the duration and any DOM
+     confirmation is clicked through. Completion = container/junk
+     button removed or disabled, or card content changed; 4s with
+     no visible change = honest message, card stays, no auto-retry.
+     Sequential: busy-lock held until the ajax settles. */
+  async function mfJunkCard(card, cards, titleEl, statusEl) {
+    if (mfBusy || card.state !== 'open' || card.confirm) return false;
+    const junkBtn = card.container.querySelector('.deckcard-junk-button')
+      || card.info.junkBtn;
+    if (!junkBtn) {
+      statusEl.textContent = '⚠️ No junk button found on ' + card.info.name +
+        ' — Keep it, or junk it on the deck page.';
+      return false;
+    }
+    mfSetBusy(cards, true);
+    statusEl.textContent = '🗑 Junking ' + card.info.name + '…';
+    const before = {
+      cls: card.container.className || '',
+      text: (card.container.textContent || '').length,
+    };
+    const origConfirm = window.confirm;
+    window.confirm = () => true;
+    let done = false;
+    try {
+      junkBtn.click();
+      const deadline = Date.now() + 4000;
+      while (Date.now() < deadline) {
+        await mfSleep(120);
+        /* DOM confirmation dialog: click its confirm/junk/yes button. */
+        const dlgBtn = Array.from(document.querySelectorAll(
+          'button, input[type="submit"], input[type="button"]'))
+          .find(b => !b.closest('#mf-pack-panel, #mf-pack-cards')
+            && b.id !== 'mf-primary' && b.id !== 'mf-pack'
+            && b.offsetParent !== null
+            && /^(confirm|junk|yes|ok)\b/i.test((b.textContent || b.value || '').trim()));
+        if (dlgBtn) { dlgBtn.click(); continue; }
+        if (!document.contains(card.container)
+          || !document.contains(junkBtn) || junkBtn.disabled
+          || (card.container.className || '') !== before.cls
+          || (card.container.textContent || '').length !== before.text) {
+          done = true; break;
+        }
+      }
+    } catch (e) { /* fall through to no-change message */ }
+    window.confirm = origConfirm;
+    if (done) {
+      statusEl.textContent = '🗑 Junked ' + card.info.name + ' — next card ready.';
+      mfVibrate(20);
+      mfMarkCard(card, cards, titleEl, 'junked', 'Junked 🗑');
+      return true;
+    }
+    statusEl.textContent = '⚠️ Junk showed no change for ' + card.info.name +
+      ' — it may not have junked. Nothing auto-retried; tap 🗑 Junk again or Keep.';
+    mfSetBusy(cards, false);
+    return false;
+  }
+
   /* Sell tap = preparation only: fetch the auction page FRESH for the
      current bid + localid, price = max(MV, fresh bid), then the SAME
      button becomes ✓ Confirm @ price (Keep becomes ✕ Cancel).
-     No fresh bid but MV exists -> ask at MV (may not match). Neither
-     -> can't sell. Submit only on the Confirm tap, with that localid.
+     No bid badge -> 🗑 Junk instead (mfJunkCard). Fresh bid gone ->
+     button reverts to Junk. Submit only on Confirm, with that localid.
      Fetch failure reverts the button to plain Sell. */
   async function mfSellTap(card, cards, titleEl, statusEl) {
     if (card.confirm) return mfSubmitSellConfirm(card, cards, titleEl, statusEl);
-    if (mfBusy || card.state !== 'open' || !card.auctionUrl) return;
-    if (!mfSellPricing(card.info.mvNum, card.badge).canSell) {
-      statusEl.textContent = "Can't sell " + card.info.name + ' — no MV/bid.';
-      return;
+    if (mfBusy || card.state !== 'open') return;
+    if (mfSellPricing(card.info.mvNum, card.badge).action === 'junk') {
+      return mfJunkCard(card, cards, titleEl, statusEl);
     }
+    if (!card.auctionUrl) return;
     card.sellPhase = mfSellFlowTransition(card.sellPhase, 'sell');
     mfSetBusy(cards, true);
     statusEl.textContent = 'Fetching current bid + localid for ' + card.info.name + '…';
@@ -1904,10 +1986,12 @@ function main() {
     mfRenderSellButton(card);
     const pricing = mfSellPricing(card.info.mvNum, card.badge, freshBid);
     if (!pricing.canSell || pricing.price == null) {
-      statusEl.textContent = "Can't sell " + card.info.name +
-        ' — no MV and no standing bid anymore.';
+      /* Bid vanished since the badge: button is now 🗑 Junk. */
+      statusEl.textContent = 'Bid gone for ' + card.info.name +
+        ' — tap 🗑 Junk or Keep.';
       card.sellPhase = mfSellFlowTransition(card.sellPhase, 'fetch-failed');
       mfSetBusy(cards, false);
+      mfRenderSellButton(card);
       return;
     }
     if (!form || !form.localid) {
@@ -2038,7 +2122,7 @@ function main() {
 
     if (!password) {
       const note = document.createElement('p');
-      note.textContent = 'No password saved yet. Tap ⚙ Settings (bottom-right), enter your shared puppet password — it lives only on this phone — enter the same password in the sheet too, for its API queue — then come back.';
+      note.textContent = 'No password saved yet. Tap ⚙ Settings (top-right), enter your shared puppet password — it lives only on this phone — enter the same password in the sheet too, for its API queue — then come back.';
       wrap.appendChild(note);
       document.body.appendChild(wrap);
       showPrimary('⚙ Settings', 'mf-go', showSettings);
@@ -2061,7 +2145,7 @@ function main() {
     form.querySelector('[name=nation]').value = nation;
     form.querySelector('[name=password]').value = password;
 
-    /* The submit IS the fixed bottom-right proceed button — same spot as
+    /* The submit IS the fixed bottom proceed bar — same spot as
        Next/Answer/Back everywhere else. Your tap submits the login. */
     const submit = document.createElement('button');
     submit.type = 'submit';
@@ -2152,7 +2236,7 @@ function main() {
       '(sell at max of MV / standing bid; no MV/bid = can\'t sell). ' +
       'Off: all cards face-up in a grid with Keep/Sell buttons. ' +
       'The sheet Setup checkbox sends this preference and wins when present.</p>' +
-      '<p>Inline on: the big bottom-right button becomes 🎁 Open pack, clicks the page\'s own open-pack button, then you process the pack (flip, Keep/Sell). Inline off: bottom-left button opens the pack and that\'s it — no processing, right button moves you right on to the queue. ' +
+      '<p>Inline on: the big bottom bar becomes 🎁 Open pack, clicks the page\'s own open-pack button, then you process the pack (flip, Keep/Sell). Inline off: bottom-left button opens the pack and that\'s it — no processing, the bottom bar moves you right on to the queue. ' +
       'The sheet\'s Setup checkbox sends this preference with each link and wins when present.</p>' +
       '<button type="button" id="mf-set-save" class="mf-btn mf-go">Save</button>' +
       '<button type="button" id="mf-set-close" class="mf-btn">Close</button>' +
@@ -2187,19 +2271,23 @@ function main() {
   function injectStyles() {
     const style = document.createElement('style');
     style.textContent = `
-      #mf-primary{position:fixed;z-index:99999;width:calc(50vw - 18px);height:200px;
-        right:calc(12px + env(safe-area-inset-right));bottom:calc(16px + env(safe-area-inset-bottom));
-        font-size:28px;font-weight:700;border:0;border-radius:22px;padding:16px;
+      #mf-primary{position:fixed;z-index:99999;height:120px;
+        width:calc(100vw - 24px - env(safe-area-inset-left) - env(safe-area-inset-right));
+        left:calc(12px + env(safe-area-inset-left));
+        right:calc(12px + env(safe-area-inset-right));
+        bottom:calc(12px + env(safe-area-inset-bottom));
+        font-size:28px;font-weight:700;border:0;border-radius:22px;padding:12px 16px;
         background:#37c978;color:#06240f;box-shadow:0 6px 24px rgba(0,0,0,.5);
         touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;
         will-change:transform}
-      #mf-pack{position:fixed;z-index:99999;width:calc(50vw - 18px);height:200px;
-        left:calc(12px + env(safe-area-inset-left));bottom:calc(16px + env(safe-area-inset-bottom));
-        font-size:28px;font-weight:700;border:0;border-radius:22px;padding:16px;
+      #mf-pack{position:fixed;z-index:99999;width:calc(50vw - 18px);height:96px;
+        left:calc(12px + env(safe-area-inset-left));
+        bottom:calc(144px + env(safe-area-inset-bottom));
+        font-size:24px;font-weight:700;border:0;border-radius:22px;padding:12px 16px;
         background:#e0a02b;color:#2b1a02;box-shadow:0 6px 24px rgba(0,0,0,.5);
         touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;
         will-change:transform}
-      #mf-primary::after,#mf-pack::after{content:"tap or swipe ↑";display:block;margin-top:10px;
+      #mf-primary::after,#mf-pack::after{content:"tap or swipe ↑";display:block;margin-top:4px;
         font-size:15px;font-weight:600;opacity:.75}
       #mf-primary:active,#mf-pack:active{filter:brightness(1.25)}
       #mf-primary.mf-swiping,#mf-pack.mf-swiping{filter:brightness(1.3)}
@@ -2217,7 +2305,7 @@ function main() {
         right:calc(10px + env(safe-area-inset-right));width:52px;height:52px;font-size:24px;
         border:0;border-radius:14px;background:#2a3350;color:#f2f4fa}
       #mf-login{position:fixed;inset:0;z-index:99998;background:rgba(16,19,26,.97);color:#f2f4fa;
-        display:flex;flex-direction:column;justify-content:center;padding:24px 24px 240px;
+        display:flex;flex-direction:column;justify-content:center;padding:24px 24px calc(156px + env(safe-area-inset-bottom));
         font-family:-apple-system,system-ui,sans-serif}
       .mf-login-title{font-size:28px;font-weight:700;margin-bottom:20px;text-align:center}
       .mf-auto{display:block;text-align:center;margin:12px;color:#9aa4bd}
@@ -2227,7 +2315,7 @@ function main() {
       body.mf-compact > *:not(#dilemma):not(#main):not(.mf-escape):not(#mf-primary):not(#mf-pack):not(.mf-gear){display:none!important}
       body.mf-compact .dilemmapaper,body.mf-compact .smalltext{display:none!important}
       body.mf-compact ol{list-style:none;padding:0;margin:0}
-      body.mf-compact{padding-bottom:240px} body.mf-compact button.mf-option{display:block;width:100%;min-height:76px;font-size:20px;
+      body.mf-compact{padding-bottom:calc(156px + env(safe-area-inset-bottom))} body.mf-compact button.mf-option{display:block;width:100%;min-height:76px;font-size:20px;
         margin:12px 0;border-radius:16px;white-space:normal;text-align:left;padding:18px}
       body.mf-compact button.mf-chosen{outline:4px solid #37c978;font-weight:700}
       body.mf-compact button.mf-dismiss{opacity:.55;min-height:56px;width:100%;margin-top:24px;border-radius:12px}
@@ -2243,7 +2331,8 @@ function main() {
       /* pack processing: power-pack stage, chrome minimized */
       body.mf-packmode #banner,body.mf-packmode #header,body.mf-packmode header,
       body.mf-packmode nav,body.mf-packmode .banner{display:none!important}
-      body.mf-packmode{padding-bottom:240px;background:#0b0e16}
+      body.mf-packmode{padding-bottom:calc(156px + env(safe-area-inset-bottom));background:#0b0e16}
+      body.mf-packbtn-shown{padding-bottom:calc(268px + env(safe-area-inset-bottom))}
       .mf-original-hidden{display:none!important}
       #mf-pack-panel{position:sticky;top:calc(6px + env(safe-area-inset-top));z-index:99990;
         margin:calc(8px + env(safe-area-inset-top)) 8px 12px;overflow:hidden;
@@ -2280,7 +2369,7 @@ function main() {
       @keyframes mf-particle{0%{transform:translate(0,0) rotate(0);opacity:1}
         100%{transform:translate(var(--dx),var(--dy)) rotate(var(--rot));opacity:0}}
       #mf-pack-cards{display:grid;grid-template-columns:1fr;gap:14px;
-        margin:0 8px 16px;font-family:-apple-system,system-ui,sans-serif}
+        margin:0 8px 16px;padding-bottom:24px;font-family:-apple-system,system-ui,sans-serif}
       @media (min-width:640px){#mf-pack-cards{grid-template-columns:1fr 1fr}}
       .mf-card-wrap{--mf-rarity:#9aa4bd;background:linear-gradient(180deg,#1a2138,#141926);
         border-radius:18px;padding:12px;box-shadow:0 6px 24px rgba(0,0,0,.5);min-width:0}
@@ -2317,6 +2406,8 @@ function main() {
       .mf-card-actions button:active{filter:brightness(1.25)}
       .mf-card-actions button:disabled{opacity:.35;box-shadow:none}
       .mf-card-actions .mf-nobid{background:#2a3350;color:#9aa4bd}
+      .mf-card-actions .mf-junking{background:linear-gradient(180deg,#e05252,#b23a3a);
+        color:#fff;box-shadow:0 6px 20px rgba(224,82,82,.4)}
       .mf-card-done{opacity:.55}
       .mf-card-done .mf-card-slot{display:none}
       /* reveal deck: one card at a time, next peeking behind */

@@ -74,8 +74,9 @@ assert(du.includes('mobilefarm=1'));
 
 /* fixed-button geometry is identical in sheet and userscript */
 const user = fs.readFileSync(path.join(__dirname, 'ns-mobile-farm.user.js'), 'utf8');
-for (const frag of ['calc(50vw - 18px)', '200px', 'touch-action:none',
-  'calc(16px + env(safe-area-inset-bottom))',
+for (const frag of ['calc(100vw - 24px - env(safe-area-inset-left) - env(safe-area-inset-right))',
+  '120px', 'touch-action:none',
+  'calc(12px + env(safe-area-inset-bottom))',
   'calc(12px + env(safe-area-inset-right))',
   'calc(12px + env(safe-area-inset-left))']) {
   assert(html.includes(frag), 'sheet geometry: ' + frag);
@@ -379,10 +380,10 @@ assert.strictEqual(U.mfNextCardState('kept', 'sell'), 'kept');
 for (const frag of ['initPackProcessing', 'mfFaceDownControl', 'mf-pack-panel',
   '.deckcard-container', 'mfPackBurst', 'mfFlipTarget',
   'mfHighestBidFromHtml', 'mfExtractSellForm', '✓ Confirm @ ',
-  'mfAssembleSellFields', "Can't sell", 'Sell @ ']) {
+  'mfAssembleSellFields', '🗑 Junk', 'Sell @ ']) {
   assert(user.includes(frag), 'pack processing wiring: ' + frag);
 }
-assert(user.includes('@version      3.4.0'), 'userscript version bumped');
+assert(user.includes('@version      3.5.0'), 'userscript version bumped');
 
 /* bid badge labeling: NO automatic auction fetches (10/min rule).
    .deckcard-card-buyers is the pack-reveal badge community scripts read. */
@@ -407,7 +408,7 @@ assert.strictEqual(U.mfBidBadge(
 assert.strictEqual(U.mfBidBadge(
   [{ className: 'deckcard-junk-button', text: 'Junk bid' }]).kind, 'unknown',
   'junk button never counts as badge');
-/* sell pricing: max(MV, bid); neither -> cannot sell */
+/* sell pricing: max(MV, bid) with a bid; NO bid -> Junk (v3.5.0) */
 let pr = U.mfSellPricing(2.00, { kind: 'amount', amount: 1.20 });
 assert.strictEqual(pr.price, 2, 'MV higher wins');
 assert.strictEqual(pr.source, 'mv');
@@ -418,39 +419,48 @@ assert.strictEqual(pr.source, 'bid');
 pr = U.mfSellPricing(null, { kind: 'amount', amount: 1.20 });
 assert.strictEqual(pr.price, 1.20, 'bid only sells at bid');
 pr = U.mfSellPricing(0.50, { kind: 'unknown' });
-assert.strictEqual(pr.price, 0.50, 'MV only sells at MV');
-assert.strictEqual(pr.canSell, true);
+assert.strictEqual(pr.action, 'junk', 'MV but no bid -> Junk (latest instruction)');
+assert.strictEqual(pr.canSell, false);
+assert.strictEqual(pr.label, '🗑 Junk');
 pr = U.mfSellPricing(null, { kind: 'unknown' });
-assert.strictEqual(pr.canSell, false, 'no MV/bid badge cannot sell');
-assert.strictEqual(pr.label, "Can't sell — no MV/bid");
+assert.strictEqual(pr.action, 'junk', 'no MV/bid -> Junk, not disabled');
+assert.strictEqual(pr.label, '🗑 Junk');
 pr = U.mfSellPricing(0, { kind: 'none' });
-assert.strictEqual(pr.canSell, false, 'zero MV + no bid cannot sell');
+assert.strictEqual(pr.action, 'junk', 'zero MV + no bid -> Junk');
+pr = U.mfSellPricing(5.00, { kind: 'none' });
+assert.strictEqual(pr.action, 'junk', 'MV + explicit no-bid badge -> Junk');
 pr = U.mfSellPricing(null, { kind: 'presence' });
 assert.strictEqual(pr.canSell, true, 'presence badge can sell');
 assert.strictEqual(pr.price, null, 'price resolved by fresh fetch');
 pr = U.mfSellPricing(3.00, { kind: 'amount', amount: 9.99 }, null);
-assert.strictEqual(pr.price, 3, 'fresh fetch: bid gone, ask at MV');
+assert.strictEqual(pr.action, 'junk', 'fresh fetch: bid gone -> Junk even with MV');
 assert.strictEqual(pr.bid, null);
 pr = U.mfSellPricing(3.00, { kind: 'unknown' }, 4.50);
 assert.strictEqual(pr.price, 4.50, 'fresh bid above MV wins');
 pr = U.mfSellPricing(null, { kind: 'amount', amount: 1.20 }, null);
-assert.strictEqual(pr.canSell, false, 'bid gone + no MV cannot sell');
+assert.strictEqual(pr.action, 'junk', 'bid gone + no MV -> Junk');
 assert.strictEqual(U.mfSellButtonState({ kind: 'amount', amount: 1.2 }, true, 2).label, 'Sell @ 2.00');
-assert.strictEqual(U.mfSellButtonState({ kind: 'unknown' }, true, null).enabled, false);
-assert.strictEqual(U.mfSellButtonState({ kind: 'unknown' }, true, 0.5).label, 'Sell @ 0.50');
+assert.strictEqual(U.mfSellButtonState({ kind: 'unknown' }, true, null).label, '🗑 Junk');
+assert.strictEqual(U.mfSellButtonState({ kind: 'unknown' }, true, null).enabled, true,
+  'Junk never locked');
+assert.strictEqual(U.mfSellButtonState({ kind: 'unknown' }, true, 0.5).label, '🗑 Junk',
+  'MV + no bid -> Junk');
+assert.strictEqual(U.mfSellButtonState({ kind: 'unknown' }, false, null).label, '🗑 Junk',
+  'Junk needs no auction link');
 assert.strictEqual(U.mfSellButtonState({ kind: 'amount', amount: 1 }, false).label, 'No card link');
+assert.strictEqual(U.mfSellButtonState({ kind: 'presence' }, true, null).action, 'sell');
 /* no auto-fetch markers left in pack processing */
 for (const gone of ['Checking bid', 'Retry bid check',
   'Standing bids, fetched sequentially']) {
   assert(!user.includes(gone), 'automatic bid fetch removed: ' + gone);
 }
 assert(user.includes('deckcard-card-buyers'), 'badge selector wired');
-assert(user.includes('No MV/bid badge found on any card'), 'badge diagnostics note');
+assert(user.includes('No bid badge found on any card'), 'badge diagnostics note');
 console.log('test-queue.js: bid-badge assertions passed');
 console.log('test-queue.js: pack-processing assertions passed');
 
 /* ---- inline pack opening: toggle + literal real-button click ---- */
-assert(user.includes('@version      3.4.0'), 'userscript version bumped');
+assert(user.includes('@version      3.5.0'), 'userscript version bumped');
 /* no fetch-based opening left: no constructed open URL, no form copying,
    no retry ladder */
 for (const gone of ['mfInlineOpenUrl', 'mfPlainDeckUrl', 'mfExtractOpenPackAction',
@@ -660,9 +670,9 @@ for (const frag of ['mfInitRevealDeck', 'mfAttachCardSwipe', 'mfFlipCardUp',
   'mf-pack-dots', 'mf-pack-summary', 'mfSellPricing', 'mfSwipe']) {
   assert(user.includes(frag), 'reveal deck wiring: ' + frag);
 }
-for (const gone of ['mfJunkCard', 'mfGiftCard', 'mf-stamp-junk', 'mf-stamp-gift',
-  'mf-junk', 'mf-gift', 'pre-flip face-up']) {
-  assert(!user.includes(gone), 'junk/gift removed: ' + gone);
+for (const gone of ['mfGiftCard', 'mf-stamp-gift',
+  'mf-gift', 'pre-flip face-up']) {
+  assert(!user.includes(gone), 'gift removed (junk returned v3.5.0): ' + gone);
 }
 assert(html.includes('id="swipeDeck"'), 'sheet reveal toggle');
 assert(html.includes('Power-pack reveal'), 'sheet reveal copy');
@@ -702,8 +712,8 @@ for (const frag of ['mfFlipTarget', 'NEVER locked by flip state',
 /* Sell label/pricing available pre-flip from DOM badges */
 assert.strictEqual(U.mfSellButtonState(
   { kind: 'amount', amount: 1.23 }, true, 0.5).label, 'Sell @ 1.23');
-assert.strictEqual(U.mfSellButtonState(null, true, null).enabled, false,
-  "can't-sell is the only Sell disable besides busy/decided");
+assert.strictEqual(U.mfSellButtonState(null, true, null).enabled, true,
+  'no-bid Junk is never locked');
 console.log('test-queue.js: v3.3.0 never-locked assertions passed');
 
 /* ---- v3.4.0: confirm IS the Sell button; processed cards removed ---- */
@@ -755,3 +765,23 @@ for (const gone of ['mfShowSellConfirm', "overlay.id = 'mf-confirm'",
   assert(!user.includes(gone), 'separate confirm/leftover removed: ' + gone);
 }
 console.log('test-queue.js: v3.4.0 inline-confirm/removal assertions passed');
+
+/* ---- v3.5.0: full-width bottom bar + no-bid Junk ---- */
+for (const frag of ['mfJunkCard', "querySelector('.deckcard-junk-button')",
+  'window.confirm = () => true', 'mf-junking', '🗑 Junked',
+  'calc(156px + env(safe-area-inset-bottom))',
+  'calc(268px + env(safe-area-inset-bottom))',
+  'body.mf-packbtn-shown', 'height:120px', 'height:96px',
+  'bottom:calc(144px + env(safe-area-inset-bottom))',
+  "mfNextCardState(card.state, state === 'sold' ? 'sell' : state)"]) {
+  assert(user.includes(frag), 'v3.5.0 wiring: ' + frag);
+}
+assert(!user.includes("Can't sell"), "can't-sell state gone");
+assert.strictEqual(U.mfNextCardState('open', 'junk'), 'junked');
+assert.strictEqual(U.mfNextCardState('junked', 'keep'), 'junked', 'junked terminal');
+assert.strictEqual(U.mfPackSummary([
+  { state: 'junked', name: 'A', value: 0.01 },
+  { state: 'kept', name: 'B', value: 1 },
+]).junked, 1);
+assert(/Junked 1/.test(U.mfPackSummary([{ state: 'junked', name: 'A', value: 0 }]).label));
+console.log('test-queue.js: v3.5.0 bottom-bar/no-bid-junk assertions passed');

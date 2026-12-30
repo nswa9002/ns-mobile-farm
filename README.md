@@ -4,16 +4,17 @@ A mobile (iPhone Safari) version of the desktop gotIssues card-farming flow:
 query the API for every puppet's exact unanswered issues + unopened packs
 (like desktop gotIssues), streaming links into the queue as each puppet is
 queried — like Hare — so you tap through while the rest load.
-**The proceed button is always in the exact same spot** — huge (half the
-screen wide, 200px tall), fixed bottom-right, same size, on the sheet and on
-every NationStates page — so your thumb never moves. **Tap it, or swipe up
+**The proceed button is always in the exact same spot** — a full-width
+bar across the bottom (120px tall, v3.5.0), same size, on the sheet and on
+every NationStates page; page padding reserves its height so it never
+covers Keep/Sell. **Tap it, or swipe up
 on it** — either gesture fires it (a deliberate ≥48px upward swipe; the
 button follows your finger and lights up, and the click after a swipe is
 swallowed so it never fires twice). **In inline mode (default) that one
 button does everything in sequence** — Next → log in → answer → 🎁 Open
 pack → back to queue — same spot, same size, just keep pressing it; there
 is no bottom-left button to hunt for. (Inline off restores the old
-bottom-left pack button.) No Enter-spam, no Firefox containers.
+pack button stacked above the bar.) No Enter-spam, no Firefox containers.
 
 Two pieces:
 
@@ -29,7 +30,7 @@ Two pieces:
    The password is entered in **both** places: the sheet uses it for the
    API queue, the userscript uses its own copy for login switching. Each
    copy is stored only on this phone and sent only to nationstates.net.
-2. **Build queue** (big bottom-right button): queries `api.cgi`
+2. **Build queue** (big bottom bar): queries `api.cgi`
    `q=issues+packs` per puppet with `X-Password`, sequentially, ≥0.7s
    apart, honouring rate-limit headers (one 429 retry). **Links stream in
    as they become available** (Hare-style): each puppet's exact issues then
@@ -61,19 +62,19 @@ Two pieces:
      far and the big button shows "Building…" in its usual spot until the
      next links land. Reset/Clear cancels pending loading; building again
      replaces the old queue and build state.
-3. **Tap or swipe up on Next** (same bottom-right spot): opens the stop in the same tab.
+3. **Tap or swipe up on Next** (same bottom bar): opens the stop in the same tab.
    If you're logged in as the wrong puppet (or logged out), the userscript
-   puts **"👆 Log in as \<nation\>"** in that exact same bottom-right spot —
+   puts **"👆 Log in as \<nation\>"** in that exact same bottom bar —
    containerless switching, adapted from Kractero's Simple Card Switcher,
    with your tap replacing the Enter key.
 4. **Issues list:** tap an issue; on the dilemma page the options are listed
    above, middle highlighted (like CompactorRand), and the fixed
-   bottom-right **"▶ Answer (highlighted)"** answers with it — or tap a
+   bottom-bar **"▶ Answer (highlighted)"** answers with it — or tap a
    different option in the list. Dismiss stays reachable; "Skip" is top-left.
 5. **Packs: one button clicks the page's own open-pack button (v2.8.0,
    inline default on).** When a pack is available — a queue pack stop,
-   or a pack that just dropped after an issue — the big bottom-right
-   button itself becomes gold **🎁 Open pack**. The page's real
+   or a pack that just dropped after an issue — the big bottom bar
+   itself becomes gold **🎁 Open pack**. The page's real
    open-pack control — a `.button.lootboxbutton`, or (as on 9007's
    deck, v2.8.0) a plain **form reading "Open Pack"** whose submit
    gets clicked / which is submitted as-is — is outlined in gold and
@@ -124,43 +125,47 @@ Two pieces:
        standing bid, whichever is higher**, read from the badges
        already on the card (`.deckcard-card-mv` +
        `.deckcard-card-buyers`; **no automatic fetches**, script rules
-       cap automatic non-API requests at 10/minute). **No MV and no
-       bid badge → "Can't sell — no MV/bid"** (disabled; swipe-right
-       rubber-bands back). Tapping Sell does *not* sell yet: it
+       cap automatic non-API requests at 10/minute). **No bid badge
+       → the button is "🗑 Junk"** (v3.5.0 — even with MV present;
+       one tap, no confirm, clicks the card's real
+       `.deckcard-junk-button` so the page's ajax junk does it,
+       confirm suppressed/clicked through; swipe-right junks too).
+       Tapping Sell does *not* sell yet: it
        **re-fetches the auction page fresh** for the current bid and
        **`localid`**, and **that same Sell button becomes
        "✓ Confirm @ \<price\>"** in the exact same spot (v3.4.0) —
        **Keep becomes "✕ Cancel"** beside it, MV/bid breakdown on the
        card above the buttons; price = max(MV, fresh bid); if MV
-       is above the bid (or there's no bid) the breakdown says the ask
+       is above the bid the breakdown says the ask
        is at MV and **may not match immediately**. No confirm box, the
-       big bottom-right button is never borrowed. Only the second tap
+       big bottom bar is never borrowed. Only the second tap
        (Confirm, or swipe → again; ✕ Cancel / swipe ← reverts to
        plain Sell) submits, at exactly the confirmed price, with the
        just-fetched localid and a copy of the auction form's fields.
        Fetch failure or a rejected submit reverts the button to Sell.
        Errors/unclear results are reported, **never auto-retried**
        (unclear marks the card "verify", no double-sell risk).
-     Processing a card (Keep or confirmed Sell) **removes it from
+     Processing a card (Keep, Junk, or confirmed Sell) **removes it from
      the list immediately** — deck and grid alike — and the next
      card is ready to go, no extra taps. After the last card only:
-     a **summary** (kept X, sold Y for total,
+     a **summary** (kept X, junked J, sold Y for total,
      asks placed, best card), then **🎁 Open next pack** if another
      is waiting, else **⬅ Back to queue**. Toggle **"Power-pack
      reveal"** off in the sheet Setup or userscript ⚙ for the grid:
      all cards face-up, sorted by value, same **Keep / Sell** buttons
      under each card. (Real card elements, moved not cloned — a
-     scaled clone rendered black on the phone in v2.10.0. Junk/gift
-     were removed in the v3.0.0 overhaul: keep or sell only.)
+     scaled clone rendered black on the phone in v2.10.0. Gift was
+     removed in the v3.0.0 overhaul; Junk returned in v3.5.0 as the
+     no-bid button.)
      While a sell is in flight every other button is disabled
      (nothing simultaneous). A plain deck listing (no pack just
      opened) is left alone.
-6. **Result page:** if a pack dropped from an issue, the big bottom-right
-   button becomes **🎁 Open pack** and clicks the page's own open-pack
+6. **Result page:** if a pack dropped from an issue, the big bottom bar
+   becomes **🎁 Open pack** and clicks the page's own open-pack
    button — or **🎁 Go to deck** if that button isn't on the result page
-   (with inline off, the bottom-left button does the same job and right
-   stays back-to-queue). Hit Safari's Back
-   instead and the sheet's bottom-right button becomes "✓ Done — next", so
+   (with inline off, the pack button above the bar does the same job
+   and the bar stays back-to-queue). Hit Safari's Back
+   instead and the sheet's bottom bar becomes "✓ Done — next", so
    either path resumes.
 7. Progress, stats, the queue and any unfinished loading persist in
    localStorage — leave mid-queue or mid-build, come back later, pick up
@@ -170,12 +175,12 @@ Two pieces:
 
 | Button | Position | Size |
 |---|---|---|
-| The one button (Build/Next/Login/Answer/🎁 Open pack/Back) | fixed, `right: 12px + safe-area`, `bottom: 16px + safe-area` | `calc(50vw − 18px)` × `200px`, gold for Open pack |
-| Pack (inline OFF only, when one is available) | fixed mirror, `left: 12px + safe-area`, same bottom | same size, gold |
+| The one button (Build/Next/Login/Answer/🎁 Open pack/Back) | fixed full-width bar, `left/right: 12px + safe-area`, `bottom: 12px + safe-area` | `calc(100vw − 24px − safe areas)` × `120px`, gold for Open pack |
+| Pack (inline OFF only, when one is available) | fixed, stacked above the bar (`bottom: 144px + safe-area`), left | `calc(50vw − 18px)` × `96px`, gold |
 
 Secondary actions (Skip, Mark done, Reset, Setup, ⚙, dismiss) live elsewhere
 on screen and never move or mimic the two thumb buttons. Page content gets
-bottom padding so nothing hides behind the huge buttons. Both big buttons
+bottom padding (bar height + safe area; more while the pack button shows) so nothing hides behind the bar — Keep/Sell always sit above it. Both big buttons
 accept **tap or swipe up** (≥48px, mostly vertical, within 1.2s); disabled
 states ("Building…") ignore both, and a swipe suppresses its trailing click
 so an action can never fire twice.
@@ -252,7 +257,7 @@ so an action can never fire twice.
 4. **First run:** fill in Setup on the sheet (main nation, shared password,
    puppets), Save, Build queue. Tap Next; when the userscript asks, enter
    the same shared password in its ⚙ settings once. Then it's thumb
-   bottom-right, tap (or swipe up), tap, tap — the same button opens
+   on the bottom bar, tap (or swipe up), tap, tap — the same button opens
    packs too (inline mode — it clicks the page's own open-pack button).
 
 ## Known unknowns (not live-tested)
@@ -272,7 +277,7 @@ NationStates HTML. Things only a real run on your phone can confirm:
   button (`.button.lootboxbutton`, else the "Open Pack" form), outlined and scrolled into
   view so you can see it exists. First check: on a pack stop, is the
   real button outlined at screen center, and does pressing 🎁 Open pack
-  (bottom-right) open the pack? If the panel instead says no open-pack
+  (bottom bar) open the pack? If the panel instead says no open-pack
   button was found, send the copyable control list from the panel.
 - iOS Userscripts `GM_getValue`/`GM_setValue` support varies by version; the
   script codes defensively and falls back to localStorage either way.
@@ -298,7 +303,7 @@ none / unknown, no automatic fetches) / auction bid parsing /
 localid extraction / sell-form assembly / response classification /
 card done-states (fixture HTML), real-button pick priority
 (`.button.lootboxbutton` first, then the "Open Pack" form, literal click/submit, our own button never
-picked), inline preference resolution, sell pricing max(MV,bid) / can't-sell,
+picked), inline preference resolution, sell pricing max(MV,bid) / no-bid-junk,
 flip state machine, rarity tiers, reveal order, pack summary,
 one-button state machine sequence, no-button diagnostics (controls
 listed, no field values / marker query leaked), fetch-based opening

@@ -11,10 +11,11 @@
 <style>
   :root{--bg:#10131a;--card:#1b2030;--ink:#f2f4fa;--mut:#9aa4bd;--acc:#37c978;--acc2:#2b8fe0;--warn:#e0a02b;--bad:#e05252;
     /* ==== SHARED BUTTON GEOMETRY — mirrored exactly in ns-mobile-farm.user.js ====
-       Primary (proceed) button: fixed, right side, thumb zone. Pack button: fixed
-       mirror on the left. Same size/position on every screen, sheet and NS pages. */
-    --mf-btn-w:calc(50vw - 18px);--mf-btn-h:200px;
-    --mf-btn-bottom:calc(16px + env(safe-area-inset-bottom));
+       Primary (proceed): FULL-WIDTH bar across the bottom (v3.5.0), 120px tall;
+       body padding reserves its height so it never covers content/Keep/Sell. */
+    --mf-btn-w:calc(100vw - 24px - env(safe-area-inset-left) - env(safe-area-inset-right));
+    --mf-btn-h:120px;
+    --mf-btn-bottom:calc(12px + env(safe-area-inset-bottom));
     --mf-btn-right:calc(12px + env(safe-area-inset-right));
     --mf-btn-left:calc(12px + env(safe-area-inset-left));}
   *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
@@ -35,14 +36,14 @@
   .hidden{display:none!important}
   #log{white-space:pre-wrap;font-size:13px;color:var(--mut);max-height:180px;overflow:auto}
   .stats{display:flex;gap:8px;flex-wrap:wrap}.stats div{background:#121625;border-radius:10px;padding:8px 12px;font-size:14px}
-  /* THE primary button: always here, always this size. Right = proceed. */
+  /* THE primary button: full-width bottom bar, always here. Proceed. */
   #primary{position:fixed;z-index:99999;width:var(--mf-btn-w);height:var(--mf-btn-h);
-    right:var(--mf-btn-right);bottom:var(--mf-btn-bottom);
+    left:var(--mf-btn-left);right:var(--mf-btn-right);bottom:var(--mf-btn-bottom);
     font-size:28px;font-weight:700;border-radius:22px;background:var(--acc);color:#06240f;
-    padding:16px;box-shadow:0 6px 24px rgba(0,0,0,.5);
+    padding:12px 16px;box-shadow:0 6px 24px rgba(0,0,0,.5);
     touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;
     will-change:transform}
-  #primary::after{content:"tap or swipe ↑";display:block;margin-top:10px;
+  #primary::after{content:"tap or swipe ↑";display:block;margin-top:4px;
     font-size:15px;font-weight:600;opacity:.75}
   #primary.mf-swiping{filter:brightness(1.3)}
   #primary.blue{background:var(--acc2);color:#04182b}
@@ -63,7 +64,7 @@
   extension runs. Or just use a Safari bookmark/tab. The queue below still works either way;
   only the NationStates-side userscript is missing.</p>
 </div>
-<div class="sub">Tap-through card farming. The huge button bottom-right is always “proceed” — same spot on
+<div class="sub">Tap-through card farming. The huge bottom bar is always “proceed” — same spot on
 every screen, here and on NationStates. <b>Tap it, or swipe up on it</b> — either fires it.
 In inline mode that one button does everything in sequence — Next, log in, answer,
 <b>🎁 Open pack</b> when a pack is available, then back to queue. No second button to hunt for.
@@ -85,7 +86,7 @@ Every issue, pack and login is your own gesture — nothing fires on its own.</d
   <label style="display:flex;gap:10px;align-items:center;font-size:16px;color:var(--ink)">
     <input type="checkbox" id="inlinePacks" checked style="width:26px;height:26px">
     Open packs inline &amp; process — flip, then Keep or Sell</label>
-  <p class="small">On (default): when a pack is available the big bottom-right button itself
+  <p class="small">On (default): when a pack is available the big bottom bar itself
   becomes <b>🎁 Open pack</b> — press it and it literally clicks the page's own open-pack button
   (outlined on screen so you can see it; <b>🎁 Go to deck</b> first if that button isn't on the
   current page), then the power-pack reveal, then the same button is back-to-queue. No bottom-left
@@ -99,7 +100,7 @@ Every issue, pack and login is your own gesture — nothing fires on its own.</d
   <p class="small">On (default): opening a pack feels like a power-pack app — burst, cards dealt
   <b>face-down one at a time</b> (cheapest first, best last), <b>tap to flip</b> with rarity glow,
   then two options: <b>💎 Keep</b> or <b>Sell</b> at <b>MV or the standing bid, whichever is
-  higher</b> (the same Sell button becomes ✓ Confirm @ price; no MV/bid badge = can't sell; processed cards leave the list, next ready right away). Swipe left keep / right sell, or
+  higher</b> (the same Sell button becomes ✓ Confirm @ price; no bid badge = 🗑 Junk button; processed cards leave the list, next ready right away). Swipe left keep / right sell-or-junk, or
   use the buttons. Progress dots + running total, summary at the end. Off: all cards face-up in a
   grid with Keep/Sell buttons. Sent with every queue link (<code>mfSwipe</code>); the userscript ⚙
   has the same toggle, this sheet setting wins.</p>
@@ -107,7 +108,7 @@ Every issue, pack and login is your own gesture — nothing fires on its own.</d
     <button id="save">Save setup</button>
     <button id="clear">Clear all data</button>
   </div>
-  <p class="small">The big bottom-right button builds the full API queue like Hare: links appear
+  <p class="small">The big bottom bar builds the full API queue like Hare: links appear
   as each puppet is queried, so you can start tapping as soon as the first puppet lands while the
   rest keep loading. Leaving for NationStates pauses loading; coming back resumes it automatically.
   If Safari blocks the API call (CORS), it falls back to links-only stops for the remaining
@@ -133,7 +134,7 @@ Every issue, pack and login is your own gesture — nothing fires on its own.</d
   <div id="buildNote" class="small warn"></div>
   <div class="stats" id="stats" style="margin:10px 0"></div>
   <div id="pendingBox" class="hidden">
-    <p class="warn">You left for the item below. If you finished it, the big bottom-right button marks it
+    <p class="warn">You left for the item below. If you finished it, the big bottom bar marks it
     done and moves on. If not, reopen it:</p>
     <button id="pendingAgain" style="width:100%">Not yet — reopen</button>
   </div>
@@ -144,7 +145,7 @@ Every issue, pack and login is your own gesture — nothing fires on its own.</d
     <button id="resetQueue">Reset queue</button>
   </div>
   <p class="small">Links stream in as puppets are queried — start tapping right away; loading
-  resumes automatically whenever you return to this page. The big bottom-right button opens the
+  resumes automatically whenever you return to this page. The big bottom bar opens the
   item in this same tab. On NationStates the
   companion userscript puts login / answer / 🎁 Open pack / back-to-queue in that exact same
   spot — one button, in sequence (inline mode). Queue progress is saved on this phone, so
