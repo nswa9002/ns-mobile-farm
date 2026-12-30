@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NS Mobile Farm
 // @namespace    mobilefarm.9003
-// @version      3.0.0
+// @version      3.1.0
 // @description  Touch companion for the Mobile Farm tap-through sheet: ONE huge fixed right-side button (tap or swipe up) drives everything in inline mode — Next, log in, answer, open pack, back to queue. Pack opening feels like a power-pack app: burst, cards dealt face-down one at a time, tap to flip (rarity glow), then KEEP or SELL — sell at max(MV, standing bid) with price confirm + localid, disabled with no MV/bid. Only acts on URLs carrying mobilefarm=1. Never auto-clicks a restricted action — every login/answer/open/sell is your gesture (card flips are display-only).
 // @match        https://www.nationstates.net/*
 // @grant        GM_getValue
@@ -607,6 +607,16 @@ function mfSwipeDirection(dx, dy, ms) {
 function mfSwipeAction(dir) {
   return { left: 'keep', right: 'sell' }[dir] || null;
 }
+/* Tap vs swipe: a flip tap is small movement, short duration. Anything
+   bigger is a swipe/drag and must NOT flip (v3.1.0: tap-to-flip fix). */
+const MF_TAP_MAX_PX = 24, MF_TAP_MAX_MS = 600;
+function mfIsTap(dx, dy, ms) {
+  return Math.max(Math.abs(dx || 0), Math.abs(dy || 0)) <= MF_TAP_MAX_PX
+    && (ms == null || ms <= MF_TAP_MAX_MS);
+}
+/* Inline OFF = open the pack and move right on: never process.
+   Processing (flip deck / Keep-Sell) only ever runs inline. */
+function mfShouldProcessPack(inlinePacks) { return !!inlinePacks; }
 /* Next open card index in the deck after `from` (wraps not allowed:
    processed cards never come back). -1 when the pack is done. */
 function mfDeckNextIndex(states, from) {
@@ -635,7 +645,7 @@ if (typeof module !== 'undefined' && module.exports) {
     mfLooksLikeLogin,
     mfCardValue, mfSortCardsByValue, mfPickCardName,
     mfRarityTier, mfFlipTransition, mfPackSummary, mfSortCardsForReveal,
-    MF_CARD_SWIPE_PX, mfSwipeDirection, mfSwipeAction,
+    MF_CARD_SWIPE_PX, mfSwipeDirection, mfSwipeAction, mfIsTap, mfShouldProcessPack,
     mfDeckNextIndex, mfDeckProgress,
   };
 }
@@ -689,6 +699,12 @@ function main() {
      guaranteed a pack, so the one button offers Open immediately. */
   const mfkind = params.get('mfkind') || safeLs('mf_kind') || '';
   try { if (params.get('mfkind')) localStorage.setItem('mf_kind', mfkind); } catch (e) {}
+  /* Did we just open a pack and land here? (pending flag set by the
+     open press, or the open URL itself). Inline OFF uses this to
+     open-and-move-on instead of processing (v3.1.0). */
+  let openPending = false;
+  try { openPending = !!sessionStorage.getItem('mf_open_pending'); } catch (e) {}
+  const justOpenedPack = openPending || /open_loot_box/.test(location.href);
 
   injectStyles();
   disableOtherSubmitsLater();
@@ -739,6 +755,10 @@ function main() {
        open-pack button, right is always back to queue. */
     const packLikely = mfkind === 'pack' || !!openPack
       || mfDeckIndicatesPacks(document.body && document.body.textContent);
+    if (!mfShouldProcessPack(inlinePacks) && justOpenedPack) {
+      /* Inline OFF: pack opened, do NOT process — move right on. */
+      showOpenedMoveOn(); showGear(); return;
+    }
     if (inlinePacks && targetNation) {
       hidePack();
       if (openPack) {
@@ -764,10 +784,8 @@ function main() {
       showPrimary('⬅ Back to queue', 'mf-back', backButton(returnUrl, itemId).fn);
     }
     showGear();
-    /* Pack processing: pre-flip + compact junk/sell rows, when this deck
-       page is showing a freshly opened pack (landing here after the
-       real button navigated, or a reload after opening). */
-    initPackProcessing();
+    /* Pack processing only inline; inline OFF opens and moves on. */
+    if (mfShouldProcessPack(inlinePacks)) initPackProcessing();
     return;
   }
 
@@ -805,9 +823,7 @@ function main() {
       showPrimary('⬅ Back to queue', 'mf-back', backButton(returnUrl, itemId).fn);
     }
     showGear();
-    /* Landed here from a real-button click that navigated and revealed
-       cards? Then pack processing takes over. */
-    initPackProcessing();
+    if (mfShouldProcessPack(inlinePacks)) initPackProcessing();
     return;
   }
 
@@ -971,7 +987,8 @@ function main() {
       if (found.length && (nowCount > before || /open_loot_box/.test(location.href)
         || found.some(el => el.closest('[class*="loot"], [class*="pack"], [class*="newcard"]')))) {
         openingBusy = false;
-        await initPackProcessing(found);
+        if (mfShouldProcessPack(inlinePacks)) await initPackProcessing(found);
+        else showOpenedMoveOn(); /* inline OFF: opened, move right on */
         return;
       }
     }
@@ -996,6 +1013,19 @@ function main() {
       packBtn.disabled = false;
       packBtn.textContent = '🎁 Open pack';
     }
+  }
+
+  /* Inline OFF after opening: no flip deck, no Keep/Sell — cards stay
+     in the deck, right button is immediately Back to queue. */
+  function showOpenedMoveOn() {
+    try { sessionStorage.removeItem('mf_open_pending'); } catch (e) {}
+    hidePack(); hideEscape();
+    const panel = ensurePackPanel();
+    panel.querySelector('.mf-pack-title').textContent = '🎁 Pack opened';
+    panel.querySelector('.mf-pack-status').textContent =
+      'Inline packs are off, so no processing — cards are in the deck. ' +
+      'Hit ⬅ Back to queue (bottom-right) to move right on.';
+    showPrimary('⬅ Back to queue', 'mf-back', backButton(returnUrl, itemId).fn);
   }
 
   /* No real open-pack button on this page: plain message + the list of
@@ -1646,14 +1676,48 @@ function main() {
   /* Flip the current card: click the page's real flip control
      (display only), animate, re-read badge/MV (they may only appear
      after the flip), celebrate by rarity, unlock Keep/Sell. */
+  /* Force-reveal a card face ourselves when the page's flip control
+     is missing or its click changed nothing (v3.1.0 tap-to-flip fix:
+     overlay lifted but card stayed face-down = "flip doesn't work").
+     Strip face-down classes, unhide the face, drop our card-back. */
+  function mfForceRevealCard(card) {
+    const nodes = [card.container,
+      ...card.container.querySelectorAll('*')];
+    for (const n of nodes) {
+      if (!n.classList) continue;
+      [...n.classList].forEach(c => {
+        if (/(facedown|face-down|unflipped|cardback|card-back|flipped-down)/i.test(c)
+          && !/^mf-/.test(c)) n.classList.remove(c);
+      });
+      if (n.style) {
+        if (n.style.transform && /rotateY\(1[89]0/.test(n.style.transform)) n.style.transform = '';
+        if (n.style.visibility === 'hidden') n.style.visibility = 'visible';
+        if (n.style.opacity === '0') n.style.opacity = '';
+      }
+    }
+    const back = card.row.querySelector('.mf-card-back');
+    if (back) back.remove();
+  }
   function mfFlipCardUp(card, titleEl, statusEl) {
     if (card.flipState !== 'facedown' || mfBusy) return;
     card.flipState = mfFlipTransition(card.flipState, 'flip');
     card.row.classList.add('mf-flipping');
     mfVibrate(20);
     const control = mfFaceDownControl(card.container);
+    const classesSeen = [...new Set(
+      [...card.container.querySelectorAll('*')].flatMap(n =>
+        String(n.className || '').split(/\s+/)).filter(Boolean))].slice(0, 20);
     if (control) { try { control.click(); } catch (e) { /* display only */ } }
     setTimeout(() => {
+      /* Did the real flip take? If a face-down control is still there
+         (or there never was one), reveal it ourselves. */
+      const stillDown = !control || !!mfFaceDownControl(card.container);
+      if (stillDown) {
+        mfForceRevealCard(card);
+        if (!control && statusEl) statusEl.textContent =
+          'No flip control found on this card — revealed it directly. ' +
+          'Card classes seen: ' + (classesSeen.join(', ') || '(none)');
+      }
       card.flipState = mfFlipTransition(card.flipState, 'revealed');
       card.row.classList.remove('mf-flipping');
       card.row.classList.add('mf-faceup');
@@ -1674,7 +1738,7 @@ function main() {
         if (statusEl) statusEl.textContent =
           (tier.label ? tier.label + '! ' : '') + fresh.name +
           (fresh.value.value != null ? ' — ' + mfFormatPrice(fresh.value.value) : '');
-      } else if (statusEl) statusEl.textContent = '';
+      } else if (statusEl && control) statusEl.textContent = ''; /* keep flip diagnostics */
       if (titleEl) mfUpdatePackTitle(mfDeckCards, titleEl);
     }, 380);
   }
@@ -1723,7 +1787,11 @@ function main() {
       const dx = e.clientX - start.x, dy = e.clientY - start.y, ms = Date.now() - start.t;
       start = null;
       if (mfBusy || card.state !== 'open') { reset(); return; }
-      if (card.flipState === 'facedown') { mfFlipCardUp(card, titleEl, statusEl); return; }
+      if (card.flipState === 'facedown') {
+        if (mfIsTap(dx, dy, ms)) mfFlipCardUp(card, titleEl, statusEl);
+        else reset(); /* a swipe/drag on a face-down card is not a flip tap */
+        return;
+      }
       if (card.flipState !== 'faceup') { reset(); return; }
       const dir = mfSwipeDirection(dx, dy, ms);
       const act = mfSwipeAction(dir);
@@ -1747,6 +1815,14 @@ function main() {
       await mfSellTap(card, cards, titleEl, statusEl);
     });
     el.addEventListener('pointercancel', () => { start = null; reset(); });
+    /* Click fallback: if pointer events get swallowed (iOS Safari /
+       pointer capture), a plain click on the face-down card still
+       flips it. flipState guards against double-firing. */
+    el.addEventListener('click', (e) => {
+      if (e.target.closest('.mf-card-actions button')) return;
+      if (card.flipState === 'facedown' && card.state === 'open'
+        && card.deckIndex === mfDeckIdx) mfFlipCardUp(card, titleEl, statusEl);
+    });
   }
 
   /* Sell tap = preparation only: fetch the auction page FRESH for the
@@ -2018,15 +2094,15 @@ function main() {
       '<textarea id="mf-set-over" rows="4" autocapitalize="none"></textarea></label>' +
       '<label style="display:flex;gap:10px;align-items:center;font-size:16px;color:#f2f4fa">' +
       '<input type="checkbox" id="mf-set-inline" style="width:26px;height:26px"> ' +
-      'Open packs inline — one button clicks the page\'s open-pack button</label>' +
+      'Open packs inline & process — flip, then Keep or Sell</label>' +
       '<label style="display:flex;gap:10px;align-items:center;font-size:16px;color:#f2f4fa">' +
       '<input type="checkbox" id="mf-set-swipe" style="width:26px;height:26px"> ' +
-      'Swipe deck — one card at a time (left junk, up gift to main, right sell)</label>' +
+      'Power-pack reveal — flip each card, then Keep or Sell</label>' +
       '<p>On (default): cards dealt face-down one at a time, tap to flip, then Keep or Sell ' +
       '(sell at max of MV / standing bid; no MV/bid = can\'t sell). ' +
       'Off: all cards face-up in a grid with Keep/Sell buttons. ' +
       'The sheet Setup checkbox sends this preference and wins when present.</p>' +
-      '<p>On: the big bottom-right button becomes 🎁 Open pack and literally clicks the page\'s own open-pack button (🎁 Go to deck first if that button is not on the current page) — no bottom-left button. Off = old route: bottom-left pack button clicks the deck page\'s open-pack button. ' +
+      '<p>Inline on: the big bottom-right button becomes 🎁 Open pack, clicks the page\'s own open-pack button, then you process the pack (flip, Keep/Sell). Inline off: bottom-left button opens the pack and that\'s it — no processing, right button moves you right on to the queue. ' +
       'The sheet\'s Setup checkbox sends this preference with each link and wins when present.</p>' +
       '<button type="button" id="mf-set-save" class="mf-btn mf-go">Save</button>' +
       '<button type="button" id="mf-set-close" class="mf-btn">Close</button>' +

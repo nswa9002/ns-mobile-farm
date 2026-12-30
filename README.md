@@ -96,20 +96,26 @@ Two pieces:
    form action path + method and submit values, but never hidden
    field values or marker URLs) instead
      of guessing. Screenshot/copy that and send it over.
-   - **Option to not open inline:** uncheck **"Open packs inline"** in
-     the sheet's Setup (sent with every queue link as `mfInline`, wins
-     when present) or in the userscript's ⚙ settings. Off = previous
-     behavior: the bottom-left pack button clicks the deck page's
-     open-pack button (a dropped pack's left button reads
-     **🎁 Pack — go to deck** when the button isn't on that page);
-     right stays back-to-queue.
+   - **Option to not open inline (v3.1.0):** uncheck **"Open packs
+     inline & process"** in the sheet's Setup (sent with every queue
+     link as `mfInline`, wins when present) or in the userscript's ⚙
+     settings. Off = the bottom-left pack button clicks the deck
+     page's open-pack button (a dropped pack's left button reads
+     **🎁 Pack — go to deck** when the button isn't on that page) and
+     that's it — **no processing**: no flip deck, no Keep/Sell, cards
+     stay in the deck, and the right button is immediately
+     **⬅ Back to queue** so you move right on.
    - **Pack processing — power-pack reveal (v3.0.0, default):** opening
      a pack feels like a power-pack app. A **burst** ("PACK OPENED",
      particles, haptics), then cards are **dealt one at a time
      face-down** — cheapest first, best card last — next card peeking
      behind, progress dots + "Card 2/5" + a running kept/sold total.
-     **Tap the card to flip it** (the page's real flip control is
-     clicked, display only) with a 3D flip, holo shine sweep, and a
+     **Tap the card to flip it** (v3.1.0: tap anywhere on the
+     face-down card — small movement, short press; a swipe/drag
+     doesn't flip. The page's real flip control is clicked, display
+     only, and if it's missing or its click changes nothing the
+     card is force-revealed directly, with the card's classes shown
+     in the status line for diagnosis) with a 3D flip, holo shine sweep, and a
      **rarity-colored glow + confetti** on bigger pulls (rare and up;
      legendary/epic get the full celebration). Then exactly **two
      options**:

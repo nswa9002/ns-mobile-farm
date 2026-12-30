@@ -382,7 +382,7 @@ for (const frag of ['initPackProcessing', 'mfFaceDownControl', 'mf-pack-panel',
   'mfAssembleSellFields', "Can't sell", 'Sell @ ']) {
   assert(user.includes(frag), 'pack processing wiring: ' + frag);
 }
-assert(user.includes('@version      3.0.0'), 'userscript version bumped');
+assert(user.includes('@version      3.1.0'), 'userscript version bumped');
 
 /* bid badge labeling: NO automatic auction fetches (10/min rule).
    .deckcard-card-buyers is the pack-reveal badge community scripts read. */
@@ -450,7 +450,7 @@ console.log('test-queue.js: bid-badge assertions passed');
 console.log('test-queue.js: pack-processing assertions passed');
 
 /* ---- inline pack opening: toggle + literal real-button click ---- */
-assert(user.includes('@version      3.0.0'), 'userscript version bumped for inline packs');
+assert(user.includes('@version      3.1.0'), 'userscript version bumped');
 /* no fetch-based opening left: no constructed open URL, no form copying,
    no retry ladder */
 for (const gone of ['mfInlineOpenUrl', 'mfPlainDeckUrl', 'mfExtractOpenPackAction',
@@ -471,6 +471,7 @@ assert(H.itemUrl(apiItems[2], '9005', 'https://example.com/farm/').includes('mfI
   'inline defaults on in sheet links');
 assert(html.includes('id="inlinePacks"'), 'sheet setup checkbox');
 assert(html.includes('Open packs inline'), 'sheet toggle copy');
+assert(html.includes('no processing'), 'sheet inline-off copy');
 /* fetched-pack parse sanity + login detection */
 const packFixture = '<div class="lootbox"><div class="deckcard-container">a</div>' +
   '<div class="deckcard-container">b</div></div>';
@@ -665,3 +666,23 @@ for (const gone of ['mfJunkCard', 'mfGiftCard', 'mf-stamp-junk', 'mf-stamp-gift'
 assert(html.includes('id="swipeDeck"'), 'sheet reveal toggle');
 assert(html.includes('Power-pack reveal'), 'sheet reveal copy');
 console.log('test-queue.js: power-pack reveal assertions passed');
+
+/* ---- v3.1.0: tap-to-flip fix + inline-off open-and-move-on ---- */
+assert.strictEqual(U.mfIsTap(0, 0, 120), true, 'plain tap flips');
+assert.strictEqual(U.mfIsTap(20, -18, 400), true, 'small movement still a tap');
+assert.strictEqual(U.mfIsTap(90, 0, 300), false, 'swipe is not a flip tap');
+assert.strictEqual(U.mfIsTap(0, -90, 300), false, 'vertical drag is not a tap');
+assert.strictEqual(U.mfIsTap(2, 2, 900), false, 'long press is not a tap');
+assert.strictEqual(U.mfShouldProcessPack(true), true, 'inline processes');
+assert.strictEqual(U.mfShouldProcessPack(false), false, 'inline off never processes');
+for (const frag of ['mfForceRevealCard', 'mfIsTap(dx, dy, ms)',
+  'No flip control found on this card', 'Card classes seen',
+  'showOpenedMoveOn', 'justOpenedPack', 'mfShouldProcessPack(inlinePacks)',
+  'no processing — cards are in the deck',
+  'Open packs inline & process']) {
+  assert(user.includes(frag), 'v3.1.0 wiring: ' + frag);
+}
+assert((user.match(/initPackProcessing\(\)/g) || []).length >= 2
+  && !user.includes('    initPackProcessing();\n    return;'),
+  'processing gated on inline in both branches');
+console.log('test-queue.js: v3.1.0 flip/inline-off assertions passed');
