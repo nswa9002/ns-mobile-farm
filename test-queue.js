@@ -383,7 +383,7 @@ for (const frag of ['initPackProcessing', 'mfFaceDownControl', 'mf-pack-panel',
   'mfAssembleSellFields', 'Junk', 'Sell @ ']) {
   assert(user.includes(frag), 'pack processing wiring: ' + frag);
 }
-assert(user.includes('@version      3.24.0'), 'userscript version bumped');
+assert(user.includes('@version      3.25.0'), 'userscript version bumped');
 
 /* bid badge labeling: NO automatic auction fetches (10/min rule).
    .deckcard-card-buyers is the pack-reveal badge community scripts read. */
@@ -483,7 +483,7 @@ console.log('test-queue.js: bid-badge assertions passed');
 console.log('test-queue.js: pack-processing assertions passed');
 
 /* ---- inline pack opening: toggle + literal real-button click ---- */
-assert(user.includes('@version      3.24.0'), 'userscript version bumped');
+assert(user.includes('@version      3.25.0'), 'userscript version bumped');
 /* no fetch-based opening left: no constructed open URL, no form copying,
    no retry ladder */
 for (const gone of ['mfInlineOpenUrl', 'mfPlainDeckUrl', 'mfExtractOpenPackAction',
@@ -808,7 +808,7 @@ for (const frag of ['mfJunkCard', "querySelector('.deckcard-junk-button')",
   /* dilemma template-overall=none has no viewport meta -> iOS scales
      the page down and the bar looks smaller; force device-width */
   "meta.setAttribute('content',",
-  "'width=device-width, initial-scale=1, viewport-fit=cover'",
+  "maximum-scale=1",
   'primary button: ', 'pb.offsetWidth', 'pb.offsetHeight',
   'viewport meta: ', 'window.visualViewport',
   'document.documentElement.appendChild(primaryBtn)',
@@ -1602,8 +1602,8 @@ console.log('test-queue.js: compact settings assertions passed');
 /* ---- tap stats session + overall (v3.20.0) ---- */
 {
   const U10 = require(path.join(__dirname, 'ns-mobile-farm.user.js'));
-  assert(user.includes('@version      3.24.0'), 'userscript version bumped');
-  assert(html.includes('sheet v3.24.0'), 'sheet version bumped');
+  assert(user.includes('@version      3.25.0'), 'userscript version bumped');
+  assert(html.includes('sheet v3.25.0'), 'sheet version bumped');
   assert.deepStrictEqual(H.MF_TAP_ACTIONS, U10.MF_TAP_ACTIONS);
   assert.deepStrictEqual(H.MF_TAP_ACTIONS,
     ['login','answer','openPack','sellFetch','sellConfirm','gift','junk',
@@ -1813,10 +1813,10 @@ console.log('test-queue.js: compact settings assertions passed');
 }
 
 
-/* ---- dark mode + minimal pack view (v3.24.0) ---- */
+/* ---- dark mode + minimal pack view (v3.25.0) ---- */
 {
   for (const frag of ['--bg:#0e1626','--card:#16233c','--ink:#f2e9d0','--gold-soft:#c9a227',
-    'color-scheme:dark',"font-family:Georgia,'Times New Roman',serif",'sheet v3.24.0'])
+    'color-scheme:dark',"font-family:Georgia,'Times New Roman',serif",'sheet v3.25.0'])
     assert(html.includes(frag), 'sheet dark theme: ' + frag);
   for (const frag of ['background:#24365e;color:#f2e9d0','border:2px solid #c9a227!important',
     "font-family:Georgia,'Times New Roman',serif",'height:120px!important',
@@ -1827,7 +1827,7 @@ console.log('test-queue.js: compact settings assertions passed');
   /* pack view: no title/dots/total/summary/burst/tap-line above the card */
   for (const frag of ['.mf-pack-title,.mf-pack-dots,.mf-pack-total,.mf-pack-summary{display:none!important}',
     '.mf-pack-status:empty,.mf-card-note:empty{display:none}',
-    'if (!packProcessingActive) { /* tap line on the bar, never in pack view */',
+    'mfBarTagText()',
     'body.mf-packmode .mf-escape{padding:8px 10px;font-size:14px}'])
     assert(user.includes(frag), 'minimal pack view: ' + frag);
   assert(!user.includes(' mfPackBurst(panel);'), 'no pack burst fluff');
@@ -1839,7 +1839,7 @@ console.log('test-queue.js: compact settings assertions passed');
     'flat design, no gradients');
 }
 
-/* ---- rarity card glow restored (v3.24.0) ---- */
+/* ---- rarity card glow restored (v3.25.0) ---- */
 {
   const colors={common:'#9aa4bd',uncommon:'#3fae5a',rare:'#3b82f6','ultra-rare':'#a855f7',epic:'#f59e0b',legendary:'#ffd23e'};
   for(const [r,c] of Object.entries(colors)){
@@ -1857,7 +1857,7 @@ console.log('test-queue.js: compact settings assertions passed');
 }
 
 
-/* ---- bank + deck capacity, zero extra taps (v3.24.0) ---- */
+/* ---- bank + deck capacity, zero extra taps (v3.25.0) ---- */
 {
   const info = U.mfParseDeckInfo('<CARDS><INFO><BANK>162.73</BANK>'
     + '<DECK_VALUE>6751.89</DECK_VALUE><NUM_CARDS>336</NUM_CARDS>'
@@ -1913,7 +1913,62 @@ console.log('test-queue.js: compact settings assertions passed');
   for (const frag of ['bankStatsQueue', 'bankStatsSetup', 'mfBankTotals',
     "q.get('mfBank')", 'bank:bankStats', 'Bank + deck capacity'])
     assert(html.includes(frag), 'sheet bank wiring: ' + frag);
-  assert(user.includes('@version      3.24.0'), 'userscript version bumped');
-  assert(html.includes('sheet v3.24.0'), 'sheet version bumped');
+  assert(user.includes('@version      3.25.0'), 'userscript version bumped');
+  assert(html.includes('sheet v3.25.0'), 'sheet version bumped');
   console.log('test-queue.js: bank + deck capacity assertions passed');
+}
+
+/* ---- progress numbers on the button + no zoom/shift (v3.25.0) ---- */
+{
+  assert.strictEqual(U.mfEncodeProg({i:12,total:80}), '12.80', 'prog encode');
+  assert.strictEqual(H.mfEncodeProg({i:12,total:80}), '12.80', 'sheet prog encode agrees');
+  assert.deepStrictEqual(U.mfDecodeProg('12.80'), {i:12,total:80}, 'prog decode');
+  assert.deepStrictEqual(H.mfDecodeProg(U.mfEncodeProg({i:1,total:5})),
+    {i:1,total:5}, 'prog round-trip sheet/userscript');
+  assert.strictEqual(U.mfDecodeProg(''), null, 'empty prog null');
+  assert.strictEqual(U.mfDecodeProg('x.y'), null, 'junk prog null');
+  assert.strictEqual(U.mfEncodeProg(null), '', 'null prog encodes empty');
+  assert.deepStrictEqual(U.mfNextProg({i:12,total:80}), {i:13,total:80},
+    'chain increments stop');
+  assert.deepStrictEqual(U.mfNextProg({i:80,total:80}), {i:81,total:81},
+    'next past total grows total');
+  assert.strictEqual(U.mfProgText({i:12,total:80}), 'Stop 12/80', 'prog text');
+  assert.strictEqual(U.mfProgText({i:12,total:80},{n:3,total:5}),
+    'Stop 12/80 · Card 3/5', 'prog + card text');
+  assert.strictEqual(H.mfProgText({i:12,total:80}), 'Stop 12/80', 'sheet prog text');
+  const cards = [{state:'sold'},{state:'gifted'},{state:'open'},
+    {state:'open'},{state:'open'}];
+  assert.deepStrictEqual(U.mfCardProg(cards), {n:3,total:5}, 'card n/5');
+  assert.deepStrictEqual(U.mfCardProg(cards.map(c=>({state:'kept'}))),
+    {n:5,total:5}, 'card prog caps at total');
+  assert.strictEqual(U.mfCardProg([]), null, 'no cards no card prog');
+  /* sheet link + chain link carry mfProg, incremented */
+  const sheetUrl = H.itemUrl({id:'i12',nation:'puppet_one',type:'issue',dilemma:'7'},
+    'main_nation','https://example.com/',true,true,{prog:{i:12,total:80}});
+  assert(sheetUrl.includes('&mfProg=12.80'), 'sheet link carries mfProg');
+  const chainUrl = U.mfBuildChainItemUrl(
+    {id:'i13',nation:'puppet_two',type:'pack'},
+    {main:'main_nation',returnUrl:'https://example.com/',
+     prog:U.mfNextProg({i:12,total:80})});
+  assert(chainUrl.includes('&mfProg=13.80'), 'chain link increments mfProg');
+  /* wiring: stored across hops, tag on every bar state, login too */
+  for (const frag of ["params.get('mfProg')", "safeLs('mf_prog')",
+    'mfSaveProg()', 'mfBarTagText()', 'mfRefreshBarTags()',
+    'prog: mfProg', 'mfProg = mfNextProg(mfProg)'])
+    assert(user.includes(frag), 'userscript progress wiring: ' + frag);
+  for (const frag of ['prog:{i:queue.idx+1,total:queue.items.length}',
+    'sheetProgText', "Stop '+(queue.idx+1)+'/'+total"])
+    assert(html.includes(frag), 'sheet progress wiring: ' + frag);
+  /* zoom/shift prevention */
+  for (const frag of ['maximum-scale=1', 'user-scalable=no',
+    'touch-action:manipulation', 'overflow-anchor:none',
+    'scrollbar-gutter:stable', 'mfLastTouchEnd',
+    "e.target.closest(\n      '#mf-primary,#mf-pack"])
+    assert(user.includes(frag), 'userscript no-zoom wiring: ' + frag);
+  for (const frag of ['maximum-scale=1, user-scalable=no',
+    'touch-action:manipulation', 'overflow-anchor:none'])
+    assert(html.includes(frag), 'sheet no-zoom wiring: ' + frag);
+  assert(user.includes('@version      3.25.0'), 'userscript version bumped');
+  assert(html.includes('sheet v3.25.0'), 'sheet version bumped');
+  console.log('test-queue.js: progress + no-zoom assertions passed');
 }

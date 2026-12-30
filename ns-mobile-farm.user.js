@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NS Mobile Farm
 // @namespace    ns-mobile-farm
-// @version      3.24.0
+// @version      3.25.0
 // @description  Touch companion for the Mobile Farm tap-through sheet: ONE huge fixed right-side button (tap or swipe up) drives everything in inline mode — Next, log in, answer, open pack, back to queue. Pack opening feels like a power-pack app: burst, cards dealt one at a time, highest value first, auto-flipped face-up as shown (toggleable, rarity glow); KEEP or SELL never locked — values read from the card before flipping — sell at the standing bid price only when bid >= MV (bid below MV never sells — gift rules or skip; manual Sell disabled) — the Sell button itself becomes Confirm — + localid, disabled with no MV/bid. Optional inline-sell mode: big bar two-tap sells and one-tap gifts pack cards by per-rarity thresholds (gift when value is over 1.00 by default, legendaries always gift, gift beats sell; bid below MV never sells), results pass back to queue. Captcha ("Paperwork Inspection") pages lock the big bar until you solve the captcha yourself, then the bar becomes Proceed and clicks the page's own Proceed control — never solved or bypassed for you. Bank + card count/deck capacity per puppet tracked automatically after each pack (zero extra taps). Tap stats count every action tap by type per session and overall (sheet panel + diagnostics). The big bar does NOT lock on tap or on page arrival/navigation; it locks only once a request has actually been dispatched (fetch sent, form submit fired, page ajax clicked) and unlocks immediately when that response returns or errors, with a 15s watchdog auto-release if a dispatched request never returns (captcha lock exempt); per-action spent flags prevent double-taps/double submits without a grey lockout. Skip-queue-between-puppets (default on): after a stop finishes the bar goes straight to the next puppet in the chain, Back to queue stays as the small escape; gift is API c=giftcard prepare+execute in one tap, no page form. Only acts on URLs carrying mobilefarm=1. Never auto-clicks a restricted action — every login/answer/open/sell is your gesture (card flips are display-only; auto-flip removes the page's "flipped" class (flipped+ready = back showing; ready alone = face showing) in the DOM, display-only, no clicks or requests).
 // @match        https://www.nationstates.net/*
 // @grant        GM_getValue
@@ -1416,7 +1416,8 @@ function mfBuildChainItemUrl(item, opts) {
     + (o.tapResetTs ? '&mfTapReset=' + o.tapResetTs : '')
     + (o.taps ? '&mfTaps=' + encodeURIComponent(mfEncodeTapStats(o.taps)) : '')
     + (o.bank && mfEncodeBank(o.bank)
-      ? '&mfBank=' + encodeURIComponent(mfEncodeBank(o.bank)) : '');
+      ? '&mfBank=' + encodeURIComponent(mfEncodeBank(o.bank)) : '')
+    + (mfEncodeProg(o.prog) ? '&mfProg=' + mfEncodeProg(o.prog) : '');
   const chain = mfEncodeChain(o.chain);
   if (chain) u += '&mfChain=' + encodeURIComponent(chain);
   const done = mfEncodeDoneChain(o.doneChain);
@@ -1428,6 +1429,45 @@ function mfBuildChainItemUrl(item, opts) {
     + '&userclick=' + Date.now();
   return u;
 }
+
+/* ---- queue progress (pure; unit-tested) ----
+   mfProg=<stop>.<total> rides every sheet/chain link so the big
+   bar always shows how far along the queue is (Stop 12/80), plus
+   Card n/5 while a pack is being processed. Stored across
+   param-dropping hops; chain navigation increments the stop. */
+function mfEncodeProg(prog) {
+  const p = (prog && typeof prog === 'object') ? prog : mfDecodeProg(prog);
+  if (!p) return '';
+  const i = Math.max(1, Math.floor(Number(p.i) || 0));
+  const total = Math.max(i, Math.floor(Number(p.total) || 0));
+  return i + '.' + total;
+}
+function mfDecodeProg(str) {
+  const m = String(str || '').match(/^(\d+)\.(\d+)$/);
+  if (!m) return null;
+  const i = parseInt(m[1], 10), total = parseInt(m[2], 10);
+  if (!(i >= 1) || !(total >= 1)) return null;
+  return { i, total: Math.max(i, total) };
+}
+function mfNextProg(prog) {
+  const p = (prog && typeof prog === 'object') ? prog : mfDecodeProg(prog);
+  if (!p) return null;
+  return { i: p.i + 1, total: Math.max(p.total, p.i + 1) };
+}
+function mfCardProg(cards) {
+  const list = cards || [];
+  if (!list.length) return null;
+  const done = list.filter(c => c && c.state && c.state !== 'open').length;
+  return { n: Math.min(done + 1, list.length), total: list.length };
+}
+function mfProgText(prog, card) {
+  const p = (prog && typeof prog === 'object') ? prog : mfDecodeProg(prog);
+  const parts = [];
+  if (p) parts.push('Stop ' + p.i + '/' + p.total);
+  if (card && card.total) parts.push('Card ' + card.n + '/' + card.total);
+  return parts.join(' · ');
+}
+
 /* Skip-queue toggle: global, default ON, newest sheet/⚙ change wins
    (same sync as auto-flip). Stored undefined counts as ON. */
 function mfResolveSkipSync(param, paramTs, stored, storedTs) {
@@ -1600,6 +1640,7 @@ if (typeof module !== 'undefined' && module.exports) {
     mfDecodeBank, mfBankTotals, mfFmtBankCents, mfFmtSignedCents,
     mfCapacityPct, mfBankLine,
     MF_LOCK_WATCHDOG_MS, mfLockWatchdogDue,
+    mfEncodeProg, mfDecodeProg, mfNextProg, mfCardProg, mfProgText,
   };
 }
 
@@ -1725,9 +1766,7 @@ function main() {
     tapState = mfCountTap(tapState, action, Date.now(),
       nation || targetNation || loggedNation || '');
     saveTapState();
-    document.querySelectorAll('.mf-tap-tag').forEach(el => {
-      el.textContent = mfTapTagText();
-    });
+    mfRefreshBarTags();
   }
   saveTapState();
   /* Bank + deck capacity per puppet: persisted here, merged from
@@ -1804,6 +1843,32 @@ function main() {
   let mfBranch = 'init';
   /* Queue-item kind from the sheet (pack/deck/issue/…): a pack stop is
      guaranteed a pack, so the one button offers Open immediately. */
+  /* Queue progress: mfProg param wins + stored; param-dropping hops
+     (login/enact/captcha) fall back to storage so the bar never
+     loses the count. Chain navigation stores the incremented stop. */
+  let mfProg = mfDecodeProg(params.get('mfProg'))
+    || mfDecodeProg(safeSs('mf_prog')) || mfDecodeProg(safeLs('mf_prog'));
+  function mfSaveProg() {
+    try {
+      const enc = mfEncodeProg(mfProg);
+      if (enc) { localStorage.setItem('mf_prog', enc);
+        sessionStorage.setItem('mf_prog', enc); }
+    } catch (e) { /* progress is a readout; never block the flow */ }
+  }
+  mfSaveProg();
+  function mfBarTagText() {
+    const card = (packProcessingActive && mfPackCards.length)
+      ? mfCardProg(mfPackCards) : null;
+    const prog = mfProgText(mfProg, card);
+    const rest = packProcessingActive
+      ? mfBankLine(mfBankEntry()) : mfTapTagText();
+    return [prog, rest].filter(Boolean).join(' · ');
+  }
+  function mfRefreshBarTags() {
+    document.querySelectorAll('.mf-tap-tag,.mf-bank-tag').forEach(el => {
+      el.textContent = mfBarTagText();
+    });
+  }
   const mfkind = params.get('mfkind') || safeLs('mf_kind') || '';
   try { if (params.get('mfkind')) localStorage.setItem('mf_kind', mfkind); } catch (e) {}
   /* Did we just open a pack and land here? (pending flag set by the
@@ -1814,6 +1879,19 @@ function main() {
   const justOpenedPack = openPending || /open_loot_box/.test(location.href);
 
   injectStyles();
+  /* Double-tap zoom guard for OUR UI only (bar/pack/gear/escape/
+     panel): a second touchend within 300ms on our controls is
+     prevented so iOS doesn't zoom; page controls and the captcha
+     are never touched. Buttons still fire via click/swipe. */
+  let mfLastTouchEnd = 0;
+  document.addEventListener('touchend', (e) => {
+    const ours = e.target && e.target.closest && e.target.closest(
+      '#mf-primary,#mf-pack,.mf-gear,.mf-escape,#mf-panel,#mf-login');
+    if (!ours) return;
+    const now = Date.now();
+    if (now - mfLastTouchEnd <= 300) e.preventDefault();
+    mfLastTouchEnd = now;
+  }, { passive: false });
   disableOtherSubmitsLater();
 
   /* Fixed thumb buttons are single persistent elements whose label/action
@@ -2007,6 +2085,7 @@ function main() {
         ? '&mfDoneChain=' + encodeURIComponent(mfEncodeDoneChain(mfDoneChainPrior)) : '')
       + (mfResultsPrior
         ? '&mfResults=' + encodeURIComponent(mfEncodeResults(mfResultsPrior)) : '')
+      + (mfEncodeProg(mfProg) ? '&mfProg=' + mfEncodeProg(mfProg) : '')
       + '&mfmain=' + encodeURIComponent(mainNation || '')
       + '&script=MobileFarm__usedBy_' + encodeURIComponent(loadCreds().main || 'unknown')
       + '&userclick=' + Date.now();
@@ -2265,6 +2344,7 @@ function main() {
       ...(mfEncodeDoneChain(mfDoneChainPrior)
         ? { mfDoneChain: mfEncodeDoneChain(mfDoneChainPrior) } : {}),
       ...(mfResultsPrior ? { mfResults: mfEncodeResults(mfResultsPrior) } : {}),
+      ...(mfEncodeProg(mfProg) ? { mfProg: mfEncodeProg(mfProg) } : {}),
       mfmain: mainNation || '',
       mfkind: mfkind || 'pack',
       script: 'MobileFarm__usedBy_' + (loadCreds().main || 'unknown'),
@@ -2302,6 +2382,8 @@ function main() {
           localStorage.removeItem('mf_chain');
           localStorage.removeItem('mf_done_chain');
           localStorage.removeItem('mf_results_prior');
+          localStorage.removeItem('mf_prog');
+          try { sessionStorage.removeItem('mf_prog'); } catch (e2) {}
         } catch (e) {}
         if (u) location.href = u;
         else history.back();
@@ -2331,6 +2413,7 @@ function main() {
         } catch (e) { results = mfResultsPrior; }
         const doneChain = mfDoneChainPrior.concat(itemId ? [itemId] : []);
         const remaining = mfChainItems.slice(1);
+        mfProg = mfNextProg(mfProg); mfSaveProg();
         try {
           localStorage.setItem('mf_chain', mfEncodeChain(remaining));
           localStorage.setItem('mf_done_chain', mfEncodeDoneChain(doneChain));
@@ -2344,7 +2427,8 @@ function main() {
           sellMode, sellCfg, sellTs: sellModeTs,
           autoFlip, autoFlipTs, ultraLight, ultraLightTs,
           skipQueue, skipTs, chain: remaining, doneChain, results,
-          taps: tapState, bank: bankState, tapSession: tapState.session.id,
+          taps: tapState, bank: bankState, prog: mfProg,
+          tapSession: tapState.session.id,
           tapSessionTs: tapState.session.startedAt,
           tapResetTs: tapState.resetTs,
         });
@@ -2494,10 +2578,9 @@ function main() {
       btn.disabled = true;
       btn.classList.add('mf-locked');
       btn.textContent = label || 'Working…';
-      if (packProcessingActive) return; /* no tap line in pack view */
       const tag = document.createElement('span');
       tag.className = 'mf-inlinesell-tag mf-tap-tag';
-      tag.textContent = mfTapTagText();
+      tag.textContent = mfBarTagText();
       btn.appendChild(tag);
     });
   }
@@ -2511,10 +2594,9 @@ function main() {
       const prev = btn.dataset.mfPrevLabel;
       if (prev) {
         btn.textContent = prev;
-        if (packProcessingActive) { delete btn.dataset.mfPrevLabel; return; }
         const tag = document.createElement('span');
         tag.className = 'mf-inlinesell-tag mf-tap-tag';
-        tag.textContent = mfTapTagText();
+        tag.textContent = mfBarTagText();
         btn.appendChild(tag);
         delete btn.dataset.mfPrevLabel;
       }
@@ -2556,16 +2638,12 @@ function main() {
     }
     primaryBtn.className = primaryCls + (locked ? ' mf-locked' : '');
     primaryBtn.textContent = label;
-    if (!packProcessingActive) { /* tap line on the bar, never in pack view */
+    /* Small second line on every state: Stop X/Y (· Card n/5 in a
+       pack) plus taps, or bank in pack view. Same bar size/spot. */
+    if (mfBarTagText()) {
       const tag = document.createElement('span');
       tag.className = 'mf-inlinesell-tag mf-tap-tag';
-      tag.textContent = mfTapTagText();
-      primaryBtn.appendChild(tag);
-    } else if (mfBankLine(mfBankEntry())) {
-      /* pack view: only the bank/capacity line, no other fluff */
-      const tag = document.createElement('span');
-      tag.className = 'mf-inlinesell-tag mf-bank-tag';
-      tag.textContent = mfBankLine(mfBankEntry());
+      tag.textContent = mfBarTagText();
       primaryBtn.appendChild(tag);
     }
     /* A fresh actionable state unlocks; a locked state (dispatched
@@ -2605,6 +2683,12 @@ function main() {
       document.documentElement.appendChild(packBtn);
     }
     packBtn.textContent = label;
+    if (mfBarTagText()) {
+      const tag = document.createElement('span');
+      tag.className = 'mf-inlinesell-tag mf-tap-tag';
+      tag.textContent = mfBarTagText();
+      packBtn.appendChild(tag);
+    }
     packBtn.classList.remove('mf-locked');
     delete packBtn.dataset.mfPrevLabel;
     packBtn.disabled = mfBarLocked;
@@ -2673,7 +2757,7 @@ function main() {
           + ' dpr ' + window.devicePixelRatio
           + '\nviewport meta: ' + (meta ? meta.getAttribute('content') : '(missing)');
       } catch (e) { /* diagnostics only */ }
-      const text = 'Mobile Farm v3.24.0\nbranch: ' + mfBranch
+      const text = 'Mobile Farm v3.25.0\nbranch: ' + mfBranch
         + '\npage: ' + location.pathname
         + '\nitem: ' + (itemId || '(none)')
         + '\nreturn: ' + ret
@@ -2706,6 +2790,8 @@ function main() {
         + MF_TAP_ACTIONS.map(a => a + ' ' + tapState.session.counts[a]
             + '/' + tapState.overall.counts[a]).join(', ')
         + '\nbank: ' + (mfBankLine(mfBankEntry()) || '(unknown)')
+        + '\nprogress: ' + (mfProgText(mfProg,
+            mfPackCards.length ? mfCardProg(mfPackCards) : null) || '(unknown)')
         + '\npack cards: ' + mfPackCards.length
         + '\nsettings backend: ' + mfStorageBackend()
         + '\nmain set: ' + (loadCreds().main ? 'yes' : 'no')
@@ -2765,6 +2851,7 @@ function main() {
         ? '&mfDoneChain=' + encodeURIComponent(mfEncodeDoneChain(mfDoneChainPrior)) : '')
       + (mfResultsPrior
         ? '&mfResults=' + encodeURIComponent(mfEncodeResults(mfResultsPrior)) : '')
+      + (mfEncodeProg(mfProg) ? '&mfProg=' + mfEncodeProg(mfProg) : '')
       + '&mfmain=' + encodeURIComponent(mainNation || '')
       + '&mfkind=' + encodeURIComponent(mfkind || '');
     const add = (u) => u + (u.includes('?') ? '&' : '?') + extra;
@@ -3296,6 +3383,7 @@ function main() {
     if (card.autoFlipTimer) { clearTimeout(card.autoFlipTimer); card.autoFlipTimer = null; }
     if (card.flipObserver) { card.flipObserver.disconnect(); card.flipObserver = null; }
     card.state = mfNextCardState(card.state, state === 'sold' ? 'sell' : state);
+    mfRefreshBarTags(); /* Card n/5 advances */
     card.flipState = mfFlipTransition(card.flipState, 'decide');
     if (card.flipState !== 'decided') card.flipState = 'decided';
     card.confirm = null; card.sellPhase = 'done';
@@ -4540,7 +4628,7 @@ function main() {
     submit.textContent = 'Log in as ' + nation.replace(/_/g, ' ');
     const tapTag = document.createElement('span');
     tapTag.className = 'mf-inlinesell-tag mf-tap-tag';
-    tapTag.textContent = mfTapTagText();
+    tapTag.textContent = mfBarTagText();
     submit.appendChild(tapTag);
     mfLoginSubmit = submit;
     submit.dataset.mfPrevLabel = submit.textContent;
@@ -4559,7 +4647,7 @@ function main() {
       submit.textContent = 'Logging in…';
       const tag2 = document.createElement('span');
       tag2.className = 'mf-inlinesell-tag mf-tap-tag';
-      tag2.textContent = mfTapTagText();
+      tag2.textContent = mfBarTagText();
       submit.appendChild(tag2);
     });
     attachSwipe(submit, () => {
@@ -4736,7 +4824,8 @@ function main() {
         document.head.appendChild(meta);
       }
       meta.setAttribute('content',
-        'width=device-width, initial-scale=1, viewport-fit=cover');
+        'width=device-width, initial-scale=1, maximum-scale=1, '
+        + 'user-scalable=no, viewport-fit=cover');
     } catch (e) { /* geometry !important below still applies */ }
     if (ultraLight) {
       document.documentElement.classList.add('mf-ultralight');
@@ -4744,6 +4833,14 @@ function main() {
     }
     const style = document.createElement('style');
     style.textContent = `
+      /* No zoom/shift on quick taps: manipulation kills double-tap
+         zoom delay, overflow-anchor stops scroll anchoring jumps,
+         text-size-adjust stops iOS inflating text on rotate/tap. */
+      html,body{touch-action:manipulation;overflow-anchor:none;
+        -webkit-text-size-adjust:100%;text-size-adjust:100%;
+        scrollbar-gutter:stable}
+      button,a,input,select,textarea,label{touch-action:manipulation}
+      body{padding-bottom:calc(156px + env(safe-area-inset-bottom))}
       /* ONE shared geometry for every big-button state — Answer,
          Open pack, Sell, Gift, Back, Log in: full-width, 120px,
          same font/padding, so the button never changes size. */
