@@ -113,8 +113,16 @@ Two pieces:
        suppressed/clicked through). Triggers that card's real junk
        control; the row greys out when done.
      - **Sell @ \<bid\>** — shown only when the card has a **standing
-       bid** (checked sequentially from each card's auction page; "No
-       bid" is disabled, Junk/Keep still work). Tapping Sell does *not*
+       bid**, read from the **bid badge already on the card**
+       (`.deckcard-card-buyers`, shown on pack reveal — the same element
+       community scripts read). **No automatic auction-page fetches:**
+       script rules cap automatic non-API requests at 10/minute, so
+       labeling is pure DOM reading. Badge with a price → "Sell @
+       \<price\>"; badge without a price → "Sell (has bid)"; badge
+       showing none → "No bid" (disabled); no badge element at all →
+       "No bid badge" (disabled, and if that happens for a whole pack
+       the panel lists the card classes it saw, for reporting).
+       Junk/Keep work either way. Tapping Sell does *not*
        sell yet: it **re-fetches the auction page fresh** for the current
        highest bid and the current **`localid`**, then shows
        **"Sell \<card\> for \<price\>?"** — **✓ Confirm** takes over the
@@ -165,9 +173,14 @@ so an action can never fire twice.
   to physically tap or swipe up on a button. The only automatic clicks
   are pack card **flips** (display only, like community Auto Flip
   scripts) and clicking through a junk confirmation your Junk tap
-  already authorised. Bid checks and the Sell tap's price/localid fetch
-  are sequential same-origin *reads* with script identification; the
-  sell submit fires only on Confirm. Nothing simultaneous — other
+  already authorised. Bid labeling reads the badge already on the card
+  (no request at all); the only pack-processing fetches are the ones
+  your taps initiate — Sell tap's fresh price/localid fetch and the
+  Confirm submit (plus a junk-form submit fallback on your Junk tap if
+  a card has no real junk button) — sequential, script-identified,
+  one click → one request. That keeps automatic non-API requests at
+  zero, inside the 10/minute automatic limit; the sheet's queue
+  building is API-only, which the script rules exempt. Nothing simultaneous — other
   buttons disable while one action is in flight. The userscript disables
   other submit buttons on the login screen so a stray tap can't fire a
   second action.
@@ -253,7 +266,8 @@ NationStates HTML. Things only a real run on your phone can confirm:
   script codes defensively and falls back to localStorage either way.
 - Pack processing markup (v2.4.0): selectors mirror community scripts
   (`.deckcard-container`, `.deckcard-junk-button`,
-  `.deckcard-info-cardlink a`, `.deckcard-card-mv`; auction bid rows
+  `.deckcard-info-cardlink a`, `.deckcard-card-mv`,
+  `.deckcard-card-buyers` bid badge; auction bid rows
   `.cardauctionunmatchedrow-bid .cardprice`; sell form
   `input[name="auction_ask"]` + hidden `localid`). First-pack checks:
   cards pre-flip, rows appear at top, Junk needs no confirm and greys
@@ -267,7 +281,8 @@ NationStates HTML. Things only a real run on your phone can confirm:
 `node test-queue.js` — puppet parsing with password overrides, fixture
 issues+packs XML parsing, API queue grouping, links-only fallback queue,
 streaming append + build-state persistence/resume without duplicates,
-URL building, swipe-up threshold logic, pack-processing bid parsing /
+URL building, swipe-up threshold logic, pack-processing bid-badge labeling (amount / presence /
+none / unknown, no automatic fetches) / auction bid parsing /
 localid extraction / sell-form assembly / response classification /
 card done-states (fixture HTML), real-button pick priority
 (`.button.lootboxbutton` first, then the "Open Pack" form, literal click/submit, our own button never

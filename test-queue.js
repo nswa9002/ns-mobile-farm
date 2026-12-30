@@ -383,11 +383,53 @@ for (const frag of ['initPackProcessing', 'mfFaceDownControl', 'mf-pack-panel',
   'mfAssembleSellFields', 'No bid', 'Sell @ ']) {
   assert(user.includes(frag), 'pack processing wiring: ' + frag);
 }
-assert(user.includes('@version      2.8.0'), 'userscript version bumped');
+assert(user.includes('@version      2.9.0'), 'userscript version bumped');
+
+/* bid badge labeling: NO automatic auction fetches (10/min rule).
+   .deckcard-card-buyers is the pack-reveal badge community scripts read. */
+assert.deepStrictEqual(
+  U.mfBidBadge([{ className: 'deckcard-card-buyers', text: 'Buyers: 1.23' }]),
+  { kind: 'amount', amount: 1.23, source: 'deckcard-card-buyers' });
+assert.strictEqual(U.mfBidBadge(
+  [{ className: 'deckcard-card-buyers', text: '3 buyers @ 12.34' }]).amount, 12.34,
+  'last number wins, buyer count not glued to price');
+assert.deepStrictEqual(
+  U.mfBidBadge([{ className: 'deckcard-card-buyers', text: 'Buyers' }]),
+  { kind: 'presence', amount: null, source: 'deckcard-card-buyers' });
+assert.strictEqual(U.mfBidBadge(
+  [{ className: 'deckcard-card-buyers', text: 'Buyers: 0' }]).kind, 'none');
+assert.strictEqual(U.mfBidBadge(
+  [{ className: 'deckcard-card-mv', text: 'MV: 5.00' }]).kind, 'unknown',
+  'market value is not a bid badge');
+assert.strictEqual(U.mfBidBadge(
+  [{ className: 'badge', text: 'bid 2.50' }]).amount, 2.50);
+assert.strictEqual(U.mfBidBadge(
+  [{ className: 'x', title: 'Highest bid 0.75' }]).amount, 0.75);
+assert.strictEqual(U.mfBidBadge(
+  [{ className: 'deckcard-junk-button', text: 'Junk bid' }]).kind, 'unknown',
+  'junk button never counts as badge');
+assert.deepStrictEqual(U.mfSellButtonState({ kind: 'amount', amount: 1.2 }, true),
+  { label: 'Sell @ 1.20', enabled: true });
+assert.deepStrictEqual(U.mfSellButtonState({ kind: 'presence' }, true),
+  { label: 'Sell (has bid)', enabled: true });
+assert.deepStrictEqual(U.mfSellButtonState({ kind: 'none' }, true),
+  { label: 'No bid', enabled: false });
+assert.deepStrictEqual(U.mfSellButtonState({ kind: 'unknown' }, true),
+  { label: 'No bid badge', enabled: false }, 'unknown is honest, not "no bid"');
+assert.deepStrictEqual(U.mfSellButtonState({ kind: 'amount', amount: 1 }, false),
+  { label: 'No card link', enabled: false });
+/* no auto-fetch markers left in pack processing */
+for (const gone of ['Checking bid', 'Retry bid check',
+  'Standing bids, fetched sequentially']) {
+  assert(!user.includes(gone), 'automatic bid fetch removed: ' + gone);
+}
+assert(user.includes('deckcard-card-buyers'), 'badge selector wired');
+assert(user.includes('No bid badge found on any card'), 'badge diagnostics note');
+console.log('test-queue.js: bid-badge assertions passed');
 console.log('test-queue.js: pack-processing assertions passed');
 
 /* ---- inline pack opening: toggle + literal real-button click ---- */
-assert(user.includes('@version      2.8.0'), 'userscript version bumped for inline packs');
+assert(user.includes('@version      2.9.0'), 'userscript version bumped for inline packs');
 /* no fetch-based opening left: no constructed open URL, no form copying,
    no retry ladder */
 for (const gone of ['mfInlineOpenUrl', 'mfPlainDeckUrl', 'mfExtractOpenPackAction',

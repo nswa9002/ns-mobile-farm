@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NS Mobile Farm
 // @namespace    mobilefarm.9003
-// @version      2.8.0
+// @version      2.9.0
 // @description  Touch companion for the Mobile Farm tap-through sheet: ONE huge fixed right-side button (tap or swipe up) drives everything in inline mode — Next, log in, answer, open pack, back to queue. Inline pack opening = the giant button literally clicks the page's own open-pack button (toggleable; off = old bottom-left pack button) + pack processing (pre-flip, one-tap junk, sell-at-bid with price confirm). Only acts on URLs carrying mobilefarm=1. Never auto-clicks a restricted action — every login/answer/open/junk/sell is your gesture (card flips are display-only).
 // @match        https://www.nationstates.net/*
 // @grant        GM_getValue
@@ -109,6 +109,78 @@ function mfParsePrice(text) {
 function mfFormatPrice(n) {
   if (n == null || !Number.isFinite(n)) return '';
   return (Math.round(n * 100) / 100).toFixed(2);
+}
+
+
+/* Standing-bid badge already on the card element (pack reveal only).
+   Community scripts (RCES Junk Confirmation Changer, Kractero pack
+   autoclosers) read .deckcard-card-buyers textContent — e.g.
+   "Buyers: 1.23" — noting MV/bid are only displayed when opening a
+   pack. Reading the badge means NO automatic auction-page fetches
+   (script rules: automatic non-API requests are limited to 10/min);
+   the Sell tap still fetches fresh bid+localid manually.
+   Candidates are plain descriptors {className,id,title,ariaLabel,text}.
+   Returns {kind:'amount'|'presence'|'none'|'unknown', amount, source}:
+   amount = badge carries a price; presence = badge says bid, no price;
+   none = badge element present but zero/none; unknown = no badge found. */
+function mfBidBadgeAmount(text) {
+  const t = String(text || '');
+  /* price is after the colon in "Buyers: 1.23"; without a colon take
+     the LAST number so "3 buyers @ 1.23" doesn't become 31.23 */
+  const tail = t.includes(':') ? t.slice(t.lastIndexOf(':') + 1) : t;
+  const nums = tail.replace(/,/g, '').match(/\d+(?:\.\d+)?/g);
+  if (!nums || !nums.length) return null;
+  const n = parseFloat(nums[nums.length - 1]);
+  return Number.isFinite(n) ? n : null;
+}
+function mfBidBadge(cands) {
+  const list = (cands || []).filter(Boolean);
+  const cls = (c) => String(c.className || '');
+  const hasClass = (c, name) =>
+    new RegExp('(^|\\s)' + name + '(\\s|$)').test(cls(c));
+  const judge = (c, source) => {
+    const text = [c.text, c.title, c.ariaLabel].filter(Boolean).join(' ');
+    if (/\b(no|none|0)\s*(buyers?|bids?)\b/i.test(text)
+        && mfBidBadgeAmount(text) == null) {
+      return { kind: 'none', amount: null, source };
+    }
+    const amount = mfBidBadgeAmount(text);
+    if (amount != null && amount > 0) return { kind: 'amount', amount, source };
+    if (amount === 0) return { kind: 'none', amount: null, source };
+    return { kind: 'presence', amount: null, source };
+  };
+  /* (a) the real badge: .deckcard-card-buyers */
+  for (const c of list) {
+    if (hasClass(c, 'deckcard-card-buyers')) return judge(c, 'deckcard-card-buyers');
+  }
+  /* (b) any element whose class/id mentions bid/buyers (not the junk
+     button, not auction form fields) */
+  for (const c of list) {
+    const ident = cls(c) + ' ' + String(c.id || '');
+    if (/(bid|buyers?)/i.test(ident)
+        && !/junk|auction|button/i.test(ident)) return judge(c, 'bid-class');
+  }
+  /* (c) badge/title/aria text mentioning a bid */
+  for (const c of list) {
+    const text = [c.title, c.ariaLabel].filter(Boolean).join(' ');
+    if (/\bbid\b/i.test(text)) return judge(c, 'bid-title');
+    if (hasClass(c, 'badge') && /\bbid\b/i.test(String(c.text || ''))) {
+      return judge(c, 'bid-badge-text');
+    }
+  }
+  return { kind: 'unknown', amount: null, source: null };
+}
+/* Sell-button label/enabled from badge state. Unknown is honest:
+   "No bid badge" (disabled) rather than claiming no bid exists. */
+function mfSellButtonState(badge, hasAuctionUrl) {
+  if (!hasAuctionUrl) return { label: 'No card link', enabled: false };
+  const b = badge || { kind: 'unknown' };
+  if (b.kind === 'amount') {
+    return { label: 'Sell @ ' + mfFormatPrice(b.amount), enabled: true };
+  }
+  if (b.kind === 'presence') return { label: 'Sell (has bid)', enabled: true };
+  if (b.kind === 'none') return { label: 'No bid', enabled: false };
+  return { label: 'No bid badge', enabled: false };
 }
 
 /* Highest standing bid from auction-page HTML: bid rows are
@@ -414,7 +486,8 @@ function mfJunkResponseState(html, status) {
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     mfPickOpenPack, mfDeckIndicatesPacks, mfWithMarkers,
-    mfParsePrice, mfFormatPrice, mfHighestBidFromHtml, mfExtractLocalId,
+    mfParsePrice, mfFormatPrice, mfBidBadge, mfBidBadgeAmount, mfSellButtonState,
+    mfHighestBidFromHtml, mfExtractLocalId,
     mfExtractSellForm, mfAssembleSellFields, mfSellResponseState,
     mfParseCardLink, mfNextCardState,
     mfCanonNationName, mfCountPackCards, mfStripHtmlText,
@@ -993,7 +1066,8 @@ function main() {
   /* ================= pack processing =================
      After a pack opens on the deck page: pre-flip every card (display
      only), pull the pack to the top as compact rows, one-tap Junk (no
-     confirm) and Sell-at-standing-bid (tap Sell -> fresh fetch of price
+     confirm) and Sell-at-standing-bid (bid badge on the card labels
+     the button — no automatic fetches; tap Sell -> fresh fetch of price
      + localid -> confirm the price -> submit with that localid).
      Sequential throughout: while one junk/sell is in flight every other
      action button is disabled (simultaneity rule). */
@@ -1088,21 +1162,18 @@ function main() {
     containers.forEach(c => c.classList.add('mf-original-hidden'));
     mfUpdatePackTitle(cards, titleEl);
 
-    /* 3. Standing bids, fetched sequentially from each card's auction
-       page (same-origin; the sell tap re-fetches fresh price+localid). */
-    for (const card of cards) {
-      if (card.state !== 'open' || !card.auctionUrl) continue;
-      try {
-        const { status, text } = await mfSpacedFetch(mfIdentified(card.auctionUrl));
-        if (status >= 400) throw new Error('HTTP ' + status);
-        card.bid = mfHighestBidFromHtml(text);
-        mfRenderSellButton(card);
-      } catch (e) {
-        card.bid = undefined;
-        card.sellBtn.textContent = 'Retry bid check';
-        card.sellBtn.disabled = false;
-        card.sellBtn.classList.remove('mf-nobid');
-      }
+    /* 3. Standing bids come from the bid badge already on each card
+       (.deckcard-card-buyers) — NO automatic auction-page fetches
+       (script rules: automatic non-API requests <= 10/min). The Sell
+       tap fetches fresh bid+localid manually before confirming. */
+    cards.forEach(card => mfRenderSellButton(card));
+    if (cards.length && cards.every(c => c.badge.kind === 'unknown')) {
+      const seen = Array.from(new Set(cards.flatMap(c => c.info.badgeClasses)))
+        .slice(0, 24);
+      statusEl.textContent = 'No bid badge found on any card — Sell is ' +
+        'disabled ("No bid badge"). Card element classes seen: ' +
+        (seen.join(', ') || '(none)') +
+        ' — screenshot this if a card actually has a bid.';
     }
   }
 
@@ -1116,7 +1187,21 @@ function main() {
       || (img && img.alt && img.alt.trim()) || 'Card';
     const rarity = (junkBtn && junkBtn.dataset && junkBtn.dataset.rarity)
       || (rarityEl && rarityEl.textContent.trim()) || '';
+    /* Bid-badge descriptors: every descendant's class/id/title/aria/
+       text, judged by pure mfBidBadge (no fetch). badgeClasses feeds
+       diagnostics when no badge is found on any card. */
+    const badgeCands = Array.from(container.querySelectorAll('*')).map(el => ({
+      className: typeof el.className === 'string' ? el.className : '',
+      id: el.id || '',
+      title: el.getAttribute && el.getAttribute('title') || '',
+      ariaLabel: el.getAttribute && el.getAttribute('aria-label') || '',
+      text: el.children && el.children.length ? '' : (el.textContent || ''),
+    }));
+    const badgeClasses = Array.from(new Set(badgeCands.flatMap(c =>
+      String(c.className).split(/\s+/).filter(x => /^deckcard/.test(x)))));
     return {
+      badge: mfBidBadge(badgeCands),
+      badgeClasses,
       name,
       rarity,
       mv: mvEl ? mvEl.textContent.trim() : '',
@@ -1132,7 +1217,7 @@ function main() {
       const terminal = ['junked', 'sold', 'kept', 'placed', 'pending'].includes(c.state);
       c.junkBtn.disabled = busy || terminal;
       c.keepBtn.disabled = busy || terminal;
-      c.sellBtn.disabled = busy || terminal || c.bid === null;
+      c.sellBtn.disabled = busy || terminal || !mfSellButtonState(c.badge, !!c.auctionUrl).enabled;
     }
   }
   function mfUpdatePackTitle(cards, titleEl) {
@@ -1186,7 +1271,7 @@ function main() {
       '<div class="mf-card-meta"></div><div class="mf-card-note"></div>' +
       '<div class="mf-card-actions">' +
       '<button type="button" class="mf-junk">🗑 Junk</button>' +
-      '<button type="button" class="mf-sell" disabled>Checking bid…</button>' +
+      '<button type="button" class="mf-sell" disabled>Sell</button>' +
       '<button type="button" class="mf-keep">Keep</button>' +
       '</div></div>';
     if (info.imgSrc) row.querySelector('.mf-card-img').src = info.imgSrc;
@@ -1196,7 +1281,7 @@ function main() {
     panel.querySelector('.mf-pack-rows').appendChild(row);
 
     const card = {
-      index, container, row, info, state: 'open', bid: undefined,
+      index, container, row, info, state: 'open', badge: info.badge,
       auctionUrl: info.href || '',
       junkBtn: row.querySelector('.mf-junk'),
       sellBtn: row.querySelector('.mf-sell'),
@@ -1204,7 +1289,7 @@ function main() {
       noteEl: row.querySelector('.mf-card-note'),
     };
     if (!info.junkBtn) { card.junkBtn.disabled = true; card.junkBtn.textContent = 'No junk btn'; }
-    if (!card.auctionUrl) { card.sellBtn.textContent = 'No card link'; }
+    mfRenderSellButton(card);
 
     card.junkAction = mfExtractJunkAction(container.outerHTML || '');
     if (!info.junkBtn && card.junkAction) {
@@ -1223,15 +1308,10 @@ function main() {
     return Array.from(panel.querySelectorAll('.mf-card-row')).map(r => r._mfCard).filter(Boolean);
   }
   function mfRenderSellButton(card) {
-    if (card.bid == null) {
-      card.sellBtn.textContent = 'No bid';
-      card.sellBtn.disabled = true;
-      card.sellBtn.classList.add('mf-nobid');
-    } else {
-      card.sellBtn.textContent = 'Sell @ ' + mfFormatPrice(card.bid);
-      card.sellBtn.disabled = mfBusy || card.state !== 'open';
-      card.sellBtn.classList.remove('mf-nobid');
-    }
+    const st = mfSellButtonState(card.badge, !!card.auctionUrl);
+    card.sellBtn.textContent = st.label;
+    card.sellBtn.disabled = !st.enabled || mfBusy || card.state !== 'open';
+    card.sellBtn.classList.toggle('mf-nobid', !st.enabled);
   }
 
   /* Junk: one tap, no confirm. Click the card's real junk control,
@@ -1338,7 +1418,9 @@ function main() {
       mfSetBusy(cards, false);
       return;
     }
-    card.bid = bid;
+    card.badge = bid == null
+      ? { kind: 'none', amount: null, source: 'auction-fetch' }
+      : { kind: 'amount', amount: bid, source: 'auction-fetch' };
     mfRenderSellButton(card);
     if (bid == null) {
       statusEl.textContent = 'No standing bid for ' + card.info.name + ' anymore.';
