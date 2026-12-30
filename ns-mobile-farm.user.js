@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NS Mobile Farm
 // @namespace    ns-mobile-farm
-// @version      3.17.1
+// @version      3.17.2
 // @description  Touch companion for the Mobile Farm tap-through sheet: ONE huge fixed right-side button (tap or swipe up) drives everything in inline mode — Next, log in, answer, open pack, back to queue. Pack opening feels like a power-pack app: burst, cards dealt one at a time, highest value first, auto-flipped face-up as shown (toggleable, rarity glow); KEEP or SELL never locked — values read from the card before flipping — sell at the standing bid price only when bid >= MV (bid below MV never sells — gift rules or skip; manual Sell disabled) — the Sell button itself becomes Confirm — + localid, disabled with no MV/bid. Optional inline-sell mode: big bar two-tap sells and one-tap gifts pack cards by per-rarity thresholds (gift when value is over 1.00 by default, legendaries always gift, gift beats sell; bid below MV never sells), results pass back to queue. Only acts on URLs carrying mobilefarm=1. Never auto-clicks a restricted action — every login/answer/open/sell is your gesture (card flips are display-only; auto-flip removes the page's "flipped" class (flipped+ready = back showing; ready alone = face showing) in the DOM, display-only, no clicks or requests).
 // @match        https://www.nationstates.net/*
 // @grant        GM_getValue
@@ -1637,7 +1637,10 @@ function main() {
       primaryBtn.type = 'button';
       primaryBtn.id = 'mf-primary';
       attachSwipe(primaryBtn, () => { if (primaryFn) primaryFn(); });
-      document.body.appendChild(primaryBtn);
+      /* Append to <html>, not <body>: a transformed/filtered body
+         would break position:fixed; on <html> the bar always floats
+         relative to the screen, same spot on every page/state. */
+      document.documentElement.appendChild(primaryBtn);
     }
     primaryBtn.className = primaryCls;
     primaryBtn.textContent = label;
@@ -1659,7 +1662,7 @@ function main() {
       packBtn.type = 'button';
       packBtn.id = 'mf-pack';
       attachSwipe(packBtn, () => { if (packFn) packFn(); });
-      document.body.appendChild(packBtn);
+      document.documentElement.appendChild(packBtn);
     }
     packBtn.textContent = label;
     packBtn.disabled = false;
@@ -3419,18 +3422,18 @@ function main() {
       /* ONE shared geometry for every big-button state — Answer,
          Open pack, Sell, Gift, Back, Log in: full-width, 120px,
          same font/padding, so the button never changes size. */
-      #mf-primary,#mf-pack{position:fixed;z-index:99999;height:120px;
-        min-height:120px;max-height:120px;box-sizing:border-box;
-        width:calc(100vw - 24px - env(safe-area-inset-left) - env(safe-area-inset-right));
-        left:calc(12px + env(safe-area-inset-left));
-        right:calc(12px + env(safe-area-inset-right));
+      #mf-primary,#mf-pack{position:fixed!important;z-index:99999;height:120px!important;
+        min-height:120px;max-height:120px;box-sizing:border-box;margin:0!important;
+        width:calc(100vw - 24px - env(safe-area-inset-left) - env(safe-area-inset-right))!important;
+        left:calc(12px + env(safe-area-inset-left))!important;
+        right:calc(12px + env(safe-area-inset-right))!important;
         font-size:28px;font-weight:700;border:0;border-radius:22px;padding:12px 16px;
         box-shadow:0 6px 24px rgba(0,0,0,.5);
         touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;
         will-change:transform}
-      #mf-primary{bottom:calc(12px + env(safe-area-inset-bottom));
+      #mf-primary{bottom:calc(12px + env(safe-area-inset-bottom))!important;
         background:#37c978;color:#06240f}
-      #mf-pack{bottom:calc(144px + env(safe-area-inset-bottom));
+      #mf-pack{bottom:calc(144px + env(safe-area-inset-bottom))!important;
         background:#e0a02b;color:#2b1a02}
       .mf-inlinesell-tag{display:block;font-size:14px;font-weight:700;opacity:.85;margin-top:2px}
       #mf-primary::after,#mf-pack::after{content:"tap or swipe ↑";display:block;margin-top:4px;
