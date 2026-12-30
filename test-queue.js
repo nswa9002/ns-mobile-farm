@@ -377,12 +377,12 @@ assert.strictEqual(U.mfNextCardState('kept', 'sell'), 'kept');
 
 /* wiring markers: power-pack reveal, confirm flow */
 for (const frag of ['initPackProcessing', 'mfFaceDownControl', 'mf-pack-panel',
-  '.deckcard-container', 'mfPackBurst', 'mfFlipTarget', 'mfRevealDetected',
+  '.deckcard-container', 'mfPackBurst', 'mfFlipTarget',
   'mfHighestBidFromHtml', 'mfExtractSellForm', 'Confirm sell @',
   'mfAssembleSellFields', "Can't sell", 'Sell @ ']) {
   assert(user.includes(frag), 'pack processing wiring: ' + frag);
 }
-assert(user.includes('@version      3.2.1'), 'userscript version bumped');
+assert(user.includes('@version      3.3.0'), 'userscript version bumped');
 
 /* bid badge labeling: NO automatic auction fetches (10/min rule).
    .deckcard-card-buyers is the pack-reveal badge community scripts read. */
@@ -450,7 +450,7 @@ console.log('test-queue.js: bid-badge assertions passed');
 console.log('test-queue.js: pack-processing assertions passed');
 
 /* ---- inline pack opening: toggle + literal real-button click ---- */
-assert(user.includes('@version      3.2.1'), 'userscript version bumped');
+assert(user.includes('@version      3.3.0'), 'userscript version bumped');
 /* no fetch-based opening left: no constructed open URL, no form copying,
    no retry ladder */
 for (const gone of ['mfInlineOpenUrl', 'mfPlainDeckUrl', 'mfExtractOpenPackAction',
@@ -686,53 +686,23 @@ assert((user.match(/initPackProcessing\(\)/g) || []).length >= 2
   'processing gated on inline in both branches');
 console.log('test-queue.js: v3.1.0 flip/inline-off assertions passed');
 
-/* ---- v3.2.0: flip uses the page's own card element ---- */
-assert.strictEqual(U.mfRevealDetected(
-  { classes: 'a facedown', text: '', faceDown: true },
-  { classes: 'a', text: 'Viridiann', faceDown: false }), true, 'facedown marker gone = revealed');
-assert.strictEqual(U.mfRevealDetected(
-  { classes: 'a', text: '', faceDown: false },
-  { classes: 'a flipped', text: '', faceDown: false }), true, 'class change = revealed');
-assert.strictEqual(U.mfRevealDetected(
-  { classes: 'a', text: 'x', faceDown: false },
-  { classes: 'a', text: 'x Buyers: 1.23', faceDown: false }), true, 'badge text appears = revealed');
-assert.strictEqual(U.mfRevealDetected(
-  { classes: 'a', text: 'x', faceDown: true },
-  { classes: 'a', text: 'x', faceDown: true }), false, 'no change = not revealed');
-for (const frag of ['mfFlipTarget', 'mfCardSnapshot', 'MutationObserver',
-  '_preFlipSnapshot']) {
-  assert(user.includes(frag), 'v3.2.0 wiring: ' + frag);
+/* ---- v3.3.0: Keep/Sell NEVER locked; values read before flip ---- */
+for (const gone of ['mfRevealDetected', 'mfRevealUnlock', 'MF_REVEAL_FALLBACK_MS',
+  'mfCardSnapshot', '_preFlipSnapshot', 'MutationObserver',
+  'Mystery card', 'Tap to reveal',
+  "swipeDeck && c.flipState !== 'faceup'",
+  "swipeDeck && card.flipState !== 'faceup'"]) {
+  assert(!user.includes(gone), 'flip gating removed: ' + gone);
 }
-for (const gone of ['mf-card-back', 'mfForceRevealCard', 'TAP TO FLIP']) {
-  assert(!user.includes(gone), 'our overlay/force-reveal removed: ' + gone);
+for (const frag of ['mfFlipTarget', 'never flip-locked',
+  'values are read', 'Swipe works face-down too',
+  "card.sellBtn.disabled = !st.enabled || mfBusy || card.state !== 'open';",
+  "card.keepBtn.disabled = mfBusy || card.state !== 'open';"]) {
+  assert(user.includes(frag), 'v3.3.0 wiring: ' + frag);
 }
-console.log('test-queue.js: v3.2.0 page-element flip assertions passed');
-
-/* ---- v3.2.1: Keep/Sell never stay locked after a flip tap ---- */
-const sameSnap = { classes: 'a', text: 'x', faceDown: true, readable: false };
-assert.strictEqual(U.MF_REVEAL_FALLBACK_MS, 900, 'fallback is 900ms');
-assert.deepStrictEqual(U.mfRevealUnlock(sameSnap, sameSnap, 100),
-  { unlock: false, detected: false, diagnostic: false },
-  'no signal + early = still flipping');
-assert.deepStrictEqual(U.mfRevealUnlock(sameSnap, sameSnap, 900),
-  { unlock: true, detected: false, diagnostic: true },
-  '900ms trust-the-tap unlock, diagnostic when badges unreadable');
-assert.deepStrictEqual(U.mfRevealUnlock(sameSnap,
-  { classes: 'a', text: 'x', faceDown: true, readable: true }, 900),
-  { unlock: true, detected: true, diagnostic: false },
-  'badges becoming readable = detected, no diagnostic');
-assert.deepStrictEqual(U.mfRevealUnlock(
-  { classes: 'a', text: 'x', faceDown: true, readable: true },
-  { classes: 'a', text: 'x', faceDown: true, readable: true }, 950),
-  { unlock: true, detected: false, diagnostic: false },
-  'readable all along (hidden DOM) + timeout = unlock, no diagnostic');
-assert.strictEqual(U.mfRevealUnlock(sameSnap,
-  { classes: 'a flipped', text: 'x', faceDown: true, readable: false }, 50).unlock,
-  true, 'any class change unlocks immediately');
-for (const frag of ['mfRevealUnlock', 'MF_REVEAL_FALLBACK_MS',
-  'Keep is ', 'const onCard = start.onCard']) {
-  assert(user.includes(frag), 'v3.2.1 wiring: ' + frag);
-}
-assert(!user.includes('Tap did not flip this card'),
-  'no re-lock / tap-again dead end remains');
-console.log('test-queue.js: v3.2.1 unlock-fallback assertions passed');
+/* Sell label/pricing available pre-flip from DOM badges */
+assert.strictEqual(U.mfSellButtonState(
+  { kind: 'amount', amount: 1.23 }, true, 0.5).label, 'Sell @ 1.23');
+assert.strictEqual(U.mfSellButtonState(null, true, null).enabled, false,
+  "can't-sell is the only Sell disable besides busy/decided");
+console.log('test-queue.js: v3.3.0 never-locked assertions passed');
