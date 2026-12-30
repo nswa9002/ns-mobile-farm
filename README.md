@@ -117,19 +117,23 @@ Two pieces:
      (the page's own element; a tap flips it as a normal user tap)
      for the 3D flip, holo shine sweep, and a
      **rarity-colored glow + confetti** on bigger pulls (rare and up;
-     legendary/epic get the full celebration). Then exactly **two
-     options**:
+     legendary/epic get the full celebration). Then **three options, buttons above the card** (v3.6.0):
      - **💎 Keep** (button, or swipe ←) — card flies off to your
        collection, next card is dealt.
+     - **🎁 Gift → \<main\>** (button, or swipe ↑) — gifts the card to
+       your main nation via the API (`c=giftcard`, fee = junk value;
+       main from sheet Setup / ⚙).
      - **Sell @ \<price\>** (button, or swipe →) — price is **MV or the
        standing bid, whichever is higher**, read from the badges
        already on the card (`.deckcard-card-mv` +
        `.deckcard-card-buyers`; **no automatic fetches**, script rules
        cap automatic non-API requests at 10/minute). **No bid badge
        → the button is "🗑 Junk"** (v3.5.0 — even with MV present;
-       one tap, no confirm, clicks the card's real
-       `.deckcard-junk-button` so the page's ajax junk does it,
-       confirm suppressed/clicked through; swipe-right junks too).
+       one tap, no confirm; junk goes through the **API**
+       (`c=junkcard` prepare/execute with your ⚙ password, sent only
+       to nationstates.net) and falls back to clicking the card's real
+       `.deckcard-junk-button` (page ajax junk) if the API call fails
+       or no password is saved; swipe-right junks too).
        Tapping Sell does *not* sell yet: it
        **re-fetches the auction page fresh** for the current bid and
        **`localid`**, and **that same Sell button becomes
@@ -152,11 +156,9 @@ Two pieces:
      asks placed, best card), then **🎁 Open next pack** if another
      is waiting, else **⬅ Back to queue**. Toggle **"Power-pack
      reveal"** off in the sheet Setup or userscript ⚙ for the grid:
-     all cards face-up, sorted by value, same **Keep / Sell** buttons
-     under each card. (Real card elements, moved not cloned — a
-     scaled clone rendered black on the phone in v2.10.0. Gift was
-     removed in the v3.0.0 overhaul; Junk returned in v3.5.0 as the
-     no-bid button.)
+     all cards face-up, sorted by value, same **Keep / Gift / Sell** buttons
+     above each card. (Real card elements, moved not cloned — a
+     scaled clone rendered black on the phone in v2.10.0.)
      While a sell is in flight every other button is disabled
      (nothing simultaneous). A plain deck listing (no pack just
      opened) is left alone.

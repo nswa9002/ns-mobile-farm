@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NS Mobile Farm
 // @namespace    mobilefarm.9003
-// @version      3.5.0
+// @version      3.6.0
 // @description  Touch companion for the Mobile Farm tap-through sheet: ONE huge fixed right-side button (tap or swipe up) drives everything in inline mode — Next, log in, answer, open pack, back to queue. Pack opening feels like a power-pack app: burst, cards dealt face-down one at a time, tap to flip (rarity glow); KEEP or SELL never locked — values read from the card before flipping — sell at max(MV, standing bid) — the Sell button itself becomes Confirm — + localid, disabled with no MV/bid. Only acts on URLs carrying mobilefarm=1. Never auto-clicks a restricted action — every login/answer/open/sell is your gesture (card flips are display-only).
 // @match        https://www.nationstates.net/*
 // @grant        GM_getValue
@@ -344,11 +344,12 @@ function mfParseCardLink(href) {
 
 /* Per-card processing state transitions. Terminal states never reopen. */
 function mfNextCardState(current, action) {
-  if (['sold', 'kept', 'junked'].includes(current)) return current;
+  if (['sold', 'kept', 'junked', 'gifted'].includes(current)) return current;
   if (action === 'sell') return 'sold';
   if (action === 'placed') return 'placed';
   if (action === 'keep') return 'kept';
   if (action === 'junk') return 'junked';
+  if (action === 'gift') return 'gifted';
   if (action === 'pending') return 'pending';
   return current || 'open';
 }
@@ -573,6 +574,7 @@ function mfPackSummary(cards) {
   const placed = list.filter(c => c.state === 'placed');
   const pending = list.filter(c => c.state === 'pending');
   const junked = list.filter(c => c.state === 'junked');
+  const gifted = list.filter(c => c.state === 'gifted');
   const sum = (arr, f) => arr.reduce((a, c) => a + (f(c) || 0), 0);
   const soldTotal = sum(sold.concat(placed), c => c.sellPrice);
   const keptValue = sum(kept, c => c.value);
@@ -585,10 +587,11 @@ function mfPackSummary(cards) {
   if (sold.length) parts.push('Sold ' + sold.length + ' for ' + mfFormatPrice(sum(sold, c => c.sellPrice)));
   if (placed.length) parts.push(placed.length + ' ask' + (placed.length === 1 ? '' : 's') + ' placed @ ' + mfFormatPrice(sum(placed, c => c.sellPrice)));
   if (junked.length) parts.push('Junked ' + junked.length);
+  if (gifted.length) parts.push('Gifted ' + gifted.length);
   if (pending.length) parts.push(pending.length + ' to verify');
   if (best) parts.push('Best: ' + best.name + ' (' + mfFormatPrice(best.value) + ')');
   return { kept: kept.length, sold: sold.length, placed: placed.length, junked: junked.length,
-    pending: pending.length, soldTotal, keptValue, best,
+    pending: pending.length, gifted: gifted.length, soldTotal, keptValue, best,
     label: parts.join(' · ') };
 }
 /* Reveal order: cheapest first, best card last (power-pack climax).
@@ -615,7 +618,7 @@ function mfSwipeDirection(dx, dy, ms) {
   return dy < 0 ? 'up' : 'down';
 }
 function mfSwipeAction(dir) {
-  return { left: 'keep', right: 'sell' }[dir] || null;
+  return { left: 'keep', right: 'sell', up: 'gift' }[dir] || null;
 }
 /* Tap vs swipe: a flip tap is small movement, short duration. Anything
    bigger is a swipe/drag and must NOT flip (v3.1.0: tap-to-flip fix). */
@@ -674,6 +677,32 @@ function mfDeckProgress(states, current) {
     ? 'Card ' + Math.min(done + 1, total) + '/' + total : '' };
 }
 
+/* API card commands (v3.6.0): junk/gift via api.cgi two-step
+   prepare/execute, same pattern as giftcard in community code.
+   Params are pure so assembly is unit-tested. */
+function mfApiCommandParams(command, nation, cardId, season, extra, mode, token) {
+  const params = { nation: mfCanonNationName(nation), c: command,
+    cardid: String(cardId), season: String(season) };
+  for (const k of Object.keys(extra || {})) params[k] = extra[k];
+  params.mode = mode;
+  if (mode === 'execute') params.token = token || '';
+  return params;
+}
+function mfParseApiSuccess(text) {
+  const m = String(text || '').match(/<SUCCESS>([^<]+)<\/SUCCESS>/i);
+  return m ? m[1].trim() : null;
+}
+function mfJunkRoute(hasPassword, cardId, season) {
+  return (hasPassword && cardId && season) ? 'api' : 'page';
+}
+function mfGiftButtonState(main, current) {
+  const m = mfCanonNationName(main), c = mfCanonNationName(current);
+  if (!m) return { label: '🎁 Gift → main', enabled: false, reason: 'no-main' };
+  if (m === c) return { label: '🎁 Gift → ' + m.replace(/_/g, ' '),
+    enabled: false, reason: 'already-main' };
+  return { label: '🎁 Gift → ' + m.replace(/_/g, ' '), enabled: true, reason: '' };
+}
+
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     mfPickOpenPack, mfDeckIndicatesPacks, mfWithMarkers,
@@ -691,6 +720,7 @@ if (typeof module !== 'undefined' && module.exports) {
     mfShouldProcessPack,
     mfDeckNextIndex, mfDeckProgress,
     mfSellFlowTransition, mfProcessedAdvance,
+    mfApiCommandParams, mfParseApiSuccess, mfJunkRoute, mfGiftButtonState,
   };
 }
 
@@ -1512,7 +1542,10 @@ function main() {
     const badge = mfBidBadge(badgeCands);
     const mv = mvEl ? mvEl.textContent.trim() : '';
     const mvParsed = mfParsePrice(mv);
+    const linkCard = mfParseCardLink(link ? link.href : '');
     return {
+      cardId: (junkBtn && junkBtn.dataset && junkBtn.dataset.cardid) || linkCard.cardId,
+      season: (junkBtn && junkBtn.dataset && junkBtn.dataset.season) || linkCard.season,
       badge,
       value: mfCardValue(badge, mv),
       badgeClasses,
@@ -1614,21 +1647,24 @@ function main() {
     const titleEl = panel.querySelector('.mf-pack-title');
     const wrap = document.createElement('div');
     wrap.className = 'mf-card-wrap';
+    /* Buttons ABOVE the card (v3.6.0): value/name, then
+       Keep / Gift to main / Sell-or-Junk, note, then the card. */
     wrap.innerHTML =
       '<div class="mf-card-value"></div>' +
+      '<div class="mf-card-name"></div>' +
+      '<div class="mf-card-actions">' +
+      '<button type="button" class="mf-keep">💎 Keep</button>' +
+      '<button type="button" class="mf-gift">🎁 Gift → main</button>' +
+      '<button type="button" class="mf-sell">Sell</button>' +
+      '</div>' +
+      '<div class="mf-card-note"></div>' +
       '<div class="mf-card-stage">' +
       '<div class="mf-card-slot"></div>' +
       '<div class="mf-card-shine"></div>' +
       '<div class="mf-stamp mf-stamp-keep">KEEP</div>' +
+      '<div class="mf-stamp mf-stamp-gift">GIFT</div>' +
       '<div class="mf-stamp mf-stamp-sell">SELL</div>' +
-      '</div>' +
-      '<div class="mf-card-bar">' +
-      '<div class="mf-card-name"></div>' +
-      '<div class="mf-card-note"></div>' +
-      '<div class="mf-card-actions">' +
-      '<button type="button" class="mf-keep">💎 Keep</button>' +
-      '<button type="button" class="mf-sell">Sell</button>' +
-      '</div></div>';
+      '</div>';
     container.classList.remove('mf-original-hidden');
     wrap.querySelector('.mf-card-slot').appendChild(container);
     grid.appendChild(wrap);
@@ -1638,6 +1674,7 @@ function main() {
       auctionUrl: info.href || '', sellPrice: null,
       sellBtn: wrap.querySelector('.mf-sell'),
       keepBtn: wrap.querySelector('.mf-keep'),
+      giftBtn: wrap.querySelector('.mf-gift'),
       noteEl: wrap.querySelector('.mf-card-note'),
       flipState: swipeDeck ? 'facedown' : 'faceup',
       confirm: null, sellPhase: 'idle', submitting: false,
@@ -1648,6 +1685,9 @@ function main() {
     card.keepBtn.addEventListener('click', () => {
       if (card.confirm) mfCancelSellConfirm(card, mfAllCards(), titleEl, statusEl);
       else mfKeepCard(card, mfAllCards(), titleEl, statusEl);
+    });
+    card.giftBtn.addEventListener('click', () => {
+      mfGiftCard(card, mfAllCards(), titleEl, statusEl);
     });
     card.sellBtn.addEventListener('click', () => {
       if (card.confirm) mfSubmitSellConfirm(card, mfAllCards(), titleEl, statusEl);
@@ -1701,6 +1741,11 @@ function main() {
       || (mfBusy && !confirming);
     card.sellBtn.disabled = pairLocked || (!confirming && !st.enabled);
     card.keepBtn.disabled = pairLocked;
+    if (card.giftBtn) {
+      const gs = mfGiftButtonState(mainNation, loggedNation || targetNation);
+      card.giftBtn.textContent = gs.label;
+      card.giftBtn.disabled = pairLocked || confirming || !gs.enabled;
+    }
   }
 
   function mfKeepCard(card, cards, titleEl, statusEl) {
@@ -1790,6 +1835,7 @@ function main() {
     let start = null;
     const stamps = {
       keep: el.querySelector('.mf-stamp-keep'),
+      gift: el.querySelector('.mf-stamp-gift'),
       sell: el.querySelector('.mf-stamp-sell'),
     };
     const setStamps = (dx, dy) => {
@@ -1871,6 +1917,16 @@ function main() {
         await mfSellTap(card, cards, titleEl, statusEl);
         return;
       }
+      if (act === 'gift') {
+        el.style.transition = 'transform .3s ease, opacity .3s ease';
+        el.style.transform = 'translate(0,-120vh) rotate(-6deg)';
+        el.style.opacity = '0';
+        setStamps(0, 0);
+        await mfSleep(310);
+        el.style.transition = ''; el.style.transform = ''; el.style.opacity = '';
+        await mfGiftCard(card, cards, titleEl, statusEl);
+        return;
+      }
       el.style.transition = 'transform .3s ease, opacity .3s ease';
       el.style.transform = 'translate(-120vw,6vh) rotate(-18deg)';
       el.style.opacity = '0';
@@ -1898,7 +1954,103 @@ function main() {
      button removed or disabled, or card content changed; 4s with
      no visible change = honest message, card stays, no auto-retry.
      Sequential: busy-lock held until the ajax settles. */
+  /* API card command (v3.6.0): prepare (X-Password) -> token +
+     X-Pin -> execute. Password from ⚙ settings, sent only to
+     nationstates.net. One manual action, sequential, no auto-retry.
+     Returns {ok, message}. */
+  async function mfApiCardCommand(command, card, extra) {
+    const nation = loggedNation || targetNation || '';
+    const creds = loadCreds();
+    const password = creds.overrides[nation] || creds.shared || '';
+    if (!password) return { ok: false, message: 'no password saved in ⚙ settings' };
+    if (!card.info.cardId || !card.info.season) {
+      return { ok: false, message: 'card id/season not found on card' };
+    }
+    const apiUrl = 'https://www.nationstates.net/cgi-bin/api.cgi?script='
+      + 'MobileFarm__by_9003__usedBy_' + encodeURIComponent(loadCreds().main || 'unknown')
+      + '&userclick=' + Date.now();
+    const post = async (params, headers) => {
+      const wait = Math.max(0, 700 - (Date.now() - mfLastFetchAt));
+      if (wait) await mfSleep(wait);
+      mfLastFetchAt = Date.now();
+      const res = await fetch(apiUrl, { method: 'POST', credentials: 'same-origin',
+        headers: Object.assign({ 'Content-Type': 'application/x-www-form-urlencoded' }, headers),
+        body: new URLSearchParams(params).toString() });
+      return { status: res.status, text: await res.text(),
+        pin: res.headers.get('X-Pin') };
+    };
+    try {
+      const prep = await post(mfApiCommandParams(command, nation,
+        card.info.cardId, card.info.season, extra, 'prepare'),
+        { 'X-Password': password });
+      const token = mfParseApiSuccess(prep.text);
+      if (prep.status !== 200 || !token || !prep.pin) {
+        return { ok: false, message: 'prepare failed (HTTP ' + prep.status + ')' };
+      }
+      const exec = await post(mfApiCommandParams(command, nation,
+        card.info.cardId, card.info.season, extra, 'execute', token),
+        { 'X-Pin': prep.pin });
+      if (exec.status !== 200 || !mfParseApiSuccess(exec.text)) {
+        return { ok: false, message: 'execute failed (HTTP ' + exec.status + ')' };
+      }
+      return { ok: true, message: '' };
+    } catch (e) {
+      return { ok: false, message: e.message };
+    }
+  }
+
+  /* Junk via API first (v3.6.0); fallback to page ajax junk. */
   async function mfJunkCard(card, cards, titleEl, statusEl) {
+    if (mfBusy || card.state !== 'open' || card.confirm) return false;
+    const creds = loadCreds();
+    const nation = loggedNation || targetNation || '';
+    const hasPw = !!(creds.overrides[nation] || creds.shared);
+    if (mfJunkRoute(hasPw, card.info.cardId, card.info.season) === 'api') {
+      mfSetBusy(cards, true);
+      statusEl.textContent = '🗑 Junking ' + card.info.name + ' via API…';
+      const r = await mfApiCardCommand('junkcard', card, {});
+      if (r.ok) {
+        statusEl.textContent = '🗑 Junked ' + card.info.name + ' via API — next card ready.';
+        mfVibrate(20);
+        mfMarkCard(card, cards, titleEl, 'junked', 'Junked 🗑 (API)');
+        return true;
+      }
+      mfSetBusy(cards, false);
+      statusEl.textContent = '⚠️ API junk failed (' + r.message
+        + ') — falling back to page junk button…';
+    }
+    return mfPageJunkCard(card, cards, titleEl, statusEl);
+  }
+
+  /* Gift to main via API giftcard (fee = junk value). */
+  async function mfGiftCard(card, cards, titleEl, statusEl) {
+    if (mfBusy || card.state !== 'open' || card.confirm) return false;
+    const gs = mfGiftButtonState(mainNation, loggedNation || targetNation);
+    if (!gs.enabled) {
+      statusEl.textContent = gs.reason === 'already-main'
+        ? 'Already on your main — Keep or Sell.'
+        : 'Set your main nation in sheet Setup / ⚙ to gift.';
+      return false;
+    }
+    mfSetBusy(cards, true);
+    statusEl.textContent = '🎁 Gifting ' + card.info.name + ' to '
+      + mainNation.replace(/_/g, ' ') + '…';
+    const r = await mfApiCardCommand('giftcard', card, { to: mainNation });
+    if (r.ok) {
+      statusEl.textContent = '🎁 Gifted ' + card.info.name + ' to '
+        + mainNation.replace(/_/g, ' ') + ' — next card ready.';
+      mfVibrate([25, 40, 25]);
+      mfMarkCard(card, cards, titleEl, 'gifted',
+        'Gifted 🎁 → ' + mainNation.replace(/_/g, ' '));
+      return true;
+    }
+    mfSetBusy(cards, false);
+    statusEl.textContent = '⚠️ Gift failed (' + r.message
+      + ') — card stays, nothing auto-retried.';
+    return false;
+  }
+
+  async function mfPageJunkCard(card, cards, titleEl, statusEl) {
     if (mfBusy || card.state !== 'open' || card.confirm) return false;
     const junkBtn = card.container.querySelector('.deckcard-junk-button')
       || card.info.junkBtn;
@@ -2221,7 +2373,7 @@ function main() {
       '<h2>Mobile Farm settings</h2>' +
       '<p>Enter the same password here and in the sheet: the sheet uses its copy for the API queue, this copy switches logins. ' +
       'Stored only on this phone (userscript storage / this site\'s localStorage). ' +
-      'Sent only to nationstates.net when you tap a login button.</p>' +
+      'Sent only to nationstates.net when you tap login, junk, or gift (API junk/gift use it).</p>' +
       '<label>Main nation<input id="mf-set-main" autocapitalize="none"></label>' +
       '<label>Shared puppet password<input id="mf-set-shared" type="password"></label>' +
       '<label>Per-nation overrides (nation,password per line)' +
@@ -2393,11 +2545,14 @@ function main() {
         25%{opacity:1}100%{opacity:0;transform:translateX(120%)}}
       #mf-pack-cards .deckcard-info-cardbuttons{display:none!important}
       .mf-card-bar{margin-top:10px}
+      .mf-card-actions{margin:8px 0 10px}
+      .mf-card-actions .mf-gift{background:linear-gradient(180deg,#b07fe8,#7d4fc9);
+        color:#fff;box-shadow:0 6px 20px rgba(140,90,220,.45);font-size:20px}
       .mf-card-name{font-size:19px;font-weight:800;color:#f2f4fa;text-align:center;
         white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
       .mf-card-note{font-size:15px;color:#ffd479;min-height:19px;text-align:center}
       .mf-card-actions{display:flex;gap:10px;margin-top:8px}
-      .mf-card-actions button{flex:1;min-height:86px;font-size:25px;font-weight:900;
+      .mf-card-actions button{flex:1;min-height:86px;font-size:22px;font-weight:900;
         border:0;border-radius:16px;padding:10px 4px;letter-spacing:.4px}
       .mf-card-actions .mf-sell{background:linear-gradient(180deg,#4be38a,#25a85c);
         color:#04180b;box-shadow:0 6px 20px rgba(55,201,120,.4)}
@@ -2428,6 +2583,7 @@ function main() {
         opacity:0;pointer-events:none;background:rgba(10,12,18,.55)}
       .mf-stamp-keep{left:14px;color:#8fb7ff;border-color:#8fb7ff;transform:rotate(-12deg)}
       .mf-stamp-sell{right:14px;color:#37c978;border-color:#37c978;transform:rotate(12deg)}
+      .mf-stamp-gift{left:50%;margin-left:-52px;color:#c9a6ff;border-color:#c9a6ff}
       .mf-card-actions .mf-confirming{background:linear-gradient(180deg,#ffd23e,#e0a02b);
         color:#2b1a02;box-shadow:0 6px 22px rgba(255,210,62,.55);
         outline:3px solid #fff3c4;outline-offset:-3px}

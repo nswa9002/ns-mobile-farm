@@ -383,7 +383,7 @@ for (const frag of ['initPackProcessing', 'mfFaceDownControl', 'mf-pack-panel',
   'mfAssembleSellFields', '🗑 Junk', 'Sell @ ']) {
   assert(user.includes(frag), 'pack processing wiring: ' + frag);
 }
-assert(user.includes('@version      3.5.0'), 'userscript version bumped');
+assert(user.includes('@version      3.6.0'), 'userscript version bumped');
 
 /* bid badge labeling: NO automatic auction fetches (10/min rule).
    .deckcard-card-buyers is the pack-reveal badge community scripts read. */
@@ -460,7 +460,7 @@ console.log('test-queue.js: bid-badge assertions passed');
 console.log('test-queue.js: pack-processing assertions passed');
 
 /* ---- inline pack opening: toggle + literal real-button click ---- */
-assert(user.includes('@version      3.5.0'), 'userscript version bumped');
+assert(user.includes('@version      3.6.0'), 'userscript version bumped');
 /* no fetch-based opening left: no constructed open URL, no form copying,
    no retry ladder */
 for (const gone of ['mfInlineOpenUrl', 'mfPlainDeckUrl', 'mfExtractOpenPackAction',
@@ -626,7 +626,7 @@ assert.strictEqual(U.mfSwipeDirection(120, -10, 300), 'right');
 assert.strictEqual(U.mfSwipeDirection(-79, 0, 300), null, 'below threshold');
 assert.strictEqual(U.mfSwipeDirection(-200, 0, 2000), null, 'slow drag');
 assert.deepStrictEqual(['left','up','right','down'].map(U.mfSwipeAction),
-  ['keep', null, 'sell', null], 'only keep/sell');
+  ['keep', 'gift', 'sell', null], 'keep/gift/sell');
 assert.strictEqual(U.mfDeckNextIndex(['kept','open','open'], 0), 1);
 assert.strictEqual(U.mfDeckNextIndex(['kept','sold','kept'], 1), -1, 'pack done');
 assert.strictEqual(U.mfDeckProgress(['kept','open','open','open','open'], 1).label, 'Card 2/5');
@@ -670,9 +670,8 @@ for (const frag of ['mfInitRevealDeck', 'mfAttachCardSwipe', 'mfFlipCardUp',
   'mf-pack-dots', 'mf-pack-summary', 'mfSellPricing', 'mfSwipe']) {
   assert(user.includes(frag), 'reveal deck wiring: ' + frag);
 }
-for (const gone of ['mfGiftCard', 'mf-stamp-gift',
-  'mf-gift', 'pre-flip face-up']) {
-  assert(!user.includes(gone), 'gift removed (junk returned v3.5.0): ' + gone);
+for (const gone of ['pre-flip face-up']) {
+  assert(!user.includes(gone), 'removed: ' + gone);
 }
 assert(html.includes('id="swipeDeck"'), 'sheet reveal toggle');
 assert(html.includes('Power-pack reveal'), 'sheet reveal copy');
@@ -785,3 +784,34 @@ assert.strictEqual(U.mfPackSummary([
 ]).junked, 1);
 assert(/Junked 1/.test(U.mfPackSummary([{ state: 'junked', name: 'A', value: 0 }]).label));
 console.log('test-queue.js: v3.5.0 bottom-bar/no-bid-junk assertions passed');
+
+/* ---- v3.6.0: API junk/gift + gift button above card ---- */
+assert.deepStrictEqual(
+  U.mfApiCommandParams('junkcard', 'Test Nation', 123, 5, {}, 'prepare'),
+  { nation: 'test_nation', c: 'junkcard', cardid: '123', season: '5', mode: 'prepare' });
+assert.deepStrictEqual(
+  U.mfApiCommandParams('giftcard', '9007', '42', '4', { to: '9005' }, 'execute', 'tok'),
+  { nation: '9007', c: 'giftcard', cardid: '42', season: '4', to: '9005', mode: 'execute', token: 'tok' });
+assert.strictEqual(U.mfParseApiSuccess('<NATION><SUCCESS>abc</SUCCESS></NATION>'), 'abc');
+assert.strictEqual(U.mfParseApiSuccess('<ERROR>no</ERROR>'), null);
+assert.strictEqual(U.mfJunkRoute(true, '1', '5'), 'api');
+assert.strictEqual(U.mfJunkRoute(false, '1', '5'), 'page', 'no password -> page junk fallback');
+assert.strictEqual(U.mfJunkRoute(true, null, '5'), 'page');
+assert.strictEqual(U.mfGiftButtonState('9005', '9007').enabled, true);
+assert.strictEqual(U.mfGiftButtonState('9005', '9007').label, '🎁 Gift → 9005');
+assert.strictEqual(U.mfGiftButtonState('', '9007').enabled, false);
+assert.strictEqual(U.mfGiftButtonState('9005', '9005').reason, 'already-main');
+assert.strictEqual(U.mfNextCardState('open', 'gift'), 'gifted');
+assert.strictEqual(U.mfSwipeAction('up'), 'gift');
+for (const frag of ['mfApiCardCommand', "'junkcard'", "'giftcard'",
+  'mfPageJunkCard', 'mfGiftCard', 'mf-gift', '🎁 Gift → ',
+  'falling back to page junk button', 'X-Password', 'X-Pin']) {
+  assert(user.includes(frag), 'v3.6.0 wiring: ' + frag);
+}
+/* buttons above card: actions markup precedes stage markup */
+assert(user.indexOf('mf-card-actions') < user.indexOf('mf-card-stage'),
+  'buttons above card');
+assert(user.indexOf('mf-keep') < user.indexOf('mf-gift')
+  && user.indexOf('mf-gift') < user.indexOf('mf-sell'),
+  'order Keep / Gift / Sell');
+console.log('test-queue.js: v3.6.0 api-junk/gift/buttons-above assertions passed');
