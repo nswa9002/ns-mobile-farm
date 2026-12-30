@@ -383,7 +383,7 @@ for (const frag of ['initPackProcessing', 'mfFaceDownControl', 'mf-pack-panel',
   'mfAssembleSellFields', '🗑 Junk', 'Sell @ ']) {
   assert(user.includes(frag), 'pack processing wiring: ' + frag);
 }
-assert(user.includes('@version      3.20.1'), 'userscript version bumped');
+assert(user.includes('@version      3.20.2'), 'userscript version bumped');
 
 /* bid badge labeling: NO automatic auction fetches (10/min rule).
    .deckcard-card-buyers is the pack-reveal badge community scripts read. */
@@ -483,7 +483,7 @@ console.log('test-queue.js: bid-badge assertions passed');
 console.log('test-queue.js: pack-processing assertions passed');
 
 /* ---- inline pack opening: toggle + literal real-button click ---- */
-assert(user.includes('@version      3.20.1'), 'userscript version bumped');
+assert(user.includes('@version      3.20.2'), 'userscript version bumped');
 /* no fetch-based opening left: no constructed open URL, no form copying,
    no retry ladder */
 for (const gone of ['mfInlineOpenUrl', 'mfPlainDeckUrl', 'mfExtractOpenPackAction',
@@ -1602,7 +1602,7 @@ console.log('test-queue.js: compact settings assertions passed');
 /* ---- tap stats session + overall (v3.20.0) ---- */
 {
   const U10 = require(path.join(__dirname, 'ns-mobile-farm.user.js'));
-  assert(user.includes('@version      3.20.1'), 'userscript version bumped');
+  assert(user.includes('@version      3.20.2'), 'userscript version bumped');
   assert(html.includes('sheet v3.20.0'), 'sheet version bumped');
   assert.deepStrictEqual(H.MF_TAP_ACTIONS, U10.MF_TAP_ACTIONS);
   assert.deepStrictEqual(H.MF_TAP_ACTIONS,
@@ -1710,29 +1710,75 @@ console.log('test-queue.js: compact settings assertions passed');
   console.log('test-queue.js: tap stats assertions passed');
 }
 
-/* ---- bar lockout (v3.20.0) ---- */
+/* ---- bar lockout: request-dispatch only (v3.20.2) ---- */
 {
   for (const frag of ['let mfBarLocked = false', 'function mfLockBar(',
-    'function mfUnlockBar()', '⏳ Working…', '⏳ Loading…',
+    'function mfUnlockBar()', 'function mfBeginRequestLock()',
+    'function mfEndRequestLock()', '⏳ Working…',
     "{ locked: true }", 'mf-captcha-locked', 'bar locked: ',
-    'if (!lockExempt()) mfLockBar();',
     'if (mfBarLocked) { e.preventDefault(); return; }',
     'mfBarLocked = locked;', 'primaryBtn.disabled = locked;',
-    'if (busy && !(opts && opts.bar === false)) mfLockBar();',
-    'else mfUnlockBar();',
     'document.body.dataset.mfAnswered', "ctrl.el.style.pointerEvents = 'none'",
     'submit.disabled = true;', '⏳ Logging in…',
-    "{ lockExempt: true }"]) {
+    'mfLoginSpent', '{ transient: true }']) {
     assert(user.includes(frag), 'lockout wiring: ' + frag);
   }
-  /* lock fires before the action in both swipe and click paths */
-  assert(user.indexOf('if (!lockExempt()) mfLockBar();')
-    < user.indexOf('fire();', user.indexOf('if (!lockExempt()) mfLockBar();')),
-    'swipe locks before firing');
-  console.log('test-queue.js: bar lockout assertions passed');
+  /* NO lock on tap/swipe, NO Loading lock on arrival */
+  assert(!user.includes('⏳ Loading…'), 'no Loading lock on arrival');
+  assert(!user.includes('lockExempt'), 'no tap-lock exemption left');
+  const swipeFn = user.slice(user.indexOf('function attachSwipe('),
+    user.indexOf('function mfClearLockWatchdog()'));
+  assert(!swipeFn.includes('mfLockBar'), 'attachSwipe never locks on tap/swipe');
+  /* navigation (back/next) never locks; spent flags stop double-taps */
+  for (const fnName of ['function backButton(', 'function nextStopButton()']) {
+    const seg = user.slice(user.indexOf(fnName),
+      user.indexOf('\n  }', user.indexOf(fnName)));
+    assert(!seg.includes('mfLockBar'), fnName + ' does not lock');
+    assert(seg.includes('let spent = false'), fnName + ' spent flag');
+  }
+  /* card-busy never locks the bar */
+  const busyFn = user.slice(user.indexOf('function mfSetBusy('),
+    user.indexOf('function mfPackTotals('));
+  assert(!busyFn.includes('mfLockBar') && !busyFn.includes('mfUnlockBar'),
+    'mfSetBusy is card-busy only');
+  /* fetch locks at dispatch (after spacing wait), unlocks in finally */
+  for (const fnName of ['async function mfSpacedFetch(', 'async function mfApiPost(']) {
+    const seg = user.slice(user.indexOf(fnName),
+      user.indexOf('\n  }', user.indexOf(fnName)));
+    assert(seg.indexOf('await mfSleep(wait)') < seg.indexOf('mfBeginRequestLock()'),
+      fnName + ' spacing wait is unlocked');
+    assert(seg.indexOf('mfBeginRequestLock()') < seg.indexOf('await fetch('),
+      fnName + ' locks as fetch is sent');
+    assert(seg.includes('finally') && seg.includes('mfEndRequestLock()'),
+      fnName + ' unlocks on response/error');
+  }
+  /* form-submit locks fire on submit, not on the preceding tap */
+  assert(user.includes("f.addEventListener('submit', () => mfLockBar())"),
+    'answer locks on submit fired');
+  assert(user.includes("form.addEventListener('submit', (e) => {"),
+    'login locks on submit fired');
+  /* open-pack / proceed / page-junk lock after dispatch click */
+  const openFn = user.slice(user.indexOf('async function clickRealOpenButton('),
+    user.indexOf('function restoreOpenButton('));
+  assert(openFn.indexOf('ctrl.el.click()') < openFn.indexOf("{ locked: true }"),
+    'open-pack locks after dispatch');
+  const captchaFn = user.slice(user.indexOf('function showCaptcha('),
+    user.indexOf('function compactDilemma()'));
+  assert(captchaFn.indexOf('ctrl.click()')
+    < captchaFn.indexOf("showPrimary('▶ Proceeding…'"),
+    'proceed locks after dispatch');
+  assert(captchaFn.includes("{ locked: true, noWatchdog: true }"),
+    'captcha lock unchanged');
+  const junkFn = user.slice(user.indexOf('async function mfPageJunkCard('),
+    user.indexOf('/* Sell tap = preparation only'));
+  assert(junkFn.indexOf('junkBtn.click()') < junkFn.indexOf('mfLockBar()'),
+    'page junk locks after ajax dispatch');
+  assert(junkFn.includes('mfUnlockBar(); /* ajax settled'),
+    'page junk unlocks when settled');
+  console.log('test-queue.js: request-only lockout assertions passed');
 }
 
-/* ---- lockout watchdog + in-page completion unlock (v3.20.1) ---- */
+/* ---- lockout watchdog + in-page completion unlock ---- */
 {
   const U11 = require(path.join(__dirname, 'ns-mobile-farm.user.js'));
   assert.strictEqual(U11.MF_LOCK_WATCHDOG_MS, 15000);

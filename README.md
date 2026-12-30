@@ -154,20 +154,22 @@ swipe up on it.
    Setup. Counts live in the userscript's localStorage and ride back
    to the sheet in the return/chain URLs (`mfTaps` snapshot, merged
    by session id so revisiting a return link never double-counts).
-7. **Bar lockout:** the instant you tap/swipe the big bar it locks —
-   greyed "⏳ Working…", tap and swipe ignored — and stays locked
-   through navigation and page load (the next page starts as
-   "⏳ Loading…"), API fetch/submit, pack-open watch and login
-   submit. It unlocks as soon as the next genuinely actionable state
-   renders — including in-page completions that change no page
-   (last card sold/gifted/kept/junked, pack complete → Next/Back) —
-   or an error state offers a retry. The lock is only for waiting on
-   a response or a navigation: if neither lands within 15 seconds
-   (a click that changed nothing, a lost response), a watchdog
-   auto-releases it and restores the actionable bar (captcha lock
-   exempt; the **i** diagnostics count watchdog fires).
-   Double-taps cannot double-submit an answer, pack open, sale,
-   gift, next-puppet or Proceed.
+7. **Bar lockout (request-only):** tapping or swiping the big bar
+   does **not** lock it, and pages never arrive with a "Loading…"
+   lock. The bar locks (greyed "⏳ Working…") only once a request
+   has actually been dispatched — a fetch sent (sell fetch/submit,
+   API gift/junk prepare and execute each lock separately, with the
+   bar unlocked in between), a form submit fired (login, issue
+   answer, pack open, captcha Proceed), or the page's junk ajax
+   clicked — and it unlocks immediately when that response returns
+   or errors, or when an in-page completion renders the next state
+   (pack complete → Next/Back). Navigation (Next puppet, Back to
+   queue, go-to-deck) never locks. Double-taps are stopped by
+   per-action spent flags (answered, opening, proceeded, login,
+   back/next) instead of a grey lockout. If a dispatched request
+   never returns within 15 seconds, a watchdog auto-releases the
+   lock and restores the actionable bar (captcha lock exempt; the
+   **i** diagnostics count watchdog fires).
 8. **Captcha ("Paperwork Inspection"):** if NationStates interposes
    a captcha page, the big bar locks as **🔒 Complete captcha
    above** (greyed, taps do nothing) and the captcha is scrolled
@@ -206,8 +208,9 @@ Built to the NationStates script rules:
 - Captchas are never solved, bypassed, or auto-submitted: the bar
   locks until you solve one, and Proceed is your tap on the page's
   own control.
-- Actions are sequential (simultaneity rule): buttons lock while one
-  is in flight.
+- Actions are sequential (simultaneity rule): card buttons disable
+  while one action is in flight, and the big bar locks only while a
+  dispatched request is actually in flight.
 - Tool-crafted requests identify the tool (`script=` + `userclick=`).
 - No automatic page scraping for card values: bid/market-value labels
   come from badges already in the page. Fetches happen only on your
