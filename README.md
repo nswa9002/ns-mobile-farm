@@ -255,3 +255,5 @@ Built to the NationStates script rules:
   every active page and locks the bar geometry with `!important`, so
   Answer is the same physical size as Open pack. The **i** panel
   reports the bar's measured size and viewport for bug reports.
+
+Pack cards carry a rarity glow (common subtle, uncommon green, rare blue, ultra-rare purple, epic orange/gold, legendary strong gold pulsing) in manual, inline-sell and grid views; ultra-light mode disables it.

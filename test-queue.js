@@ -383,7 +383,7 @@ for (const frag of ['initPackProcessing', 'mfFaceDownControl', 'mf-pack-panel',
   'mfAssembleSellFields', 'Junk', 'Sell @ ']) {
   assert(user.includes(frag), 'pack processing wiring: ' + frag);
 }
-assert(user.includes('@version      3.22.0'), 'userscript version bumped');
+assert(user.includes('@version      3.23.0'), 'userscript version bumped');
 
 /* bid badge labeling: NO automatic auction fetches (10/min rule).
    .deckcard-card-buyers is the pack-reveal badge community scripts read. */
@@ -483,7 +483,7 @@ console.log('test-queue.js: bid-badge assertions passed');
 console.log('test-queue.js: pack-processing assertions passed');
 
 /* ---- inline pack opening: toggle + literal real-button click ---- */
-assert(user.includes('@version      3.22.0'), 'userscript version bumped');
+assert(user.includes('@version      3.23.0'), 'userscript version bumped');
 /* no fetch-based opening left: no constructed open URL, no form copying,
    no retry ladder */
 for (const gone of ['mfInlineOpenUrl', 'mfPlainDeckUrl', 'mfExtractOpenPackAction',
@@ -1602,8 +1602,8 @@ console.log('test-queue.js: compact settings assertions passed');
 /* ---- tap stats session + overall (v3.20.0) ---- */
 {
   const U10 = require(path.join(__dirname, 'ns-mobile-farm.user.js'));
-  assert(user.includes('@version      3.22.0'), 'userscript version bumped');
-  assert(html.includes('sheet v3.22.0'), 'sheet version bumped');
+  assert(user.includes('@version      3.23.0'), 'userscript version bumped');
+  assert(html.includes('sheet v3.23.0'), 'sheet version bumped');
   assert.deepStrictEqual(H.MF_TAP_ACTIONS, U10.MF_TAP_ACTIONS);
   assert.deepStrictEqual(H.MF_TAP_ACTIONS,
     ['login','answer','openPack','sellFetch','sellConfirm','gift','junk',
@@ -1813,10 +1813,10 @@ console.log('test-queue.js: compact settings assertions passed');
 }
 
 
-/* ---- dark mode + minimal pack view (v3.22.0) ---- */
+/* ---- dark mode + minimal pack view (v3.23.0) ---- */
 {
   for (const frag of ['--bg:#0e1626','--card:#16233c','--ink:#f2e9d0','--gold-soft:#c9a227',
-    'color-scheme:dark',"font-family:Georgia,'Times New Roman',serif",'sheet v3.22.0'])
+    'color-scheme:dark',"font-family:Georgia,'Times New Roman',serif",'sheet v3.23.0'])
     assert(html.includes(frag), 'sheet dark theme: ' + frag);
   for (const frag of ['background:#24365e;color:#f2e9d0','border:2px solid #c9a227!important',
     "font-family:Georgia,'Times New Roman',serif",'height:120px!important',
@@ -1837,4 +1837,21 @@ console.log('test-queue.js: compact settings assertions passed');
     assert(!user.includes(e) && !html.includes(e), 'no emoji overload: ' + e);
   assert(!user.includes('linear-gradient') && !user.includes('radial-gradient'),
     'flat design, no gradients');
+}
+
+/* ---- rarity card glow restored (v3.23.0) ---- */
+{
+  const colors={common:'#9aa4bd',uncommon:'#3fae5a',rare:'#3b82f6','ultra-rare':'#a855f7',epic:'#f59e0b',legendary:'#ffd23e'};
+  for(const [r,c] of Object.entries(colors)){
+    assert.strictEqual(U.mfRarityTier(r,0.01).color,c,'glow color '+r);
+    assert(U.mfRarityTier(r,0.01).glow.startsWith('rgba('),'glow rgba '+r);
+  }
+  for(const frag of ["card.row.classList.toggle('mf-glow', !ultraLight)",
+    "tier.key === 'legendary'","0 0 42px 10px var(--mf-rarity-glow)",
+    '@keyframes mf-legendary-pulse','mf-glow-legendary .mf-card-slot',
+    'html.mf-ultralight .mf-glow .mf-card-slot{box-shadow:none!important;animation:none!important}'])
+    assert(user.includes(frag),'rarity glow: '+frag);
+  assert(!user.includes('html.mf-ultralight .mf-glow .mf-card-slot{box-shadow:0 0 0 3px'),
+    'ultra-light has no glow ring');
+  console.log('test-queue.js: rarity glow assertions passed');
 }

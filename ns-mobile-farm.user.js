@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NS Mobile Farm
 // @namespace    ns-mobile-farm
-// @version      3.22.0
+// @version      3.23.0
 // @description  Touch companion for the Mobile Farm tap-through sheet: ONE huge fixed right-side button (tap or swipe up) drives everything in inline mode — Next, log in, answer, open pack, back to queue. Pack opening feels like a power-pack app: burst, cards dealt one at a time, highest value first, auto-flipped face-up as shown (toggleable, rarity glow); KEEP or SELL never locked — values read from the card before flipping — sell at the standing bid price only when bid >= MV (bid below MV never sells — gift rules or skip; manual Sell disabled) — the Sell button itself becomes Confirm — + localid, disabled with no MV/bid. Optional inline-sell mode: big bar two-tap sells and one-tap gifts pack cards by per-rarity thresholds (gift when value is over 1.00 by default, legendaries always gift, gift beats sell; bid below MV never sells), results pass back to queue. Captcha ("Paperwork Inspection") pages lock the big bar until you solve the captcha yourself, then the bar becomes Proceed and clicks the page's own Proceed control — never solved or bypassed for you. Tap stats count every action tap by type per session and overall (sheet panel + diagnostics). The big bar does NOT lock on tap or on page arrival/navigation; it locks only once a request has actually been dispatched (fetch sent, form submit fired, page ajax clicked) and unlocks immediately when that response returns or errors, with a 15s watchdog auto-release if a dispatched request never returns (captcha lock exempt); per-action spent flags prevent double-taps/double submits without a grey lockout. Skip-queue-between-puppets (default on): after a stop finishes the bar goes straight to the next puppet in the chain, Back to queue stays as the small escape; gift is API c=giftcard prepare+execute in one tap, no page form. Only acts on URLs carrying mobilefarm=1. Never auto-clicks a restricted action — every login/answer/open/sell is your gesture (card flips are display-only; auto-flip removes the page's "flipped" class (flipped+ready = back showing; ready alone = face showing) in the DOM, display-only, no clicks or requests).
 // @match        https://www.nationstates.net/*
 // @grant        GM_getValue
@@ -601,19 +601,19 @@ function mfCardValueLine(rarity, valueLabel) {
 function mfRarityTier(rarity, value) {
   const r = String(rarity || '').toLowerCase().replace(/[\s_]+/g, '-');
   const table = {
-    'legendary': { key: 'legendary', label: 'LEGENDARY', celebration: 3, color: '#ffd23e' },
-    'epic': { key: 'epic', label: 'EPIC', celebration: 3, color: '#6b4e9e' },
-    'ultra-rare': { key: 'ultra-rare', label: 'ULTRA RARE', celebration: 2, color: '#b05a2a' },
-    'rare': { key: 'rare', label: 'RARE', celebration: 2, color: '#2c4470' },
-    'uncommon': { key: 'uncommon', label: 'UNCOMMON', celebration: 1, color: '#7ee787' },
-    'common': { key: 'common', label: 'COMMON', celebration: 0, color: '#9aa4bd' },
+    'legendary': { key: 'legendary', label: 'LEGENDARY', celebration: 3, color: '#ffd23e', glow: 'rgba(255,210,62,.95)' },
+    'epic': { key: 'epic', label: 'EPIC', celebration: 3, color: '#f59e0b', glow: 'rgba(245,158,11,.85)' },
+    'ultra-rare': { key: 'ultra-rare', label: 'ULTRA RARE', celebration: 2, color: '#a855f7', glow: 'rgba(168,85,247,.8)' },
+    'rare': { key: 'rare', label: 'RARE', celebration: 2, color: '#3b82f6', glow: 'rgba(59,130,246,.75)' },
+    'uncommon': { key: 'uncommon', label: 'UNCOMMON', celebration: 1, color: '#3fae5a', glow: 'rgba(63,174,90,.65)' },
+    'common': { key: 'common', label: 'COMMON', celebration: 0, color: '#9aa4bd', glow: 'rgba(154,164,189,.4)' },
   };
   if (table[r]) return table[r];
   const v = value == null ? 0 : value;
-  if (v >= 10) return { key: 'epic', label: 'BIG PULL', celebration: 3, color: '#6b4e9e' };
-  if (v >= 2) return { key: 'rare', label: 'NICE PULL', celebration: 2, color: '#2c4470' };
-  if (v >= 0.5) return { key: 'uncommon', label: '', celebration: 1, color: '#7ee787' };
-  return { key: 'common', label: '', celebration: 0, color: '#9aa4bd' };
+  if (v >= 10) return { key: 'epic', label: 'BIG PULL', celebration: 3, color: '#f59e0b', glow: 'rgba(245,158,11,.85)' };
+  if (v >= 2) return { key: 'rare', label: 'NICE PULL', celebration: 2, color: '#3b82f6', glow: 'rgba(59,130,246,.75)' };
+  if (v >= 0.5) return { key: 'uncommon', label: '', celebration: 1, color: '#3fae5a', glow: 'rgba(63,174,90,.65)' };
+  return { key: 'common', label: '', celebration: 0, color: '#9aa4bd', glow: 'rgba(154,164,189,.4)' };
 }
 /* Flip state machine per card: facedown -> flipping -> faceup ->
    decided. Decisions only from faceup; decided is terminal. */
@@ -3190,6 +3190,12 @@ function main() {
     const tier = mfRarityTier(card.info.rarity, card.info.value.value);
     card.row.dataset.rarity = tier.key;
     card.row.style.setProperty('--mf-rarity', tier.color);
+    card.row.style.setProperty('--mf-rarity-glow', tier.glow);
+    /* Old rarity glow around the presented card, every rarity
+       (common subtle, legendary pulsing); ultra-light stays flat. */
+    card.row.classList.toggle('mf-glow', !ultraLight);
+    card.row.classList.toggle('mf-glow-legendary',
+      !ultraLight && tier.key === 'legendary');
   }
   function mfAllCards() {
     if (mfPackCards.length) return mfPackCards;
@@ -3383,10 +3389,12 @@ function main() {
     mfRefreshCardFace(card);
     mfRenderSellButton(card);
     const tier = mfRarityTier(card.info.rarity, card.info.value.value);
-    if (!ultraLight && tier.celebration >= 1) {
+    if (!ultraLight) {
       card.row.classList.add('mf-glow');
-      mfParticles(card.row.querySelector('.mf-card-stage'),
-        tier.celebration * 14, tier.color);
+      card.row.classList.toggle('mf-glow-legendary', tier.key === 'legendary');
+      if (tier.celebration >= 1)
+        mfParticles(card.row.querySelector('.mf-card-stage'),
+          tier.celebration * 14, tier.color);
     }
     if (tier.celebration >= 2) {
       mfVibrate(tier.celebration >= 3 ? [60, 50, 60, 50, 140] : [35, 45, 35]);
@@ -4603,7 +4611,7 @@ function main() {
       #mf-pack-cards{display:grid;grid-template-columns:1fr;gap:14px;
         margin:0 8px 16px;padding-bottom:24px;font-family:-apple-system,system-ui,sans-serif}
       @media (min-width:640px){#mf-pack-cards{grid-template-columns:1fr 1fr}}
-      .mf-card-wrap{--mf-rarity:#b3a888;background:#16233c;border:1px solid #33456b;
+      .mf-card-wrap{--mf-rarity:#b3a888;--mf-rarity-glow:rgba(179,168,136,.4);background:#16233c;border:1px solid #33456b;
         border-radius:12px;padding:12px;box-shadow:0 2px 10px rgba(0,0,0,.5);min-width:0}
       .mf-card-value{font-size:18px;font-weight:900;color:#e3c565;
         text-align:center;margin-bottom:8px;min-height:22px}
@@ -4612,7 +4620,13 @@ function main() {
       .mf-card-slot{display:flex;justify-content:center;overflow:hidden;
         border-radius:14px;transition:box-shadow .4s ease}
       .mf-card-slot .deckcard-container{max-width:100%}
-      .mf-glow .mf-card-slot{box-shadow:0 0 0 3px var(--mf-rarity)}
+      .mf-glow .mf-card-slot{box-shadow:0 0 0 2px var(--mf-rarity),
+        0 0 18px 4px var(--mf-rarity-glow),0 0 42px 10px var(--mf-rarity-glow)}
+      .mf-glow-legendary .mf-card-slot{animation:mf-legendary-pulse 1.6s ease-in-out infinite}
+      @keyframes mf-legendary-pulse{0%,100%{box-shadow:0 0 0 3px var(--mf-rarity),
+        0 0 22px 6px var(--mf-rarity-glow),0 0 48px 12px var(--mf-rarity-glow)}
+        50%{box-shadow:0 0 0 3px var(--mf-rarity),
+        0 0 34px 12px var(--mf-rarity-glow),0 0 72px 22px var(--mf-rarity-glow)}}
       .mf-flipping .mf-card-slot{animation:mf-flip .38s ease}
       /* DOM face-up is a class fix only ("flipped ready" = back,
          "ready" = face): no CSS backstop here, because forced
@@ -4699,7 +4713,7 @@ function main() {
       html.mf-ultralight .mf-card-actions .mf-keep{background:#24365e}
       html.mf-ultralight .mf-card-actions .mf-gift{background:#5b4390}
       html.mf-ultralight .mf-card-stage{min-height:0}
-      html.mf-ultralight .mf-glow .mf-card-slot{box-shadow:0 0 0 3px var(--mf-rarity)}
+      html.mf-ultralight .mf-glow .mf-card-slot{box-shadow:none!important;animation:none!important}
     `;
     document.head.appendChild(style);
   }
