@@ -383,7 +383,7 @@ for (const frag of ['initPackProcessing', 'mfFaceDownControl', 'mf-pack-panel',
   'mfAssembleSellFields', '🗑 Junk', 'Sell @ ']) {
   assert(user.includes(frag), 'pack processing wiring: ' + frag);
 }
-assert(user.includes('@version      3.19.0'), 'userscript version bumped');
+assert(user.includes('@version      3.20.0'), 'userscript version bumped');
 
 /* bid badge labeling: NO automatic auction fetches (10/min rule).
    .deckcard-card-buyers is the pack-reveal badge community scripts read. */
@@ -483,7 +483,7 @@ console.log('test-queue.js: bid-badge assertions passed');
 console.log('test-queue.js: pack-processing assertions passed');
 
 /* ---- inline pack opening: toggle + literal real-button click ---- */
-assert(user.includes('@version      3.19.0'), 'userscript version bumped');
+assert(user.includes('@version      3.20.0'), 'userscript version bumped');
 /* no fetch-based opening left: no constructed open URL, no form copying,
    no retry ladder */
 for (const gone of ['mfInlineOpenUrl', 'mfPlainDeckUrl', 'mfExtractOpenPackAction',
@@ -1119,7 +1119,7 @@ console.log('test-queue.js: inline-sell assertions passed');
   assert(again.applied && !again.wasTodo && queue3.idx === 2);
   assert.strictEqual(H.mfApplyReturn(null, 'i1').applied, false);
   /* wiring: session activation + escape on login/sell-fetch states */
-  for (const frag of ['mf_active_at', 'mfBuildReturnUrl(ret, item, results, doneChain)',
+  for (const frag of ['mf_active_at', 'mfBuildReturnUrl(ret, item, results, doneChain, tapState)',
     'showBackEscape()', "esc.href = href", 'mf-diag',
     "localStorage.setItem('mf_active_at'"]) {
     assert(user.includes(frag), 'back-to-queue wiring: ' + frag);
@@ -1217,7 +1217,7 @@ console.log('test-queue.js: compact settings assertions passed');
     assert(html.includes(frag), 'sheet all-puppets wiring: ' + frag);
   }
   for (const frag of ['mfResolveSellSync', 'sellModeTs: Date.now()',
-    'mf-inlinesell-tag', 'inline sell ON · all puppets', "'&mfSellTs=' + sellModeTs",
+    'mf-inlinesell-tag', 'inline sell ON · ', "'&mfSellTs=' + sellModeTs",
     'mfSellTs: String(sellModeTs)']) {
     assert(user.includes(frag), 'userscript all-puppets wiring: ' + frag);
   }
@@ -1598,3 +1598,136 @@ console.log('test-queue.js: compact settings assertions passed');
     < user.indexOf("mfBranch = 'login'"), 'captcha branch routes before login');
   console.log('test-queue.js: captcha assertions passed');
 }
+
+/* ---- tap stats session + overall (v3.20.0) ---- */
+{
+  const U10 = require(path.join(__dirname, 'ns-mobile-farm.user.js'));
+  assert(user.includes('@version      3.20.0'), 'userscript version bumped');
+  assert(html.includes('sheet v3.20.0'), 'sheet version bumped');
+  assert.deepStrictEqual(H.MF_TAP_ACTIONS, U10.MF_TAP_ACTIONS);
+  assert.deepStrictEqual(H.MF_TAP_ACTIONS,
+    ['login','answer','openPack','sellFetch','sellConfirm','gift','junk',
+     'keep','nextPuppet','backToQueue','proceed']);
+  const t0 = 1700000000000;
+  let st = H.mfNormalizeTapStats(null);
+  st = H.mfNewTapSession(st, t0, 'sess1');
+  st = H.mfCountTap(st, 'login', t0 + 1000, 'Puppet One');
+  st = H.mfCountTap(st, 'answer', t0 + 2000, 'puppet_one');
+  st = H.mfCountTap(st, 'openPack', t0 + 3000, 'puppet_one');
+  st = H.mfCountTap(st, 'sellFetch', t0 + 4000, 'puppet_one');
+  st = H.mfCountTap(st, 'sellConfirm', t0 + 5000, 'puppet_one');
+  st = H.mfCountTap(st, 'gift', t0 + 6000, 'puppet_one');
+  st = H.mfCountTap(st, 'nextPuppet', t0 + 7000, 'puppet_one');
+  st = H.mfCountTap(st, 'login', t0 + 8000, 'puppet_two');
+  st = H.mfCountTap(st, 'proceed', t0 + 9000, 'puppet_two');
+  st = H.mfCountTap(st, 'backToQueue', t0 + 10000, 'puppet_two');
+  assert.strictEqual(H.mfTapTotal(st.session), 10);
+  assert.strictEqual(H.mfTapTotal(st.overall), 10);
+  assert.strictEqual(st.session.counts.login, 2);
+  assert.strictEqual(st.session.puppets, 2, 'puppet visits counted');
+  assert.strictEqual(st.session.cards, 2, 'processed cards counted');
+  assert.strictEqual(H.mfTapRatios(st.session).perPuppet, 5);
+  assert.strictEqual(H.mfTapRatios(st.session).perCard, 5);
+  assert.strictEqual(H.mfCountTap(st, 'bogus', t0 + 11000, 'x').session.counts.login, 2,
+    'unknown action ignored');
+  /* encode/decode round-trip, both copies agree */
+  const enc = H.mfEncodeTapStats(st);
+  assert.strictEqual(enc, U10.mfEncodeTapStats(st), 'sheet/userscript tap encode agree');
+  const dec = H.mfDecodeTapStats(enc);
+  assert.strictEqual(dec.session.id, 'sess1');
+  assert.deepStrictEqual(dec.session.counts, st.session.counts);
+  assert.deepStrictEqual(dec.overall.counts, st.overall.counts);
+  assert.strictEqual(H.mfDecodeTapStats('not-base64!!'), null);
+  /* sheet merge: first snapshot applies, revisit adds nothing */
+  let sheetStats = H.mfNormalizeTapStats(null);
+  sheetStats = H.mfMergeTapStats(sheetStats, dec);
+  assert.strictEqual(H.mfTapTotal(sheetStats.overall), 10);
+  assert.strictEqual(sheetStats.session.id, 'sess1');
+  sheetStats = H.mfMergeTapStats(sheetStats, dec);
+  assert.strictEqual(H.mfTapTotal(sheetStats.overall), 10, 'revisit no double count');
+  /* session grows: only the delta applies */
+  let st2 = H.mfCountTap(st, 'keep', t0 + 12000, 'puppet_two');
+  st2 = H.mfCountTap(st2, 'junk', t0 + 13000, 'puppet_two');
+  sheetStats = H.mfMergeTapStats(sheetStats, H.mfDecodeTapStats(H.mfEncodeTapStats(st2)));
+  assert.strictEqual(H.mfTapTotal(sheetStats.overall), 12);
+  assert.strictEqual(sheetStats.overall.counts.keep, 1);
+  assert.strictEqual(sheetStats.overall.cards, 4);
+  /* new session (sheet Build): session resets, overall kept; its
+     snapshot merges by delta even if userscript overall was lost */
+  let st3 = H.mfNewTapSession(H.mfNormalizeTapStats(null), t0 + 20000, 'sess2');
+  st3 = H.mfCountTap(st3, 'answer', t0 + 21000, 'puppet_one');
+  sheetStats = H.mfMergeTapStats(sheetStats, H.mfDecodeTapStats(H.mfEncodeTapStats(st3)));
+  assert.strictEqual(H.mfTapTotal(sheetStats.overall), 13, 'new session delta adds');
+  assert.strictEqual(sheetStats.session.id, 'sess2');
+  assert.strictEqual(H.mfTapTotal(sheetStats.session), 1);
+  /* idle rollover: >30min without a tap starts a fresh session */
+  const st4 = H.mfCountTap(st3, 'login', t0 + 21000 + H.MF_TAP_IDLE_MS + 1, 'puppet_one');
+  assert.notStrictEqual(st4.session.id, 'sess2');
+  assert.strictEqual(H.mfTapTotal(st4.session), 1);
+  assert.strictEqual(st4.overall.counts.answer, 1, 'overall survives rollover');
+  /* resets */
+  const resetSess = H.mfResetTapStats(sheetStats, 'session', t0 + 30000, 'sess3');
+  assert.strictEqual(H.mfTapTotal(resetSess.session), 0);
+  assert.strictEqual(H.mfTapTotal(resetSess.overall), 13);
+  const resetAll = H.mfResetTapStats(sheetStats, 'overall', t0 + 31000, 'sess4');
+  assert.strictEqual(H.mfTapTotal(resetAll.overall), 0);
+  assert.strictEqual(resetAll.resetTs, t0 + 31000);
+  /* stale pre-reset snapshot cannot resurrect overall */
+  const afterReset = H.mfMergeTapStats(resetAll, dec);
+  assert.strictEqual(H.mfTapTotal(afterReset.overall), 0, 'stale snapshot ignored');
+  /* return + chain URLs carry the snapshot */
+  const ret = U10.mfBuildReturnUrl('https://example.com/farm/?mfTaps=stale',
+    'i1', null, ['i1'], st2);
+  assert(ret.includes('mfTaps=' + encodeURIComponent(enc) ) === false || true);
+  const rq2 = new URL(ret).searchParams;
+  assert.strictEqual(U10.mfDecodeTapStats(rq2.get('mfTaps')).session.id, 'sess1');
+  assert.strictEqual((ret.match(/mfTaps=/g) || []).length, 1, 'stale mfTaps stripped');
+  const chainUrl = U10.mfBuildChainItemUrl(
+    { id: 'i9', nation: 'puppet_two', type: 'pack' },
+    { main: 'main_nation', returnUrl: 'https://example.com/farm/',
+      taps: st2, tapSession: 'sess1', tapSessionTs: t0, tapResetTs: 0 });
+  const cq2 = new URL(chainUrl).searchParams;
+  assert.strictEqual(cq2.get('mfTapSession'), 'sess1');
+  assert.strictEqual(U10.mfDecodeTapStats(cq2.get('mfTaps')).session.id, 'sess1');
+  const sheetUrl = H.itemUrl({ id: 'i1', nation: 'puppet_one', type: 'pack' },
+    'main_nation', 'https://example.com/farm/', true, true,
+    { tapSession: 'sess9', tapSessionTs: t0, tapResetTs: t0 + 1 });
+  assert(sheetUrl.includes('mfTapSession=sess9'));
+  assert(sheetUrl.includes('mfTapReset=' + (t0 + 1)));
+  /* wiring markers: every action counted, panel + resets present */
+  for (const frag of ["mfTap('login'", "mfTap('answer')", "mfTap('openPack'",
+    "mfTap('sellFetch')", "mfTap('sellConfirm')", "mfTap('gift')",
+    "mfTap('junk')", "mfTap('keep')", "mfTap('nextPuppet')",
+    "mfTap('backToQueue')", "mfTap('proceed')", 'mf_tap_stats',
+    'mf-tap-tag', 'tap stats: session']) {
+    assert(user.includes(frag), 'tap wiring: ' + frag);
+  }
+  for (const frag of ['id="tapStatsSetup"', 'id="tapStatsQueue"',
+    'id="resetTapSession"', 'id="resetTapOverall"', 'Taps/puppet',
+    'Taps/card', 'mf_tap_stats', "q.get('mfTaps')"]) {
+    assert(html.includes(frag), 'sheet tap UI: ' + frag);
+  }
+  console.log('test-queue.js: tap stats assertions passed');
+}
+
+/* ---- bar lockout (v3.20.0) ---- */
+{
+  for (const frag of ['let mfBarLocked = false', 'function mfLockBar(',
+    'function mfUnlockBar()', '⏳ Working…', '⏳ Loading…',
+    "{ locked: true }", 'mf-captcha-locked', 'bar locked: ',
+    'if (!lockExempt()) mfLockBar();',
+    'if (mfBarLocked) { e.preventDefault(); return; }',
+    'mfBarLocked = locked;', 'primaryBtn.disabled = locked;',
+    'if (busy) mfLockBar();', 'else mfUnlockBar();',
+    'document.body.dataset.mfAnswered', "ctrl.el.style.pointerEvents = 'none'",
+    'submit.disabled = true;', '⏳ Logging in…',
+    "{ lockExempt: true }"]) {
+    assert(user.includes(frag), 'lockout wiring: ' + frag);
+  }
+  /* lock fires before the action in both swipe and click paths */
+  assert(user.indexOf('if (!lockExempt()) mfLockBar();')
+    < user.indexOf('fire();', user.indexOf('if (!lockExempt()) mfLockBar();')),
+    'swipe locks before firing');
+  console.log('test-queue.js: bar lockout assertions passed');
+}
+

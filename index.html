@@ -8,6 +8,7 @@
      extensions (the Userscripts app) do not run inside standalone
      home-screen web apps. -->
 <title>NS Mobile Farm</title>
+<!-- sheet v3.20.0 (tap stats) -->
 <style>
   :root{--bg:#10131a;--card:#1b2030;--ink:#f2f4fa;--mut:#9aa4bd;--acc:#37c978;--acc2:#2b8fe0;--warn:#e0a02b;--bad:#e05252;
     /* ==== SHARED BUTTON GEOMETRY — mirrored exactly in ns-mobile-farm.user.js ====
@@ -40,6 +41,10 @@
   .sellcfg .hd{color:var(--mut);font-size:12px}
   #log{white-space:pre-wrap;font-size:13px;color:var(--mut);max-height:180px;overflow:auto}
   .stats{display:flex;gap:8px;flex-wrap:wrap}.stats div{background:#121625;border-radius:10px;padding:8px 12px;font-size:14px}
+  .tapstats{background:#121625;border-radius:12px;padding:12px;margin:10px 0;font-size:14px}
+  .tapstats table{width:100%;border-collapse:collapse;margin-top:8px}
+  .tapstats th,.tapstats td{padding:4px 6px;text-align:right;border-top:1px solid #262e47}
+  .tapstats th:first-child,.tapstats td:first-child{text-align:left}
   /* THE primary button: full-width bottom bar, always here. Proceed. */
   #primary{position:fixed;z-index:99999;width:var(--mf-btn-w);height:var(--mf-btn-h);
     left:var(--mf-btn-left);right:var(--mf-btn-right);bottom:var(--mf-btn-bottom);
@@ -174,6 +179,15 @@ Every issue, pack and login is your own gesture — nothing fires on its own.</d
   bid &gt;= MV), and legendaries always gift (gift beats sell). "Gift if value over" and "Always gift"
   are per-rarity knobs below.</p>
   <div id="sellCfgBox" class="sellcfg"></div>
+  <div class="item" style="margin-top:18px">👆 Tap stats</div>
+  <p class="small">Every big-bar/action tap on NationStates is counted by type —
+  this session and overall. Building a queue starts a new session; 30 minutes
+  without a tap also rolls over to a new session. Overall is lifetime on this phone.</p>
+  <div id="tapStatsSetup"></div>
+  <div class="row">
+    <button id="resetTapSession">Reset tap session</button>
+    <button id="resetTapOverall">Reset overall tap stats</button>
+  </div>
   <div class="row">
     <button id="save">Save setup</button>
     <button id="clear">Clear all data</button>
@@ -204,6 +218,7 @@ Every issue, pack and login is your own gesture — nothing fires on its own.</d
   <div id="buildText" class="small"></div>
   <div id="buildNote" class="small warn"></div>
   <div class="stats" id="stats" style="margin:10px 0"></div>
+  <div id="tapStatsQueue"></div>
   <div id="lastPack" class="small"></div>
   <div id="pendingBox" class="hidden">
     <p class="warn">You left for the item below. If you finished it, the big bottom bar marks it
@@ -294,6 +309,9 @@ function itemUrl(item, main, returnUrl, inlinePacks, swipeDeck, opts){
     +((opts&&opts.ultraLight)?'&template=none':'')
     +'&mfSkipQueue='+((opts&&opts.skipQueue===false)?'0':'1')
     +'&mfSkipTs='+((opts&&opts.skipTs)||0)
+    +((opts&&opts.tapSession)?'&mfTapSession='+encodeURIComponent(opts.tapSession)
+      +'&mfTapSessionTs='+((opts.tapSessionTs)||0):'')
+    +((opts&&opts.tapResetTs)?'&mfTapReset='+opts.tapResetTs:'')
     +((opts&&opts.chain&&mfEncodeChain(opts.chain))
       ?'&mfChain='+encodeURIComponent(mfEncodeChain(opts.chain)):'')
     +'&script='+encodeURIComponent(scriptId(main))+'&userclick='+Date.now();
@@ -491,6 +509,199 @@ function mfDecodeResults(str){
     else if(m[1]==='t')out.soldTotal=v/100;});
   return out;}
 
+/* ---- tap stats (mirrored in sheet + userscript; unit-tested) ----
+   Every big-bar/action tap is counted by type, per farming session
+   and overall (lifetime). A session is one run: sheet Build or the
+   reset button starts a new one (new session id rides queue links),
+   and 30 minutes without a tap rolls over to a fresh session on the
+   next tap. The userscript owns counting (localStorage on the
+   NationStates origin) and passes a snapshot back in mfTaps on
+   return/chain links; the sheet merges snapshots by session id +
+   applied counts, so a revisited return URL never double-counts. */
+var MF_TAP_ACTIONS=['login','answer','openPack','sellFetch','sellConfirm',
+  'gift','junk','keep','nextPuppet','backToQueue','proceed'];
+var MF_TAP_LABELS={login:'Log in',answer:'Answer',openPack:'Open pack',
+  sellFetch:'Sell fetch (tap 1)',sellConfirm:'Sell confirm (tap 2)',
+  gift:'Gift',junk:'Junk',keep:'Keep',nextPuppet:'Next puppet',
+  backToQueue:'Back to queue',proceed:'Proceed (captcha)'};
+var MF_TAP_CARD_ACTIONS=['sellConfirm','gift','junk','keep'];
+var MF_TAP_IDLE_MS=30*60*1000;
+function mfTapNum(v){var n=Math.floor(Number(v)||0);return n>0?n:0;}
+function mfEmptyTapCounts(){var o={};MF_TAP_ACTIONS.forEach(function(a){o[a]=0;});return o;}
+function mfNormalizeTapBucket(raw,isSession){
+  raw=(raw&&typeof raw==='object')?raw:{};
+  var counts=mfEmptyTapCounts(), src=(raw.counts&&typeof raw.counts==='object')?raw.counts:{};
+  MF_TAP_ACTIONS.forEach(function(a){counts[a]=mfTapNum(src[a]);});
+  var out={counts:counts,puppets:mfTapNum(raw.puppets),cards:mfTapNum(raw.cards),
+    startedAt:mfTapNum(raw.startedAt),lastTapAt:mfTapNum(raw.lastTapAt),
+    lastNation:String(raw.lastNation||'').trim().toLowerCase().replace(/\s+/g,'_')};
+  if(isSession)out.id=String(raw.id||'').replace(/[^A-Za-z0-9_-]/g,'').slice(0,64);
+  return out;
+}
+function mfNormalizeTapStats(raw){
+  raw=(raw&&typeof raw==='object')?raw:{};
+  var applied={};
+  if(raw.applied&&typeof raw.applied==='object'){
+    Object.keys(raw.applied).slice(0,80).forEach(function(id){
+      var clean=String(id).replace(/[^A-Za-z0-9_-]/g,'').slice(0,64);
+      if(clean)applied[clean]=mfNormalizeTapBucket(raw.applied[id],false);
+    });
+  }
+  return {v:1,resetTs:mfTapNum(raw.resetTs),
+    session:mfNormalizeTapBucket(raw.session,true),
+    overall:mfNormalizeTapBucket(raw.overall,false),applied:applied};
+}
+function mfTapTotal(bucket){
+  var counts=(bucket&&bucket.counts)?bucket.counts:(bucket||{});
+  return MF_TAP_ACTIONS.reduce(function(sum,a){return sum+mfTapNum(counts[a]);},0);
+}
+function mfTapRatios(bucket){
+  var total=mfTapTotal(bucket);
+  return {total:total,
+    perPuppet:bucket&&bucket.puppets?total/bucket.puppets:null,
+    perCard:bucket&&bucket.cards?total/bucket.cards:null};
+}
+function mfNewTapSession(state,now,id){
+  var out=mfNormalizeTapStats(state);now=mfTapNum(now)||Date.now();
+  out.session=mfNormalizeTapBucket({id:id||('s'+now.toString(36)),
+    startedAt:now},true);
+  out.overall.lastNation=''; /* next tap is a fresh puppet visit */
+  return out;
+}
+function mfResetTapStats(state,kind,now,id){
+  now=mfTapNum(now)||Date.now();
+  if(kind==='overall'){
+    return {v:1,resetTs:now,
+      session:mfNormalizeTapBucket({id:id||('s'+now.toString(36)),startedAt:now},true),
+      overall:mfNormalizeTapBucket({startedAt:now},false),applied:{}};
+  }
+  return mfNewTapSession(state,now,id);
+}
+function mfCountTap(state,action,now,nation){
+  var out=mfNormalizeTapStats(state);
+  if(MF_TAP_ACTIONS.indexOf(action)<0)return out;
+  now=mfTapNum(now)||Date.now();
+  if(mfTapTotal(out.session)>0&&out.session.lastTapAt
+      &&now-out.session.lastTapAt>MF_TAP_IDLE_MS){
+    out=mfNewTapSession(out,now,'s'+now.toString(36));
+  }
+  if(!out.session.id)out.session.id='s'+now.toString(36);
+  if(!out.session.startedAt)out.session.startedAt=now;
+  if(!out.overall.startedAt)out.overall.startedAt=now;
+  var n=String(nation||'').trim().toLowerCase().replace(/\s+/g,'_');
+  [out.session,out.overall].forEach(function(bucket){
+    if(n&&n!==bucket.lastNation){bucket.puppets++;bucket.lastNation=n;}
+    bucket.counts[action]++;
+    if(MF_TAP_CARD_ACTIONS.indexOf(action)>=0)bucket.cards++;
+    bucket.lastTapAt=now;
+  });
+  return out;
+}
+function mfTapBucketRow(bucket,isSession){
+  var counts=MF_TAP_ACTIONS.map(function(a){return mfTapNum(bucket.counts[a]);});
+  return isSession?[bucket.id||'',bucket.startedAt||0,bucket.lastTapAt||0,
+      counts,bucket.puppets||0,bucket.cards||0,bucket.lastNation||'']
+    :[bucket.startedAt||0,bucket.lastTapAt||0,counts,bucket.puppets||0,
+      bucket.cards||0,bucket.lastNation||''];
+}
+function mfTapBucketFromRow(row,isSession){
+  if(!Array.isArray(row))return mfNormalizeTapBucket(null,isSession);
+  var counts={},arr=isSession?row[3]:row[2];
+  MF_TAP_ACTIONS.forEach(function(a,i){counts[a]=Array.isArray(arr)?arr[i]:0;});
+  return mfNormalizeTapBucket(isSession
+    ?{id:row[0],startedAt:row[1],lastTapAt:row[2],counts:counts,
+      puppets:row[4],cards:row[5],lastNation:row[6]}
+    :{startedAt:row[0],lastTapAt:row[1],counts:counts,puppets:row[3],
+      cards:row[4],lastNation:row[5]},isSession);
+}
+function mfEncodeTapStats(state){
+  var s=mfNormalizeTapStats(state);
+  var json=JSON.stringify({v:1,r:s.resetTs,
+    s:mfTapBucketRow(s.session,true),o:mfTapBucketRow(s.overall,false)});
+  var b64=(typeof btoa!=='undefined')?btoa(json)
+    :Buffer.from(json,'utf8').toString('base64');
+  return b64.replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+}
+function mfDecodeTapStats(str){
+  if(!str)return null;
+  try{
+    var b64=String(str).replace(/-/g,'+').replace(/_/g,'/');
+    while(b64.length%4)b64+='=';
+    var json=(typeof atob!=='undefined')?atob(b64)
+      :Buffer.from(b64,'base64').toString('utf8');
+    var parsed=JSON.parse(json);
+    if(!parsed||parsed.v!==1)return null;
+    return mfNormalizeTapStats({resetTs:parsed.r,
+      session:mfTapBucketFromRow(parsed.s,true),
+      overall:mfTapBucketFromRow(parsed.o,false),applied:{}});
+  }catch(e){return null;}
+}
+/* Merge a userscript snapshot into stored stats without double
+   counting: overall gains only the session delta beyond what was
+   already applied for that session id (and beyond the local copy
+   of the same session), then component-wise max with the snapshot
+   overall. Revisiting the same return URL adds nothing. A newer
+   reset timestamp replaces everything; an older one is stale. */
+function mfMergeTapStats(local,snapshot){
+  var out=mfNormalizeTapStats(local);
+  if(!snapshot)return out;
+  var snap=mfNormalizeTapStats(snapshot);
+  if(snap.resetTs<out.resetTs)return out;
+  if(snap.resetTs>out.resetTs){
+    snap.applied={};
+    if(snap.session.id)snap.applied[snap.session.id]=
+      mfNormalizeTapBucket(snap.session,false);
+    return snap;
+  }
+  var sid=snap.session.id;
+  var prev=sid&&out.applied[sid]?out.applied[sid]
+    :mfNormalizeTapBucket(null,false);
+  var sameSession=!!sid&&sid===out.session.id;
+  MF_TAP_ACTIONS.forEach(function(a){
+    var base=Math.max(prev.counts[a],sameSession?out.session.counts[a]:0);
+    out.overall.counts[a]+=Math.max(0,snap.session.counts[a]-base);
+    out.overall.counts[a]=Math.max(out.overall.counts[a],snap.overall.counts[a]);
+  });
+  ['puppets','cards'].forEach(function(k){
+    var base=Math.max(prev[k],sameSession?out.session[k]:0);
+    out.overall[k]+=Math.max(0,snap.session[k]-base);
+    out.overall[k]=Math.max(out.overall[k],snap.overall[k]);
+  });
+  if(snap.overall.startedAt&&(!out.overall.startedAt
+      ||snap.overall.startedAt<out.overall.startedAt))
+    out.overall.startedAt=snap.overall.startedAt;
+  if(snap.overall.lastTapAt>=out.overall.lastTapAt){
+    out.overall.lastTapAt=snap.overall.lastTapAt;
+    if(snap.overall.lastNation)out.overall.lastNation=snap.overall.lastNation;
+  }
+  if(sid){
+    out.applied[sid]=mfNormalizeTapBucket(snap.session,false);
+    var ids=Object.keys(out.applied);
+    if(ids.length>50){
+      ids.sort(function(a,b){
+        return (out.applied[b].lastTapAt||0)-(out.applied[a].lastTapAt||0);});
+      ids.slice(50).forEach(function(id){delete out.applied[id];});
+    }
+  }
+  if(sameSession){
+    MF_TAP_ACTIONS.forEach(function(a){
+      out.session.counts[a]=Math.max(out.session.counts[a],snap.session.counts[a]);});
+    out.session.puppets=Math.max(out.session.puppets,snap.session.puppets);
+    out.session.cards=Math.max(out.session.cards,snap.session.cards);
+    if(snap.session.startedAt&&(!out.session.startedAt
+        ||snap.session.startedAt<out.session.startedAt))
+      out.session.startedAt=snap.session.startedAt;
+    if(snap.session.lastTapAt>=out.session.lastTapAt){
+      out.session.lastTapAt=snap.session.lastTapAt;
+      if(snap.session.lastNation)out.session.lastNation=snap.session.lastNation;
+    }
+  }else if(snap.session.startedAt>out.session.startedAt
+      ||(mfTapTotal(out.session)===0&&mfTapTotal(snap.session)>0)){
+    out.session=snap.session;
+  }
+  return out;
+}
+
 /* ---- skip-queue chain (mirrored in the userscript) ----
    Queue links carry the next ~5 stops in mfChain; the userscript
    navigates puppet-to-puppet and returns accumulated done ids in
@@ -582,19 +793,49 @@ if(typeof module!=='undefined'&&module.exports){
     mfInlineSellDecision:mfInlineSellDecision,mfEncodeResults:mfEncodeResults,mfDecodeResults:mfDecodeResults,mfApplyReturn:mfApplyReturn,
     MF_CHAIN_MAX:MF_CHAIN_MAX,mfEncodeChain:mfEncodeChain,mfDecodeChain:mfDecodeChain,
     mfEncodeDoneChain:mfEncodeDoneChain,mfDecodeDoneChain:mfDecodeDoneChain,
+    MF_TAP_ACTIONS:MF_TAP_ACTIONS,MF_TAP_LABELS:MF_TAP_LABELS,MF_TAP_IDLE_MS:MF_TAP_IDLE_MS,
+    mfNormalizeTapStats:mfNormalizeTapStats,mfTapTotal:mfTapTotal,mfTapRatios:mfTapRatios,
+    mfNewTapSession:mfNewTapSession,mfResetTapStats:mfResetTapStats,mfCountTap:mfCountTap,
+    mfEncodeTapStats:mfEncodeTapStats,mfDecodeTapStats:mfDecodeTapStats,
+    mfMergeTapStats:mfMergeTapStats,
     MF_SWIPE_MIN_PX:MF_SWIPE_MIN_PX};
 }
 
 /* ================= app ================= */
 if(typeof document!=='undefined'){
 var $=function(id){return document.getElementById(id);};
-var LS={setup:'mf_setup',queue:'mf_queue',stats:'mf_stats'};
+var LS={setup:'mf_setup',queue:'mf_queue',stats:'mf_stats',tapStats:'mf_tap_stats'};
 function lsGet(k,d){try{var v=localStorage.getItem(k);return v?JSON.parse(v):d;}catch(e){return d;}}
 function lsSet(k,v){try{localStorage.setItem(k,JSON.stringify(v));}catch(e){}}
 var setup=lsGet(LS.setup,{main:'',shared:'',puppets:'',inlinePacks:true,swipeDeck:true,sellMode:false,sellCfg:null,sellTs:0,autoFlip:true,autoFlipTs:0,ultraLight:false,ultraLightTs:0,skipQueue:true,skipTs:0});
 setup.sellCfg=mfNormalizeSellCfg(setup.sellCfg);
 var queue=lsGet(LS.queue,null); /* {items:[],idx:0,pendingId:null,builtAt} */
 var stats=lsGet(LS.stats,{issues:0,packs:0,startedAt:null,sold:0,gifted:0,sellTotal:0,lastPack:null});
+var tapStats=mfNormalizeTapStats(lsGet(LS.tapStats,null));
+function genTapSessionId(){return 's'+Date.now().toString(36)+Math.random().toString(36).slice(2,8);}
+function persistTapStats(){lsSet(LS.tapStats,tapStats);}
+function fmtTapRatio(v){return v==null?'—':v.toFixed(1);}
+function tapStatsHtml(){
+  var s=mfTapRatios(tapStats.session),o=mfTapRatios(tapStats.overall);
+  var rows=MF_TAP_ACTIONS.map(function(a){
+    return '<tr><td>'+MF_TAP_LABELS[a]+'</td><td>'+tapStats.session.counts[a]
+      +'</td><td>'+tapStats.overall.counts[a]+'</td></tr>';}).join('');
+  return '<div class="tapstats"><div>👆 Session taps: <b>'+s.total+'</b>'
+    +' · Overall taps: <b>'+o.total+'</b></div>'
+    +'<div class="small">Taps/puppet: session <b>'+fmtTapRatio(s.perPuppet)
+    +'</b> ('+tapStats.session.puppets+' puppets) · overall <b>'
+    +fmtTapRatio(o.perPuppet)+'</b> ('+tapStats.overall.puppets+' puppets)</div>'
+    +'<div class="small">Taps/card: session <b>'+fmtTapRatio(s.perCard)
+    +'</b> ('+tapStats.session.cards+' cards) · overall <b>'
+    +fmtTapRatio(o.perCard)+'</b> ('+tapStats.overall.cards+' cards)</div>'
+    +'<table><tr><th>Action</th><th>Session</th><th>Overall</th></tr>'
+    +rows+'</table></div>';
+}
+function renderTapStats(){
+  var html=tapStatsHtml();
+  if($('tapStatsSetup'))$('tapStatsSetup').innerHTML=html;
+  if($('tapStatsQueue'))$('tapStatsQueue').innerHTML=html;
+}
 var view='setup'; /* 'setup' | 'queue' — decides what the fixed primary button does */
 
 function log(msg){var el=$('log');el.textContent+=msg+'\n';el.scrollTop=el.scrollHeight;}
@@ -675,6 +916,7 @@ function startBuild(mode){
   queue={items:[],idx:0,pendingId:null,builtAt:Date.now(),
     build:newBuildState(puppets,mode)};
   stats={issues:0,packs:0,startedAt:Date.now(),sold:0,gifted:0,sellTotal:0,lastPack:null};lsSet(LS.stats,stats);
+  tapStats=mfNewTapSession(tapStats,Date.now(),genTapSessionId());persistTapStats();
   persistQueue();
   view='queue';render();
   runBuild(buildGen);
@@ -885,6 +1127,7 @@ function render(){
     view='setup';
     $('queue').classList.add('hidden');$('setup').classList.remove('hidden');
     $('resumeRow').classList.toggle('hidden',!queue);
+    renderTapStats();
     setPrimary('Build queue ▶','blue',buildQueue);
     return;
   }
@@ -929,6 +1172,7 @@ function render(){
       +'<div>Gifted: <b>'+(stats.gifted||0)+'</b></div>':'')
     +'<div>Elapsed: <b>'+fmtDur(elapsed)+'</b></div>'
     +'<div>Est. remaining: <b>'+eta+'</b></div>';
+  renderTapStats();
   if(stats.lastPack){var lp=stats.lastPack;
     $('lastPack').textContent='Last pack: sold '+lp.sold+' @ '+lp.soldTotal.toFixed(2)
       +' · gifted '+lp.gifted+' · kept '+lp.kept+' · junked '+lp.junked
@@ -980,7 +1224,7 @@ async function openCurrent(){
     ?queue.items.slice(queue.idx+1)
       .filter(function(x){return x.status==='todo';}).slice(0,MF_CHAIN_MAX)
     :[];
-  location.href=itemUrl(cur,setup.main,returnUrl(),setup.inlinePacks,setup.swipeDeck,{sellMode:setup.sellMode,sellCfg:setup.sellCfg,sellTs:setup.sellTs,autoFlip:setup.autoFlip,autoFlipTs:setup.autoFlipTs,ultraLight:setup.ultraLight,ultraLightTs:setup.ultraLightTs,skipQueue:setup.skipQueue,skipTs:setup.skipTs,chain:chain});
+  location.href=itemUrl(cur,setup.main,returnUrl(),setup.inlinePacks,setup.swipeDeck,{sellMode:setup.sellMode,sellCfg:setup.sellCfg,sellTs:setup.sellTs,autoFlip:setup.autoFlip,autoFlipTs:setup.autoFlipTs,ultraLight:setup.ultraLight,ultraLightTs:setup.ultraLightTs,skipQueue:setup.skipQueue,skipTs:setup.skipTs,chain:chain,tapSession:tapStats.session.id,tapSessionTs:tapStats.session.startedAt,tapResetTs:tapStats.resetTs});
 }
 
 /* return flow: userscript links back with ?done=<itemid> */
@@ -1004,6 +1248,10 @@ async function openCurrent(){
   /* Accumulated chain results count ONCE: only when this return
      newly finished at least one stop (a revisited URL whose stops
      are all already done adds nothing). */
+  if(q.get('mfTaps')){
+    var tapSnap=mfDecodeTapStats(q.get('mfTaps'));
+    if(tapSnap){tapStats=mfMergeTapStats(tapStats,tapSnap);persistTapStats();}
+  }
   if(q.get('mfResults')&&(!applied||applied.newlyDone>0)){
     var res=mfDecodeResults(q.get('mfResults'));
     stats.lastPack=res;stats.sold=(stats.sold||0)+res.sold;
@@ -1011,7 +1259,7 @@ async function openCurrent(){
     stats.sellTotal=(stats.sellTotal||0)+res.soldTotal;
     lsSet(LS.stats,stats);
   }
-  if(doneId||doneChain||q.get('mfResults'))
+  if(doneId||doneChain||q.get('mfResults')||q.get('mfTaps'))
     history.replaceState(null,'',returnUrl());
 })();
 /* Back-button return: bfcache restore re-renders and shows the pending prompt. */
@@ -1037,12 +1285,22 @@ $('skipQueue').addEventListener('change',function(){readSetup();
 $('sellCfgBox').addEventListener('change',function(){readSetup();
   log('Inline-sell thresholds saved for all puppets.');});
 $('save').onclick=function(){readSetup();log('Saved on this phone.');};
+$('resetTapSession').onclick=function(){
+  if(!confirm('Reset this tap session? Overall tap stats are kept.'))return;
+  tapStats=mfResetTapStats(tapStats,'session',Date.now(),genTapSessionId());
+  persistTapStats();renderTapStats();log('Tap session reset — new session starts with the next queue link.');
+};
+$('resetTapOverall').onclick=function(){
+  if(!confirm('Reset ALL tap stats (session and overall) on this phone?'))return;
+  tapStats=mfResetTapStats(tapStats,'overall',Date.now(),genTapSessionId());
+  persistTapStats();renderTapStats();log('Overall tap stats reset.');
+};
 $('buildLinks').onclick=buildLinksQueue;
 $('clear').onclick=function(){
   if(!confirm('Delete setup, queue and stats from this phone?'))return;
   pauseBuildNow(); /* cancel any pending build */
   Object.values(LS).forEach(function(k){localStorage.removeItem(k);});
-  setup={main:'',shared:'',puppets:'',inlinePacks:true,swipeDeck:true,sellMode:false,sellCfg:mfDefaultSellCfg(),sellTs:0,autoFlip:true,autoFlipTs:0,ultraLight:false,ultraLightTs:0,skipQueue:true,skipTs:0};queue=null;stats={issues:0,packs:0,startedAt:null,sold:0,gifted:0,sellTotal:0,lastPack:null};
+  setup={main:'',shared:'',puppets:'',inlinePacks:true,swipeDeck:true,sellMode:false,sellCfg:mfDefaultSellCfg(),sellTs:0,autoFlip:true,autoFlipTs:0,ultraLight:false,ultraLightTs:0,skipQueue:true,skipTs:0};queue=null;stats={issues:0,packs:0,startedAt:null,sold:0,gifted:0,sellTotal:0,lastPack:null};tapStats=mfNormalizeTapStats(null);
   view='setup';fillSetup();$('log').textContent='Cleared.';render();
 };
 $('editSetup').onclick=function(){pauseBuildNow();view='setup';fillSetup();render();};

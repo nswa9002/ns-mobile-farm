@@ -141,7 +141,28 @@ swipe up on it.
    sheet's URL parameters across a form submit or redirect, the
    userscript keeps the session active for two hours so the flow
    buttons (including Back to queue) still appear.
-6. **Captcha ("Paperwork Inspection"):** if NationStates interposes
+6. **Tap stats:** every big-bar/action tap on NationStates is counted
+   by type — log in, answer, open pack, sell fetch, sell confirm,
+   gift, junk, keep, next puppet, back to queue, proceed — both for
+   the current session and overall (lifetime on this phone). The
+   sheet shows session/overall totals, taps per puppet, taps per
+   processed card, and the per-action breakdown (queue panel and
+   Setup); the bottom bar carries a small "👆 N session · M overall
+   taps" line, and the **i** diagnostics list the breakdown.
+   Building a queue starts a new session, as does 30 minutes without
+   a tap; **Reset tap session** / **Reset overall tap stats** are in
+   Setup. Counts live in the userscript's localStorage and ride back
+   to the sheet in the return/chain URLs (`mfTaps` snapshot, merged
+   by session id so revisiting a return link never double-counts).
+7. **Bar lockout:** the instant you tap/swipe the big bar it locks —
+   greyed "⏳ Working…", tap and swipe ignored — and stays locked
+   through navigation and page load (the next page starts as
+   "⏳ Loading…"), API fetch/submit, pack-open watch and login
+   submit. It unlocks only when the next genuinely actionable state
+   is ready, or an error state offers a retry. Double-taps cannot
+   double-submit an answer, pack open, sale, gift, next-puppet or
+   Proceed.
+8. **Captcha ("Paperwork Inspection"):** if NationStates interposes
    a captcha page, the big bar locks as **🔒 Complete captcha
    above** (greyed, taps do nothing) and the captcha is scrolled
    into view. Solve it yourself — the tool never solves or bypasses

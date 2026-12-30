@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         NS Mobile Farm
 // @namespace    ns-mobile-farm
-// @version      3.19.0
-// @description  Touch companion for the Mobile Farm tap-through sheet: ONE huge fixed right-side button (tap or swipe up) drives everything in inline mode — Next, log in, answer, open pack, back to queue. Pack opening feels like a power-pack app: burst, cards dealt one at a time, highest value first, auto-flipped face-up as shown (toggleable, rarity glow); KEEP or SELL never locked — values read from the card before flipping — sell at the standing bid price only when bid >= MV (bid below MV never sells — gift rules or skip; manual Sell disabled) — the Sell button itself becomes Confirm — + localid, disabled with no MV/bid. Optional inline-sell mode: big bar two-tap sells and one-tap gifts pack cards by per-rarity thresholds (gift when value is over 1.00 by default, legendaries always gift, gift beats sell; bid below MV never sells), results pass back to queue. Captcha ("Paperwork Inspection") pages lock the big bar until you solve the captcha yourself, then the bar becomes Proceed and clicks the page's own Proceed control — never solved or bypassed for you. Skip-queue-between-puppets (default on): after a stop finishes the bar goes straight to the next puppet in the chain, Back to queue stays as the small escape; gift is API c=giftcard prepare+execute in one tap, no page form. Only acts on URLs carrying mobilefarm=1. Never auto-clicks a restricted action — every login/answer/open/sell is your gesture (card flips are display-only; auto-flip removes the page's "flipped" class (flipped+ready = back showing; ready alone = face showing) in the DOM, display-only, no clicks or requests).
+// @version      3.20.0
+// @description  Touch companion for the Mobile Farm tap-through sheet: ONE huge fixed right-side button (tap or swipe up) drives everything in inline mode — Next, log in, answer, open pack, back to queue. Pack opening feels like a power-pack app: burst, cards dealt one at a time, highest value first, auto-flipped face-up as shown (toggleable, rarity glow); KEEP or SELL never locked — values read from the card before flipping — sell at the standing bid price only when bid >= MV (bid below MV never sells — gift rules or skip; manual Sell disabled) — the Sell button itself becomes Confirm — + localid, disabled with no MV/bid. Optional inline-sell mode: big bar two-tap sells and one-tap gifts pack cards by per-rarity thresholds (gift when value is over 1.00 by default, legendaries always gift, gift beats sell; bid below MV never sells), results pass back to queue. Captcha ("Paperwork Inspection") pages lock the big bar until you solve the captcha yourself, then the bar becomes Proceed and clicks the page's own Proceed control — never solved or bypassed for you. Tap stats count every action tap by type per session and overall (sheet panel + bar line). The big bar locks out immediately on tap (greyed Working…, tap+swipe ignored) through navigation/page load/API work until the next actionable state is ready, preventing double-taps/double submits. Skip-queue-between-puppets (default on): after a stop finishes the bar goes straight to the next puppet in the chain, Back to queue stays as the small escape; gift is API c=giftcard prepare+execute in one tap, no page form. Only acts on URLs carrying mobilefarm=1. Never auto-clicks a restricted action — every login/answer/open/sell is your gesture (card flips are display-only; auto-flip removes the page's "flipped" class (flipped+ready = back showing; ready alone = face showing) in the DOM, display-only, no clicks or requests).
 // @match        https://www.nationstates.net/*
 // @grant        GM_getValue
 // @grant        GM_setValue
@@ -968,6 +968,199 @@ function mfDecodeResults(str){
     else if(m[1]==='t')out.soldTotal=v/100;});
   return out;}
 
+/* ---- tap stats (mirrored in sheet + userscript; unit-tested) ----
+   Every big-bar/action tap is counted by type, per farming session
+   and overall (lifetime). A session is one run: sheet Build or the
+   reset button starts a new one (new session id rides queue links),
+   and 30 minutes without a tap rolls over to a fresh session on the
+   next tap. The userscript owns counting (localStorage on the
+   NationStates origin) and passes a snapshot back in mfTaps on
+   return/chain links; the sheet merges snapshots by session id +
+   applied counts, so a revisited return URL never double-counts. */
+var MF_TAP_ACTIONS=['login','answer','openPack','sellFetch','sellConfirm',
+  'gift','junk','keep','nextPuppet','backToQueue','proceed'];
+var MF_TAP_LABELS={login:'Log in',answer:'Answer',openPack:'Open pack',
+  sellFetch:'Sell fetch (tap 1)',sellConfirm:'Sell confirm (tap 2)',
+  gift:'Gift',junk:'Junk',keep:'Keep',nextPuppet:'Next puppet',
+  backToQueue:'Back to queue',proceed:'Proceed (captcha)'};
+var MF_TAP_CARD_ACTIONS=['sellConfirm','gift','junk','keep'];
+var MF_TAP_IDLE_MS=30*60*1000;
+function mfTapNum(v){var n=Math.floor(Number(v)||0);return n>0?n:0;}
+function mfEmptyTapCounts(){var o={};MF_TAP_ACTIONS.forEach(function(a){o[a]=0;});return o;}
+function mfNormalizeTapBucket(raw,isSession){
+  raw=(raw&&typeof raw==='object')?raw:{};
+  var counts=mfEmptyTapCounts(), src=(raw.counts&&typeof raw.counts==='object')?raw.counts:{};
+  MF_TAP_ACTIONS.forEach(function(a){counts[a]=mfTapNum(src[a]);});
+  var out={counts:counts,puppets:mfTapNum(raw.puppets),cards:mfTapNum(raw.cards),
+    startedAt:mfTapNum(raw.startedAt),lastTapAt:mfTapNum(raw.lastTapAt),
+    lastNation:String(raw.lastNation||'').trim().toLowerCase().replace(/\s+/g,'_')};
+  if(isSession)out.id=String(raw.id||'').replace(/[^A-Za-z0-9_-]/g,'').slice(0,64);
+  return out;
+}
+function mfNormalizeTapStats(raw){
+  raw=(raw&&typeof raw==='object')?raw:{};
+  var applied={};
+  if(raw.applied&&typeof raw.applied==='object'){
+    Object.keys(raw.applied).slice(0,80).forEach(function(id){
+      var clean=String(id).replace(/[^A-Za-z0-9_-]/g,'').slice(0,64);
+      if(clean)applied[clean]=mfNormalizeTapBucket(raw.applied[id],false);
+    });
+  }
+  return {v:1,resetTs:mfTapNum(raw.resetTs),
+    session:mfNormalizeTapBucket(raw.session,true),
+    overall:mfNormalizeTapBucket(raw.overall,false),applied:applied};
+}
+function mfTapTotal(bucket){
+  var counts=(bucket&&bucket.counts)?bucket.counts:(bucket||{});
+  return MF_TAP_ACTIONS.reduce(function(sum,a){return sum+mfTapNum(counts[a]);},0);
+}
+function mfTapRatios(bucket){
+  var total=mfTapTotal(bucket);
+  return {total:total,
+    perPuppet:bucket&&bucket.puppets?total/bucket.puppets:null,
+    perCard:bucket&&bucket.cards?total/bucket.cards:null};
+}
+function mfNewTapSession(state,now,id){
+  var out=mfNormalizeTapStats(state);now=mfTapNum(now)||Date.now();
+  out.session=mfNormalizeTapBucket({id:id||('s'+now.toString(36)),
+    startedAt:now},true);
+  out.overall.lastNation=''; /* next tap is a fresh puppet visit */
+  return out;
+}
+function mfResetTapStats(state,kind,now,id){
+  now=mfTapNum(now)||Date.now();
+  if(kind==='overall'){
+    return {v:1,resetTs:now,
+      session:mfNormalizeTapBucket({id:id||('s'+now.toString(36)),startedAt:now},true),
+      overall:mfNormalizeTapBucket({startedAt:now},false),applied:{}};
+  }
+  return mfNewTapSession(state,now,id);
+}
+function mfCountTap(state,action,now,nation){
+  var out=mfNormalizeTapStats(state);
+  if(MF_TAP_ACTIONS.indexOf(action)<0)return out;
+  now=mfTapNum(now)||Date.now();
+  if(mfTapTotal(out.session)>0&&out.session.lastTapAt
+      &&now-out.session.lastTapAt>MF_TAP_IDLE_MS){
+    out=mfNewTapSession(out,now,'s'+now.toString(36));
+  }
+  if(!out.session.id)out.session.id='s'+now.toString(36);
+  if(!out.session.startedAt)out.session.startedAt=now;
+  if(!out.overall.startedAt)out.overall.startedAt=now;
+  var n=String(nation||'').trim().toLowerCase().replace(/\s+/g,'_');
+  [out.session,out.overall].forEach(function(bucket){
+    if(n&&n!==bucket.lastNation){bucket.puppets++;bucket.lastNation=n;}
+    bucket.counts[action]++;
+    if(MF_TAP_CARD_ACTIONS.indexOf(action)>=0)bucket.cards++;
+    bucket.lastTapAt=now;
+  });
+  return out;
+}
+function mfTapBucketRow(bucket,isSession){
+  var counts=MF_TAP_ACTIONS.map(function(a){return mfTapNum(bucket.counts[a]);});
+  return isSession?[bucket.id||'',bucket.startedAt||0,bucket.lastTapAt||0,
+      counts,bucket.puppets||0,bucket.cards||0,bucket.lastNation||'']
+    :[bucket.startedAt||0,bucket.lastTapAt||0,counts,bucket.puppets||0,
+      bucket.cards||0,bucket.lastNation||''];
+}
+function mfTapBucketFromRow(row,isSession){
+  if(!Array.isArray(row))return mfNormalizeTapBucket(null,isSession);
+  var counts={},arr=isSession?row[3]:row[2];
+  MF_TAP_ACTIONS.forEach(function(a,i){counts[a]=Array.isArray(arr)?arr[i]:0;});
+  return mfNormalizeTapBucket(isSession
+    ?{id:row[0],startedAt:row[1],lastTapAt:row[2],counts:counts,
+      puppets:row[4],cards:row[5],lastNation:row[6]}
+    :{startedAt:row[0],lastTapAt:row[1],counts:counts,puppets:row[3],
+      cards:row[4],lastNation:row[5]},isSession);
+}
+function mfEncodeTapStats(state){
+  var s=mfNormalizeTapStats(state);
+  var json=JSON.stringify({v:1,r:s.resetTs,
+    s:mfTapBucketRow(s.session,true),o:mfTapBucketRow(s.overall,false)});
+  var b64=(typeof btoa!=='undefined')?btoa(json)
+    :Buffer.from(json,'utf8').toString('base64');
+  return b64.replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+}
+function mfDecodeTapStats(str){
+  if(!str)return null;
+  try{
+    var b64=String(str).replace(/-/g,'+').replace(/_/g,'/');
+    while(b64.length%4)b64+='=';
+    var json=(typeof atob!=='undefined')?atob(b64)
+      :Buffer.from(b64,'base64').toString('utf8');
+    var parsed=JSON.parse(json);
+    if(!parsed||parsed.v!==1)return null;
+    return mfNormalizeTapStats({resetTs:parsed.r,
+      session:mfTapBucketFromRow(parsed.s,true),
+      overall:mfTapBucketFromRow(parsed.o,false),applied:{}});
+  }catch(e){return null;}
+}
+/* Merge a userscript snapshot into stored stats without double
+   counting: overall gains only the session delta beyond what was
+   already applied for that session id (and beyond the local copy
+   of the same session), then component-wise max with the snapshot
+   overall. Revisiting the same return URL adds nothing. A newer
+   reset timestamp replaces everything; an older one is stale. */
+function mfMergeTapStats(local,snapshot){
+  var out=mfNormalizeTapStats(local);
+  if(!snapshot)return out;
+  var snap=mfNormalizeTapStats(snapshot);
+  if(snap.resetTs<out.resetTs)return out;
+  if(snap.resetTs>out.resetTs){
+    snap.applied={};
+    if(snap.session.id)snap.applied[snap.session.id]=
+      mfNormalizeTapBucket(snap.session,false);
+    return snap;
+  }
+  var sid=snap.session.id;
+  var prev=sid&&out.applied[sid]?out.applied[sid]
+    :mfNormalizeTapBucket(null,false);
+  var sameSession=!!sid&&sid===out.session.id;
+  MF_TAP_ACTIONS.forEach(function(a){
+    var base=Math.max(prev.counts[a],sameSession?out.session.counts[a]:0);
+    out.overall.counts[a]+=Math.max(0,snap.session.counts[a]-base);
+    out.overall.counts[a]=Math.max(out.overall.counts[a],snap.overall.counts[a]);
+  });
+  ['puppets','cards'].forEach(function(k){
+    var base=Math.max(prev[k],sameSession?out.session[k]:0);
+    out.overall[k]+=Math.max(0,snap.session[k]-base);
+    out.overall[k]=Math.max(out.overall[k],snap.overall[k]);
+  });
+  if(snap.overall.startedAt&&(!out.overall.startedAt
+      ||snap.overall.startedAt<out.overall.startedAt))
+    out.overall.startedAt=snap.overall.startedAt;
+  if(snap.overall.lastTapAt>=out.overall.lastTapAt){
+    out.overall.lastTapAt=snap.overall.lastTapAt;
+    if(snap.overall.lastNation)out.overall.lastNation=snap.overall.lastNation;
+  }
+  if(sid){
+    out.applied[sid]=mfNormalizeTapBucket(snap.session,false);
+    var ids=Object.keys(out.applied);
+    if(ids.length>50){
+      ids.sort(function(a,b){
+        return (out.applied[b].lastTapAt||0)-(out.applied[a].lastTapAt||0);});
+      ids.slice(50).forEach(function(id){delete out.applied[id];});
+    }
+  }
+  if(sameSession){
+    MF_TAP_ACTIONS.forEach(function(a){
+      out.session.counts[a]=Math.max(out.session.counts[a],snap.session.counts[a]);});
+    out.session.puppets=Math.max(out.session.puppets,snap.session.puppets);
+    out.session.cards=Math.max(out.session.cards,snap.session.cards);
+    if(snap.session.startedAt&&(!out.session.startedAt
+        ||snap.session.startedAt<out.session.startedAt))
+      out.session.startedAt=snap.session.startedAt;
+    if(snap.session.lastTapAt>=out.session.lastTapAt){
+      out.session.lastTapAt=snap.session.lastTapAt;
+      if(snap.session.lastNation)out.session.lastNation=snap.session.lastNation;
+    }
+  }else if(snap.session.startedAt>out.session.startedAt
+      ||(mfTapTotal(out.session)===0&&mfTapTotal(snap.session)>0)){
+    out.session=snap.session;
+  }
+  return out;
+}
+
 
 /* ---- skip-queue-between-puppets chain (pure; unit-tested) ----
    The sheet sends the next ~5 stops in mfChain so the bar can go
@@ -1054,7 +1247,11 @@ function mfBuildChainItemUrl(item, opts) {
     + '&mfUltraLightTs=' + (o.ultraLightTs || 0)
     + (o.ultraLight ? '&template=none' : '')
     + '&mfSkipQueue=' + (o.skipQueue === false ? '0' : '1')
-    + '&mfSkipTs=' + (o.skipTs || 0);
+    + '&mfSkipTs=' + (o.skipTs || 0)
+    + (o.tapSession ? '&mfTapSession=' + encodeURIComponent(o.tapSession)
+      + '&mfTapSessionTs=' + (o.tapSessionTs || 0) : '')
+    + (o.tapResetTs ? '&mfTapReset=' + o.tapResetTs : '')
+    + (o.taps ? '&mfTaps=' + encodeURIComponent(mfEncodeTapStats(o.taps)) : '');
   const chain = mfEncodeChain(o.chain);
   if (chain) u += '&mfChain=' + encodeURIComponent(chain);
   const done = mfEncodeDoneChain(o.doneChain);
@@ -1079,18 +1276,19 @@ function mfResolveSkipSync(param, paramTs, stored, storedTs) {
 /* Build the Back-to-queue URL. Strips any stale done/mfResults already
    on the return URL so params never duplicate, and rejects non-http(s)
    return URLs (caller falls back to history). */
-function mfBuildReturnUrl(ret, item, results, doneChain) {
+function mfBuildReturnUrl(ret, item, results, doneChain, taps) {
   if (!ret || !/^https?:\/\//i.test(ret)) return null;
   const hashAt = ret.indexOf('#');
   const hash = hashAt >= 0 ? ret.slice(hashAt) : '';
   let base = hashAt >= 0 ? ret.slice(0, hashAt) : ret;
-  base = base.replace(/([?&])(done|mfResults|mfDoneChain)=[^&]*/g, '$1')
+  base = base.replace(/([?&])(done|mfResults|mfDoneChain|mfTaps)=[^&]*/g, '$1')
     .replace(/[?]&+/, '?').replace(/[?&]$/, '');
   let u = base + (base.includes('?') ? '&' : '?')
     + 'done=' + encodeURIComponent(item || '');
   const done = mfEncodeDoneChain(doneChain);
   if (done) u += '&mfDoneChain=' + encodeURIComponent(done);
   if (results) u += '&mfResults=' + encodeURIComponent(mfEncodeResults(results));
+  if (taps) u += '&mfTaps=' + encodeURIComponent(mfEncodeTapStats(taps));
   return u + hash;
 }
 /* NationStates form submits and redirects can drop our query params.
@@ -1181,7 +1379,7 @@ function mfApplyTemplateNone(href) {
 function mfStripSyncParams(href) {
   try {
     const u = new URL(href);
-    for (const k of ['mfInline', 'mfSwipe', 'mfSellMode', 'mfSellCfg', 'mfSellTs', 'mfAutoFlip', 'mfAutoFlipTs', 'mfUltraLight', 'mfUltraLightTs', 'mfSkipQueue', 'mfSkipTs', 'mfmain']) {
+    for (const k of ['mfInline', 'mfSwipe', 'mfSellMode', 'mfSellCfg', 'mfSellTs', 'mfAutoFlip', 'mfAutoFlipTs', 'mfUltraLight', 'mfUltraLightTs', 'mfSkipQueue', 'mfSkipTs', 'mfmain', 'mfTaps', 'mfTapSession', 'mfTapSessionTs', 'mfTapReset']) {
       u.searchParams.delete(k);
     }
     return u.toString();
@@ -1216,6 +1414,9 @@ if (typeof module !== 'undefined' && module.exports) {
     mfResolveUltraLightSync, mfApplyTemplateNone,
     MF_CHAIN_MAX, mfEncodeChain, mfDecodeChain, mfEncodeDoneChain,
     mfDecodeDoneChain, mfNextStopLabel, mfBuildChainItemUrl, mfResolveSkipSync,
+    MF_TAP_ACTIONS, MF_TAP_LABELS, MF_TAP_IDLE_MS, mfNormalizeTapStats,
+    mfTapTotal, mfTapRatios, mfNewTapSession, mfResetTapStats, mfCountTap,
+    mfEncodeTapStats, mfDecodeTapStats, mfMergeTapStats,
   };
 }
 
@@ -1299,6 +1500,53 @@ function main() {
   const skipQueue = skipSync.skipQueue;
   const skipTs = skipSync.ts;
   savePrefs({ skipQueue, skipTs });
+  /* Tap stats: counted here, persisted in localStorage on the
+     NationStates origin, snapshot passed back to the sheet in
+     mfTaps. Sheet Build/reset sends a new session id (+ reset
+     timestamp for overall); 30 idle minutes rolls the session. */
+  let tapState = mfNormalizeTapStats(null);
+  try { tapState = mfNormalizeTapStats(JSON.parse(safeLs('mf_tap_stats') || 'null')); }
+  catch (e) { /* fresh stats */ }
+  if (params.get('mfTaps')) {
+    const snap = mfDecodeTapStats(params.get('mfTaps'));
+    if (snap) tapState = mfMergeTapStats(tapState, snap);
+  }
+  const tapResetParam = Number(params.get('mfTapReset')) || 0;
+  const tapSessionParam = params.get('mfTapSession') || '';
+  const tapSessionTsParam = Number(params.get('mfTapSessionTs')) || 0;
+  if (tapResetParam > tapState.resetTs) {
+    tapState = mfResetTapStats(tapState, 'overall', tapResetParam,
+      tapSessionParam || undefined);
+    if (tapSessionTsParam) tapState.session.startedAt = tapSessionTsParam;
+  } else if (tapSessionParam && tapSessionParam !== tapState.session.id
+      && (tapSessionTsParam > tapState.session.startedAt
+        || mfTapTotal(tapState.session) === 0)) {
+    tapState = mfNewTapSession(tapState,
+      tapSessionTsParam || Date.now(), tapSessionParam);
+  }
+  if (mfTapTotal(tapState.session) > 0 && tapState.session.lastTapAt
+      && Date.now() - tapState.session.lastTapAt > MF_TAP_IDLE_MS) {
+    tapState = mfNewTapSession(tapState, Date.now(),
+      's' + Date.now().toString(36));
+  }
+  function saveTapState() {
+    try { localStorage.setItem('mf_tap_stats', JSON.stringify(tapState)); }
+    catch (e) { /* stats are a bonus; never block the flow */ }
+  }
+  function mfTapTagText() {
+    return (sellMode ? '💰 inline sell ON · ' : '')
+      + '👆 ' + mfTapTotal(tapState.session) + ' session · '
+      + mfTapTotal(tapState.overall) + ' overall taps';
+  }
+  function mfTap(action, nation) {
+    tapState = mfCountTap(tapState, action, Date.now(),
+      nation || targetNation || loggedNation || '');
+    saveTapState();
+    document.querySelectorAll('.mf-tap-tag').forEach(el => {
+      el.textContent = mfTapTagText();
+    });
+  }
+  saveTapState();
   const inlineEffective = inlinePacks || sellMode;
   /* Main nation for gift-to-main: sheet mfmain param wins (stored),
      else the ⚙ main nation. */
@@ -1369,6 +1617,12 @@ function main() {
      swap per state (sell-confirm is inline on the card, never here). */
   let primaryBtn = null, primaryFn = null, primaryLabel = '', primaryCls = '';
   let packBtn = null, packFn = null, packLabel = '';
+  /* Bar lockout: set the instant a tap fires, cleared only when a
+     genuinely actionable next state is shown (showPrimary/showPack
+     without locked) or an error/retry render unlocks it. While set,
+     tap and swipe on the bar/pack button are ignored and both are
+     disabled+greyed, so a double-tap can never double-submit. */
+  let mfBarLocked = false, primaryLockExempt = false;
 
   const loggedOut = !!document.querySelector('#loggedout');
   const loggedInEl = document.querySelector('#loggedin');
@@ -1393,6 +1647,9 @@ function main() {
   /* Captcha interstitial ("Paperwork Inspection") wins over every
      other branch: whatever stop we were heading to, the captcha must
      be solved by the user first. The bar locks until then. */
+  /* Locked from the first paint of our UI until routing below shows
+     the real actionable state for this page (login replaces it). */
+  showPrimary('⏳ Loading…', 'mf-locked', () => {}, { locked: true });
   const captchaPage = detectCaptchaPage();
   if (captchaPage.detected) {
     mfBranch = 'captcha';
@@ -1528,6 +1785,10 @@ function main() {
       + (ultraLight ? '&template=none' : '')
       + '&mfSkipQueue=' + (skipQueue ? '1' : '0')
       + '&mfSkipTs=' + skipTs
+      + '&mfTapSession=' + encodeURIComponent(tapState.session.id || '')
+      + '&mfTapSessionTs=' + (tapState.session.startedAt || 0)
+      + (tapState.resetTs ? '&mfTapReset=' + tapState.resetTs : '')
+      + '&mfTaps=' + encodeURIComponent(mfEncodeTapStats(tapState))
       + (mfEncodeChain(mfChainItems)
         ? '&mfChain=' + encodeURIComponent(mfEncodeChain(mfChainItems)) : '')
       + (mfEncodeDoneChain(mfDoneChainPrior)
@@ -1636,12 +1897,13 @@ function main() {
       return;
     }
     openingBusy = true;
+    mfTap('openPack', nation);
     try { sessionStorage.setItem('mf_open_pending',
       JSON.stringify({ nation, item: itemId, ts: Date.now() })); } catch (e) {}
     if (inlineEffective) {
       hidePack();
-      const b = showPrimary(mfOneButtonLabel('opening'), 'mf-packgold', () => {});
-      b.disabled = true;
+      showPrimary(mfOneButtonLabel('opening'), 'mf-packgold', () => {},
+        { locked: true });
     } else if (packBtn) {
       packBtn.disabled = true; packBtn.textContent = '🎁 Opening…';
     }
@@ -1662,10 +1924,17 @@ function main() {
       }
     } catch (e) {
       openingBusy = false;
+      mfUnlockBar();
       showNoOpenButton(nation, 'clicking the page open-pack button threw: ' + e.message);
       restoreOpenButton(nation);
       return;
     }
+    /* The real control is spent: no second direct tap on it while
+       the reveal/navigation is in flight. */
+    try {
+      ctrl.el.style.pointerEvents = 'none';
+      ctrl.el.setAttribute('aria-disabled', 'true');
+    } catch (e) { /* optional */ }
     /* In-place reveal watch. Navigation kills this loop, which is fine:
        the landing page picks up via markers + mf_open_pending. */
     const deadline = Date.now() + 6000;
@@ -1771,6 +2040,10 @@ function main() {
       mfUltraLight: ultraLight ? '1' : '0', mfUltraLightTs: String(ultraLightTs),
       ...(ultraLight ? { template: 'none' } : {}),
       mfSkipQueue: skipQueue ? '1' : '0', mfSkipTs: String(skipTs),
+      mfTapSession: tapState.session.id || '',
+      mfTapSessionTs: String(tapState.session.startedAt || 0),
+      ...(tapState.resetTs ? { mfTapReset: String(tapState.resetTs) } : {}),
+      mfTaps: mfEncodeTapStats(tapState),
       ...(mfEncodeChain(mfChainItems) ? { mfChain: mfEncodeChain(mfChainItems) } : {}),
       ...(mfEncodeDoneChain(mfDoneChainPrior)
         ? { mfDoneChain: mfEncodeDoneChain(mfDoneChainPrior) } : {}),
@@ -1791,15 +2064,18 @@ function main() {
 
   function backButton(ret, item) {
     const doneChain = mfDoneChainPrior.concat(item ? [item] : []);
-    const href = mfBuildReturnUrl(ret, item, null, doneChain);
+    const href = mfBuildReturnUrl(ret, item, null, doneChain, tapState);
     return {
       label: '⬅ Back to queue', cls: 'mf-back', href,
       fn: () => {
+        if (mfBarLocked) return;
+        mfTap('backToQueue');
+        mfLockBar();
         let u = href;
         try {
           const results = (mfPackCards.length || mfSessionResults)
             ? mfCurrentResults() : null;
-          u = mfBuildReturnUrl(ret, item, results, doneChain) || href;
+          u = mfBuildReturnUrl(ret, item, results, doneChain, tapState) || href;
         } catch (e) { /* results are a bonus; never block going back */ }
         try { sessionStorage.removeItem('mf_active_at'); } catch (e) {}
         try {
@@ -1824,6 +2100,9 @@ function main() {
     return {
       label: mfNextStopLabel(nxt), cls: 'mf-go',
       fn: () => {
+        if (mfBarLocked) return;
+        mfTap('nextPuppet');
+        mfLockBar();
         let results = null;
         try {
           results = (mfPackCards.length || mfSessionResults)
@@ -1844,6 +2123,9 @@ function main() {
           sellMode, sellCfg, sellTs: sellModeTs,
           autoFlip, autoFlipTs, ultraLight, ultraLightTs,
           skipQueue, skipTs, chain: remaining, doneChain, results,
+          taps: tapState, tapSession: tapState.session.id,
+          tapSessionTs: tapState.session.startedAt,
+          tapResetTs: tapState.resetTs,
         });
       },
     };
@@ -1887,8 +2169,9 @@ function main() {
   function attachSwipe(btn, fire, handleClick = true) {
     let start = null, suppressClickUntil = 0;
     const reset = () => { start = null; btn.style.transform = ''; btn.classList.remove('mf-swiping'); };
+    const lockExempt = () => btn === primaryBtn && primaryLockExempt;
     btn.addEventListener('pointerdown', (e) => {
-      if (btn.disabled) return;
+      if (btn.disabled || mfBarLocked) return;
       start = { id: e.pointerId, x: e.clientX, y: e.clientY, t: Date.now() };
       try { btn.setPointerCapture(e.pointerId); } catch (err) { /* optional */ }
     });
@@ -1902,19 +2185,61 @@ function main() {
       if (!start || e.pointerId !== start.id) return;
       const dx = e.clientX - start.x, dy = e.clientY - start.y, ms = Date.now() - start.t;
       reset();
-      if (!btn.disabled && isSwipeUp(dx, dy, ms)) {
+      if (!btn.disabled && !mfBarLocked && isSwipeUp(dx, dy, ms)) {
         suppressClickUntil = Date.now() + 600;
         e.preventDefault();
+        if (!lockExempt()) mfLockBar();
         fire();
       }
     });
     btn.addEventListener('pointercancel', reset);
     btn.addEventListener('click', (e) => {
       if (Date.now() < suppressClickUntil) { e.preventDefault(); return; }
-      if (handleClick && !btn.disabled) fire();
+      if (mfBarLocked) { e.preventDefault(); return; }
+      if (btn.disabled) return;
+      /* Lock BEFORE the action runs: navigation, API fetch/submit,
+         pack-open watch and login submit all happen locked. Native
+         submit (login, handleClick=false) still proceeds. */
+      if (!lockExempt()) mfLockBar();
+      if (handleClick) fire();
     });
   }
-  function showPrimary(label, cls, fn) {
+  function mfLockBar(label) {
+    mfBarLocked = true;
+    [primaryBtn, packBtn].forEach(btn => {
+      if (!btn || btn.style.display === 'none') return;
+      if (!btn.dataset.mfPrevLabel) {
+        btn.dataset.mfPrevLabel = btn === primaryBtn ? primaryLabel : packLabel;
+      }
+      btn.disabled = true;
+      btn.classList.add('mf-locked');
+      btn.textContent = label || '⏳ Working…';
+      const tag = document.createElement('span');
+      tag.className = 'mf-inlinesell-tag mf-tap-tag';
+      tag.textContent = mfTapTagText();
+      btn.appendChild(tag);
+    });
+  }
+  function mfUnlockBar() {
+    mfBarLocked = false;
+    [primaryBtn, packBtn].forEach(btn => {
+      if (!btn) return;
+      btn.disabled = false;
+      btn.classList.remove('mf-locked');
+      const prev = btn.dataset.mfPrevLabel;
+      if (prev) {
+        btn.textContent = prev;
+        const tag = document.createElement('span');
+        tag.className = 'mf-inlinesell-tag mf-tap-tag';
+        tag.textContent = mfTapTagText();
+        btn.appendChild(tag);
+        delete btn.dataset.mfPrevLabel;
+      }
+    });
+  }
+  function showPrimary(label, cls, fn, opts) {
+    const locked = !!(opts && opts.locked);
+    primaryLockExempt = !!(opts && opts.lockExempt);
     primaryLabel = label; primaryCls = cls || ''; primaryFn = fn;
     if (!primaryBtn) {
       primaryBtn = document.createElement('button');
@@ -1926,15 +2251,20 @@ function main() {
          relative to the screen, same spot on every page/state. */
       document.documentElement.appendChild(primaryBtn);
     }
-    primaryBtn.className = primaryCls;
+    primaryBtn.className = primaryCls + (locked ? ' mf-locked' : '');
     primaryBtn.textContent = label;
-    if (sellMode) { /* visible proof the mode stuck across puppets */
+    { /* session/overall tap line (+ inline-sell proof) on the bar */
       const tag = document.createElement('span');
-      tag.className = 'mf-inlinesell-tag';
-      tag.textContent = '💰 inline sell ON · all puppets';
+      tag.className = 'mf-inlinesell-tag mf-tap-tag';
+      tag.textContent = mfTapTagText();
       primaryBtn.appendChild(tag);
     }
-    primaryBtn.disabled = false;
+    /* A fresh actionable state unlocks; a locked state (loading,
+       opening, fetching, submitting, captcha) stays locked until
+       the next actionable render. */
+    mfBarLocked = locked;
+    delete primaryBtn.dataset.mfPrevLabel;
+    primaryBtn.disabled = locked;
     primaryBtn.style.display = '';
     document.body.style.paddingBottom = 'calc(156px + env(safe-area-inset-bottom))';
     return primaryBtn;
@@ -1949,7 +2279,9 @@ function main() {
       document.documentElement.appendChild(packBtn);
     }
     packBtn.textContent = label;
-    packBtn.disabled = false;
+    packBtn.classList.remove('mf-locked');
+    delete packBtn.dataset.mfPrevLabel;
+    packBtn.disabled = mfBarLocked;
     packBtn.style.display = '';
     document.body.classList.add('mf-packbtn-shown');
     document.body.style.paddingBottom = 'calc(288px + env(safe-area-inset-bottom))';
@@ -2015,7 +2347,7 @@ function main() {
           + ' dpr ' + window.devicePixelRatio
           + '\nviewport meta: ' + (meta ? meta.getAttribute('content') : '(missing)');
       } catch (e) { /* diagnostics only */ }
-      const text = 'Mobile Farm v3.19.0\nbranch: ' + mfBranch
+      const text = 'Mobile Farm v3.20.0\nbranch: ' + mfBranch
         + '\npage: ' + location.pathname
         + '\nitem: ' + (itemId || '(none)')
         + '\nreturn: ' + ret
@@ -2039,6 +2371,13 @@ function main() {
               + ' solved: ' + (mfCaptchaInfo.solved
                   ? 'yes (' + mfCaptchaInfo.via + ')' : 'no')
             : 'no')
+        + '\nbar locked: ' + (mfBarLocked ? 'yes' : 'no')
+        + '\ntap stats: session ' + mfTapTotal(tapState.session)
+        + ' overall ' + mfTapTotal(tapState.overall)
+        + ' (session id ' + (tapState.session.id || '(none)') + ')'
+        + '\ntaps by action (session/overall): '
+        + MF_TAP_ACTIONS.map(a => a + ' ' + tapState.session.counts[a]
+            + '/' + tapState.overall.counts[a]).join(', ')
         + '\npack cards: ' + mfPackCards.length
         + '\nsettings backend: ' + mfStorageBackend()
         + '\nmain set: ' + (loadCreds().main ? 'yes' : 'no')
@@ -2086,6 +2425,10 @@ function main() {
       + (ultraLight ? '&template=none' : '')
       + '&mfSkipQueue=' + (skipQueue ? '1' : '0')
       + '&mfSkipTs=' + skipTs
+      + '&mfTapSession=' + encodeURIComponent(tapState.session.id || '')
+      + '&mfTapSessionTs=' + (tapState.session.startedAt || 0)
+      + (tapState.resetTs ? '&mfTapReset=' + tapState.resetTs : '')
+      + '&mfTaps=' + encodeURIComponent(mfEncodeTapStats(tapState))
       + (mfEncodeChain(mfChainItems)
         ? '&mfChain=' + encodeURIComponent(mfEncodeChain(mfChainItems)) : '')
       + (mfEncodeDoneChain(mfDoneChainPrior)
@@ -2206,8 +2549,8 @@ function main() {
       solved: false, via: '',
     };
     const lockBar = () => {
-      const b = showPrimary('🔒 Complete captcha above', 'mf-locked', () => {});
-      b.disabled = true;
+      const b = showPrimary('🔒 Complete captcha above',
+        'mf-locked mf-captcha-locked', () => {}, { locked: true });
       showBackEscape();
       return b;
     };
@@ -2221,10 +2564,10 @@ function main() {
     const proceedTap = () => {
       if (proceeded) return;
       const ctrl = findProceedControl();
-      if (!ctrl || ctrl.disabled) { check(); return; }
+      if (!ctrl || ctrl.disabled) { check(); if (!unlocked) lockBar(); return; }
       proceeded = true;
-      const b = showPrimary('▶ Proceeding…', 'mf-go', () => {});
-      b.disabled = true;
+      mfTap('proceed');
+      showPrimary('▶ Proceeding…', 'mf-go', () => {}, { locked: true });
       /* Carry our markers onto the form/link so the landing page
          stays in the flow (session/chain state also in storage);
          the captcha token field itself is untouched. */
@@ -2238,6 +2581,8 @@ function main() {
           if (form.requestSubmit) form.requestSubmit();
           else form.submit();
         }
+        try { ctrl.style.pointerEvents = 'none'; ctrl.disabled = true; }
+        catch (e2) { /* navigation already in flight */ }
       } catch (e) {
         proceeded = false;
         const b2 = showPrimary('▶ Proceed', 'mf-go', proceedTap);
@@ -2286,7 +2631,20 @@ function main() {
       carryParams(f);
     });
     const btns = document.querySelectorAll('button.button.big.icon.approve');
-    btns.forEach(b => b.classList.add('mf-option'));
+    btns.forEach(b => {
+      b.classList.add('mf-option');
+      /* Direct option taps count too; the big bar clicks the chosen
+         option, so it counts exactly once through this listener. */
+      b.addEventListener('click', (e) => {
+        if (document.body.dataset.mfAnswered) {
+          e.preventDefault(); e.stopPropagation(); return;
+        }
+        document.body.dataset.mfAnswered = '1';
+        mfTap('answer');
+        mfLockBar();
+        btns.forEach(o => { if (o !== b) o.disabled = true; });
+      });
+    });
     /* Highlight the middle option, like the desktop CompactorRand setup.
        The fixed bottom proceed bar answers with that highlighted
        option (your tap on it is the answer); every option also stays
@@ -2532,6 +2890,11 @@ function main() {
 
   function mfSetBusy(cards, busy) {
     mfBusy = busy;
+    /* API fetch/submit in flight locks the big bar too (no leaving
+       or double action mid-flight); clearing busy unlocks it, and
+       the next render shows the genuinely ready state. */
+    if (busy) mfLockBar();
+    else mfUnlockBar();
     for (const c of cards) mfRenderSellButton(c);
   }
   function mfPackTotals(cards) {
@@ -2730,6 +3093,7 @@ function main() {
   function mfKeepCard(card, cards, titleEl, statusEl) {
     if (card.confirm) { mfCancelSellConfirm(card, cards, titleEl, statusEl); return false; }
     if (mfBusy || card.state !== 'open') return false;
+    mfTap('keep');
     statusEl.textContent = '';
     mfVibrate(15);
     mfMarkCard(card, cards, titleEl, 'kept', 'Kept 💎');
@@ -3114,6 +3478,7 @@ function main() {
   /* Junk via API first ; fallback to page ajax junk. */
   async function mfJunkCard(card, cards, titleEl, statusEl) {
     if (mfBusy || card.state !== 'open' || card.confirm) return false;
+    mfTap('junk');
     const creds = loadCreds();
     const nation = loggedNation || targetNation || '';
     const hasPw = !!(creds.overrides[nation] || creds.shared);
@@ -3144,6 +3509,7 @@ function main() {
         : 'Set your main nation in sheet Setup / ⚙ to gift.';
       return false;
     }
+    mfTap('gift');
     mfSetBusy(cards, true);
     statusEl.textContent = '🎁 Gifting ' + card.info.name + ' to '
       + mainNation.replace(/_/g, ' ') + '…';
@@ -3236,6 +3602,7 @@ function main() {
       return;
     }
     if (!card.auctionUrl) return;
+    mfTap('sellFetch');
     card.sellPhase = mfSellFlowTransition(card.sellPhase, 'sell');
     mfSetBusy(cards, true);
     statusEl.textContent = 'Fetching current bid + localid for ' + card.info.name + '…';
@@ -3305,6 +3672,7 @@ function main() {
   }
   async function mfSubmitSellConfirm(card, cards, titleEl, statusEl) {
     if (!card.confirm || card.submitting || card.state !== 'open') return;
+    mfTap('sellConfirm');
     const { form, pricing, price } = card.confirm;
     card.sellPhase = mfSellFlowTransition(card.sellPhase, 'confirm');
     card.submitting = true;
@@ -3464,9 +3832,8 @@ function main() {
         'mf-packgold', () => mfSellModeTap());
       showEscape('✕ Cancel sale', () => mfSellModeCancel());
     } else if (st.phase === 'fetching' || st.phase === 'submitting') {
-      const b = showPrimary(st.phase === 'fetching' ? 'Fetching…' : 'Submitting…',
-        'mf-packgold', () => {});
-      b.disabled = true;
+      showPrimary(st.phase === 'fetching' ? '⏳ Fetching…' : '⏳ Submitting…',
+        'mf-packgold', () => {}, { locked: true });
       showBackEscape();
     } else if (d.action === 'gift') {
       const gs = mfGiftButtonState(mainNation, loggedNation || targetNation);
@@ -3507,6 +3874,7 @@ function main() {
     btn.style.display = mfSellModeActive ? '' : 'none';
   }
   function mfSellModeExitManual() {
+    if (!mfEscapeGuard()) return;
     const st = mfSellState; if (!st || mfBusy) return;
     mfSellModeActive = false; st.phase = 'idle'; st.pending = null;
     st.grid.classList.remove('mf-sellmode');
@@ -3522,7 +3890,15 @@ function main() {
     showPrimary('⬅ Back to queue', 'mf-back', backButton(returnUrl, itemId).fn);
     mfUpdatePackTitle(st.cards, st.titleEl);
   }
+  let mfEscapeLockUntil = 0;
+  function mfEscapeGuard() {
+    const now = Date.now();
+    if (now < mfEscapeLockUntil) return false;
+    mfEscapeLockUntil = now + 600;
+    return true;
+  }
   function mfSellModeSkip() {
+    if (!mfEscapeGuard()) return;
     const st = mfSellState; if (!st || mfBusy) return;
     const card = st.cards[st.idx];
     if (card && card.state === 'open') {
@@ -3534,6 +3910,7 @@ function main() {
     mfSellModeRender();
   }
   function mfSellModeCancel() {
+    if (!mfEscapeGuard()) return;
     const st = mfSellState; if (!st || mfBusy) return;
     st.phase = 'idle'; st.pending = null;
     st.statusEl.textContent = 'Cancelled — nothing submitted.';
@@ -3551,10 +3928,12 @@ function main() {
       if (!gs.enabled) {
         st.statusEl.textContent = gs.reason === 'already-main'
           ? 'Already on main — Skip or Manual.' : 'Set main nation to gift.';
+        mfSellModeRender(); /* error state: unlock for retry/skip */
         return;
       }
       /* One tap gifts: API prepare+execute run sequentially from
          this tap, no confirm step. Card stays shown until done. */
+      mfTap('gift');
       st.phase = 'submitting'; mfSetBusy(st.cards, true);
       st.statusEl.textContent = '🎁 Gifting ' + card.info.name + ' to '
         + mainNation.replace(/_/g, ' ') + ' via API…';
@@ -3576,6 +3955,7 @@ function main() {
       return;
     }
     if (d.action !== 'sell' || !card.auctionUrl) { mfSellModeRender(); return; }
+    mfTap('sellFetch');
     st.phase = 'fetching'; mfSetBusy(st.cards, true); mfSellModeRender();
     let form, freshBid;
     try {
@@ -3622,6 +4002,7 @@ function main() {
     mfSellModeRender();
   }
   async function mfSellModeSubmitSell(card) {
+    mfTap('sellConfirm');
     const st = mfSellState; const { form, pricing, price } = st.pending;
     st.phase = 'submitting'; card.submitting = true;
     mfSetBusy(st.cards, true); mfSellModeRender();
@@ -3679,6 +4060,10 @@ function main() {
   }
 
   function showLogin(nation) {
+    /* The login submit IS the bar here; drop the loading bar so
+       there is exactly one #mf-primary. */
+    if (primaryBtn) { primaryBtn.remove(); primaryBtn = null; }
+    mfBarLocked = false;
     /* Disable every other submit so a stray tap can't fire a second
        restricted action (simultaneity rule). */
     document.querySelectorAll('form input[type="submit"], form button').forEach(el => { el.disabled = true; });
@@ -3698,7 +4083,7 @@ function main() {
       note.textContent = 'No password saved yet. Tap ⚙ Settings (top-right), enter your shared puppet password — it lives only on this phone — enter the same password in the sheet too, for its API queue — then come back.';
       wrap.appendChild(note);
       document.body.appendChild(wrap);
-      showPrimary('⚙ Settings', 'mf-go', showSettings);
+      showPrimary('⚙ Settings', 'mf-go', showSettings, { lockExempt: true });
       showBackEscape();
       return;
     }
@@ -3728,6 +4113,23 @@ function main() {
     submit.id = 'mf-primary';
     submit.className = 'mf-go';
     submit.textContent = '👆 Log in as ' + nation.replace(/_/g, ' ');
+    const tapTag = document.createElement('span');
+    tapTag.className = 'mf-inlinesell-tag mf-tap-tag';
+    tapTag.textContent = mfTapTagText();
+    submit.appendChild(tapTag);
+    /* Count the login tap once, on the form submit it fires
+       (tap and swipe-up both land here exactly once). */
+    form.addEventListener('submit', () => {
+      mfTap('login', nation);
+      mfBarLocked = true;
+      submit.disabled = true;
+      submit.classList.add('mf-locked');
+      submit.textContent = '⏳ Logging in…';
+      const tag2 = document.createElement('span');
+      tag2.className = 'mf-inlinesell-tag mf-tap-tag';
+      tag2.textContent = mfTapTagText();
+      submit.appendChild(tag2);
+    });
     attachSwipe(submit, () => {
       if (form.requestSubmit) form.requestSubmit(submit);
       else submit.click();
@@ -3943,7 +4345,9 @@ function main() {
       #mf-primary.mf-go{background:#37c978;color:#06240f}
       #mf-primary.mf-packgold{background:#e0a02b;color:#2b1a02}
       #mf-primary.mf-locked{background:#4a4f5a;color:#d7dbe3;box-shadow:none;opacity:.92}
-      #mf-primary.mf-locked::after{content:"solve the captcha above — this unlocks"}
+      #mf-primary.mf-locked::after,#mf-pack.mf-locked::after{content:"locked — working…"}
+      #mf-primary.mf-captcha-locked::after{content:"solve the captcha above — this unlocks"}
+      #mf-pack.mf-locked{background:#4a4f5a;color:#d7dbe3;box-shadow:none;opacity:.92}
       html.mf-ultralight #mf-primary.mf-locked{background:#333842;color:#d7dbe3}
       .mf-real-open{outline:5px solid #e0a02b!important;outline-offset:3px;
         scroll-margin-top:40vh;scroll-margin-bottom:40vh;position:relative;z-index:1}
