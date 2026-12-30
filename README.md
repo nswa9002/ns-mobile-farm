@@ -106,15 +106,17 @@ Two pieces:
    - **Pack processing (v2.4.0):** when the pack opens, the userscript
      **pre-flips every card** (display only, staggered ~150ms — the same
      thing community Auto Flip scripts do), hides the page chrome, and
-     pulls the whole pack to the **top of the screen as compact rows** —
-     the **actual card in miniature** (v2.10.0: a scaled-down,
-     display-only clone of the card face, ~124px wide, interactive
-     elements stripped; flag thumbnail only if the clone fails) beside
-     nation name, rarity, market value, and bid badge — so all 5 cards
-     are processable at once without scrolling. Each row has:
+     moves the **actual cards on the page** to the top, **sorted by
+     value** (v2.11.0: highest first, value = the higher of the standing
+     bid and market value, shown as a label on each card), with our
+     **Junk / Sell / Keep buttons injected directly under each card**.
+     (A scaled-down clone of the card face was tried in v2.10.0 and
+     rendered black on the phone, so it's gone — these are the real
+     card elements, moved not copied.) A small sticky status line at
+     the top tracks cards remaining and messages. Each card has:
      - **🗑 Junk** — one tap, **no confirm** (any junk confirmation is
        suppressed/clicked through). Triggers that card's real junk
-       control; the row greys out when done.
+       control; the card greys out and collapses when done.
      - **Sell @ \<bid\>** — shown only when the card has a **standing
        bid**, read from the **bid badge already on the card**
        (`.deckcard-card-buyers`, shown on pack reveal — the same element
@@ -124,7 +126,7 @@ Two pieces:
        \<price\>"; badge without a price → "Sell (has bid)"; badge
        showing none → "No bid" (disabled); no badge element at all →
        "No bid badge" (disabled, and if that happens for a whole pack
-       the panel lists the card classes it saw, for reporting).
+       the status line lists the card classes it saw, for reporting).
        Junk/Keep work either way. Tapping Sell does *not*
        sell yet: it **re-fetches the auction page fresh** for the current
        highest bid and the current **`localid`**, then shows
@@ -141,7 +143,7 @@ Two pieces:
      - **Keep** — marks the card done without junking/selling.
      While one junk/sell is in flight, every other card's buttons are
      disabled (nothing simultaneous). When all cards are processed the
-     panel says so and **⬅ Back to queue** (bottom-right, as always)
+     status line says so and **⬅ Back to queue** (bottom-right, as always)
      returns. A plain deck listing (no pack just opened) is left alone.
 6. **Result page:** if a pack dropped from an issue, the big bottom-right
    button becomes **🎁 Open pack** and clicks the page's own open-pack
