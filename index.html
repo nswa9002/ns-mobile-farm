@@ -8,7 +8,7 @@
      extensions (the Userscripts app) do not run inside standalone
      home-screen web apps. -->
 <title>NS Mobile Farm</title>
-<!-- sheet v3.40.0 (NationStates dark theme) -->
+<!-- sheet v3.41.0 (NationStates dark theme) -->
 <style>
   /* NationStates dark theme: deep navy/charcoal, gold, cream text. Simple and flat. */
   :root{--bg:#0e1626;--card:#16233c;--ink:#f2e9d0;--mut:#b3a888;--navy:#f2e9d0;
@@ -255,7 +255,7 @@ Every issue, pack and login is your own gesture — nothing fires on its own.</d
   <label style="display:flex;gap:10px;align-items:center;font-size:16px;color:var(--ink)">
     <input type="checkbox" id="shake" checked style="width:26px;height:26px">
     Shake to trigger — one motion fires the big bar, then the phone must
-    come to a stop for ~0.3s before the next shake</label>
+    come to a stop (lockout below) before the next shake; works on issues too</label>
   <label style="display:flex;gap:10px;align-items:center;font-size:16px;color:var(--ink)">
     Shake sensitivity
     <select id="shakeSens" style="font-size:16px;min-height:44px">
@@ -263,6 +263,9 @@ Every issue, pack and login is your own gesture — nothing fires on its own.</d
       <option value="medium" selected>Medium</option>
       <option value="high">High — gentle motion</option>
     </select></label>
+  <label style="display:flex;gap:10px;align-items:center;font-size:16px;color:var(--ink)">
+    Shake lockout (ms stopped before next shake, 0–2000)
+    <input type="number" id="shakeLockout" min="0" max="2000" step="50" value="300" inputmode="numeric" style="font-size:16px;min-height:44px;width:110px"></label>
   <p class="small">Needs a one-time motion permission: tap
   <button type="button" id="enableShake">Enable shake</button>
   <span id="shakeStatus"></span> here and/or in the userscript ⚙ on NationStates
@@ -272,10 +275,10 @@ Every issue, pack and login is your own gesture — nothing fires on its own.</d
     Any input triggers — smallest motion fires the current big bar</label>
   <p class="small">On (default): <b>any human input, no matter how small</b> —
   a 2px finger/pointer movement, scroll of any amount, tap anywhere, any key
-  press, mouse wheel, or a shake (sensitivity above; one motion, then stop ~0.3s)
+  press, mouse wheel, or a shake (sensitivity + lockout above; one motion, then stop)
   — fires the big bar here and for non-restricted navigation on NationStates.
   Restricted card actions (open pack/sell/gift/junk) need a discrete tap or
-  deliberate sweep, and answering is tap-on-the-bar only (rules audit). <b>Warning: accidental triggers
+  deliberate sweep, and answering is tap-on-the-bar or one discrete shake only (rules audit). <b>Warning: accidental triggers
   are likely</b> — brushing the screen or shifting the phone can fire it. Protections stay: captcha, settings/Setup, inputs and
   the actual link/button itself (issue options included) are excluded, a
   locked bar (request in flight / captcha unsolved) ignores inputs, and a
@@ -415,7 +418,7 @@ function parseIssuesPacks(xml){
   var pm=String(xml||'').match(/<PACKS>(\d+)<\/PACKS>/);
   return {issues:issues,packs:pm?parseInt(pm[1],10):0};
 }
-function scriptId(main){var m=canonNation(main)||'unknown';return 'MobileFarm_3_40_0__by_'+m+'__usedBy_'+m+'__contact_github.com/nswa9002/ns-mobile-farm';}
+function scriptId(main){var m=canonNation(main)||'unknown';return 'MobileFarm_3_41_0__by_'+m+'__usedBy_'+m+'__contact_github.com/nswa9002/ns-mobile-farm';}
 function itemUrl(item, main, returnUrl, inlinePacks, swipeDeck, opts){
   var base, n=encodeURIComponent(item.nation);
   if(item.type==='issue')
@@ -450,6 +453,8 @@ function itemUrl(item, main, returnUrl, inlinePacks, swipeDeck, opts){
     +'&mfShakeTs='+((opts&&opts.shakeTs)||0)
     +'&mfShakeSens='+mfNormalizeShakeSens(opts&&opts.shakeSens)
     +'&mfShakeSensTs='+((opts&&opts.shakeSensTs)||0)
+    +'&mfShakeLock='+mfNormalizeShakeLockout(opts&&opts.shakeLockout)
+    +'&mfShakeLockTs='+((opts&&opts.shakeLockoutTs)||0)
     +'&mfAnyInput='+((opts&&opts.anyInput===false)?'0':'1')
     +'&mfAnyInputTs='+((opts&&opts.anyInputTs)||0)
     +((opts&&opts.ultraLight)?'&template=none':'')
@@ -626,9 +631,19 @@ function mfResolveShakeSensSync(param,paramTs,stored,storedTs){
   if(['low','medium','high'].indexOf(param)>=0&&pTs>=sTs)
     return{value:param,ts:pTs,source:'sheet'};
   return{value:mfNormalizeShakeSens(stored),ts:sTs,source:'stored'};}
+function mfNormalizeShakeLockout(v){
+  if(v==null||v==='')return MF_SHAKE_STOP_MS;
+  var n=Number(v);if(!isFinite(n))return MF_SHAKE_STOP_MS;
+  return Math.min(2000,Math.max(0,Math.round(n)));}
+function mfResolveShakeLockoutSync(param,paramTs,stored,storedTs){
+  var pTs=Number(paramTs)||0,sTs=Number(storedTs)||0;
+  if(param!=null&&param!==''&&isFinite(Number(param))&&pTs>=sTs)
+    return{value:mfNormalizeShakeLockout(param),ts:pTs,source:'sheet'};
+  return{value:mfNormalizeShakeLockout(stored),ts:sTs,source:'stored'};}
 function mfShakeStep(state,sample,t,opts){
   var sens=MF_SHAKE_SENSITIVITIES[
     mfNormalizeShakeSens(opts&&opts.sensitivity)];
+  var lockoutMs=mfNormalizeShakeLockout(opts&&opts.lockoutMs);
   var st={phase:'ready',stopSince:null,lastFireAt:-Infinity,prev:null};
   if(state){for(var k in st)if(state[k]!==undefined)st[k]=state[k];}
   var a=sample||{};
@@ -641,7 +656,7 @@ function mfShakeStep(state,sample,t,opts){
   if(st.phase==='wait-stop'){
     if(intensity<sens.stop){
       if(st.stopSince==null)st.stopSince=t;
-      if(t-st.stopSince>=MF_SHAKE_STOP_MS){
+      if(t-st.stopSince>=lockoutMs){
         st.phase='ready';st.stopSince=null;
         return{state:st,fire:false,reason:'rearmed',mag:mag,intensity:intensity};}
       return{state:st,fire:false,reason:'stopping',mag:mag,intensity:intensity};}
@@ -1153,7 +1168,7 @@ if(typeof module!=='undefined'&&module.exports){
     mfSheetSweepStart:mfSheetSweepStart,mfSheetSweepAction:mfSheetSweepAction,
     MF_TRIGGER_COOLDOWN_MS:MF_TRIGGER_COOLDOWN_MS,mfTriggerCooldownOk:mfTriggerCooldownOk,
     mfTapGesture:mfTapGesture,MF_SHAKE_THRESHOLD:MF_SHAKE_THRESHOLD,
-    mfShakeStep:mfShakeStep,MF_SHAKE_STOP_MS:MF_SHAKE_STOP_MS,MF_SHAKE_SENSITIVITIES:MF_SHAKE_SENSITIVITIES,mfNormalizeShakeSens:mfNormalizeShakeSens,mfResolveShakeSensSync:mfResolveShakeSensSync,mfMotionArmDecision:mfMotionArmDecision,
+    mfShakeStep:mfShakeStep,MF_SHAKE_STOP_MS:MF_SHAKE_STOP_MS,MF_SHAKE_SENSITIVITIES:MF_SHAKE_SENSITIVITIES,mfNormalizeShakeSens:mfNormalizeShakeSens,mfResolveShakeSensSync:mfResolveShakeSensSync,mfNormalizeShakeLockout:mfNormalizeShakeLockout,mfResolveShakeLockoutSync:mfResolveShakeLockoutSync,mfMotionArmDecision:mfMotionArmDecision,
     mfMotionOverlayDecision:mfMotionOverlayDecision,
     MF_ANY_INPUT_MOVE_PX:MF_ANY_INPUT_MOVE_PX,
     MF_ANY_INPUT_SHAKE_DELTA:MF_ANY_INPUT_SHAKE_DELTA,
@@ -1168,7 +1183,7 @@ var $=function(id){return document.getElementById(id);};
 var LS={setup:'mf_setup',queue:'mf_queue',stats:'mf_stats',tapStats:'mf_tap_stats'};
 function lsGet(k,d){try{var v=localStorage.getItem(k);return v?JSON.parse(v):d;}catch(e){return d;}}
 function lsSet(k,v){try{localStorage.setItem(k,JSON.stringify(v));}catch(e){}}
-var setup=lsGet(LS.setup,{main:'',shared:'',puppets:'',inlinePacks:true,swipeDeck:true,sellMode:false,sellCfg:null,sellTs:0,autoFlip:true,autoFlipTs:0,ultraLight:false,ultraLightTs:0,sweep:true,sweepTs:0,tapAnywhere:true,tapAnywhereTs:0,shake:true,shakeTs:0,shakeSens:'medium',shakeSensTs:0,anyInput:true,anyInputTs:0,skipQueue:true,skipTs:0});
+var setup=lsGet(LS.setup,{main:'',shared:'',puppets:'',inlinePacks:true,swipeDeck:true,sellMode:false,sellCfg:null,sellTs:0,autoFlip:true,autoFlipTs:0,ultraLight:false,ultraLightTs:0,sweep:true,sweepTs:0,tapAnywhere:true,tapAnywhereTs:0,shake:true,shakeTs:0,shakeSens:'medium',shakeSensTs:0,shakeLockout:300,shakeLockoutTs:0,anyInput:true,anyInputTs:0,skipQueue:true,skipTs:0});
 setup.sellCfg=mfNormalizeSellCfg(setup.sellCfg);
 var queue=lsGet(LS.queue,null); /* {items:[],idx:0,pendingId:null,builtAt} */
 var stats=lsGet(LS.stats,{issues:0,packs:0,startedAt:null,sold:0,gifted:0,sellTotal:0,lastPack:null});
@@ -1223,7 +1238,7 @@ function readSellCfg(){
   return mfNormalizeSellCfg({rarities:r});
 }
 function applyUltraLight(){document.body.classList.toggle('mf-ultralight',!!setup.ultraLight);}
-function fillSetup(){$('main').value=setup.main||'';$('shared').value=setup.shared||'';$('puppets').value=setup.puppets||'';$('inlinePacks').checked=setup.inlinePacks!==false;$('swipeDeck').checked=setup.swipeDeck!==false;$('sellMode').checked=!!setup.sellMode;$('autoFlip').checked=setup.autoFlip!==false;$('ultraLight').checked=!!setup.ultraLight;$('sweep').checked=setup.sweep!==false;$('tapAnywhere').checked=setup.tapAnywhere!==false;$('shake').checked=setup.shake!==false;$('shakeSens').value=mfNormalizeShakeSens(setup.shakeSens);$('anyInput').checked=setup.anyInput!==false;$('skipQueue').checked=setup.skipQueue!==false;applyUltraLight();renderSellCfg();}
+function fillSetup(){$('main').value=setup.main||'';$('shared').value=setup.shared||'';$('puppets').value=setup.puppets||'';$('inlinePacks').checked=setup.inlinePacks!==false;$('swipeDeck').checked=setup.swipeDeck!==false;$('sellMode').checked=!!setup.sellMode;$('autoFlip').checked=setup.autoFlip!==false;$('ultraLight').checked=!!setup.ultraLight;$('sweep').checked=setup.sweep!==false;$('tapAnywhere').checked=setup.tapAnywhere!==false;$('shake').checked=setup.shake!==false;$('shakeSens').value=mfNormalizeShakeSens(setup.shakeSens);$('shakeLockout').value=mfNormalizeShakeLockout(setup.shakeLockout);$('anyInput').checked=setup.anyInput!==false;$('skipQueue').checked=setup.skipQueue!==false;applyUltraLight();renderSellCfg();}
 function readSetup(){
   var prev=setup, cfg=readSellCfg();
   /* sellTs = when inline-sell (toggle or knobs) last CHANGED here. It rides
@@ -1241,6 +1256,7 @@ function readSetup(){
   var tapAnyChanged=(prev.tapAnywhere!==false)!==$('tapAnywhere').checked;
   var shakeChanged=(prev.shake!==false)!==$('shake').checked;
   var shakeSensChanged=mfNormalizeShakeSens(prev.shakeSens)!==mfNormalizeShakeSens($('shakeSens').value);
+  var shakeLockChanged=mfNormalizeShakeLockout(prev.shakeLockout)!==mfNormalizeShakeLockout($('shakeLockout').value);
   var anyInputChanged=(prev.anyInput!==false)!==$('anyInput').checked;
   setup={main:$('main').value.trim(),shared:$('shared').value,
     puppets:$('puppets').value.trim(),inlinePacks:$('inlinePacks').checked,swipeDeck:$('swipeDeck').checked,
@@ -1258,6 +1274,8 @@ function readSetup(){
     shakeTs:shakeChanged?Date.now():(prev.shakeTs||0),
     shakeSens:mfNormalizeShakeSens($('shakeSens').value),
     shakeSensTs:shakeSensChanged?Date.now():(prev.shakeSensTs||0),
+    shakeLockout:mfNormalizeShakeLockout($('shakeLockout').value),
+    shakeLockoutTs:shakeLockChanged?Date.now():(prev.shakeLockoutTs||0),
     anyInput:$('anyInput').checked,
     anyInputTs:anyInputChanged?Date.now():(prev.anyInputTs||0),
     skipQueue:$('skipQueue').checked,
@@ -1828,7 +1846,7 @@ function mfOnMotion(e){
   if(!shakeOn())return;
   var a=e.accelerationIncludingGravity||e.acceleration;
   if(!a)return;
-  var r=mfShakeStep(mfShakeSt,a,Date.now(),{sensitivity:setup.shakeSens});mfShakeSt=r.state;
+  var r=mfShakeStep(mfShakeSt,a,Date.now(),{sensitivity:setup.shakeSens,lockoutMs:setup.shakeLockout});mfShakeSt=r.state;
   if(r.fire&&triggerGate().allowed)fireSheetSweep('shake','motion');
 }
 function mfListenMotion(){
@@ -2000,7 +2018,7 @@ async function openCurrent(){
     ?queue.items.slice(queue.idx+1)
       .filter(function(x){return x.status==='todo';}).slice(0,MF_CHAIN_MAX)
     :[];
-  location.href=itemUrl(cur,setup.main,returnUrl(),setup.inlinePacks,setup.swipeDeck,{sellMode:setup.sellMode,sellCfg:setup.sellCfg,sellTs:setup.sellTs,autoFlip:setup.autoFlip,autoFlipTs:setup.autoFlipTs,ultraLight:setup.ultraLight,ultraLightTs:setup.ultraLightTs,sweep:setup.sweep,sweepTs:setup.sweepTs,tapAnywhere:setup.tapAnywhere,tapAnywhereTs:setup.tapAnywhereTs,shake:setup.shake,shakeTs:setup.shakeTs,shakeSens:setup.shakeSens,shakeSensTs:setup.shakeSensTs,anyInput:setup.anyInput,anyInputTs:setup.anyInputTs,skipQueue:setup.skipQueue,skipTs:setup.skipTs,chain:chain,tapSession:tapStats.session.id,tapSessionTs:tapStats.session.startedAt,tapResetTs:tapStats.resetTs});
+  location.href=itemUrl(cur,setup.main,returnUrl(),setup.inlinePacks,setup.swipeDeck,{sellMode:setup.sellMode,sellCfg:setup.sellCfg,sellTs:setup.sellTs,autoFlip:setup.autoFlip,autoFlipTs:setup.autoFlipTs,ultraLight:setup.ultraLight,ultraLightTs:setup.ultraLightTs,sweep:setup.sweep,sweepTs:setup.sweepTs,tapAnywhere:setup.tapAnywhere,tapAnywhereTs:setup.tapAnywhereTs,shake:setup.shake,shakeTs:setup.shakeTs,shakeSens:setup.shakeSens,shakeSensTs:setup.shakeSensTs,shakeLockout:setup.shakeLockout,shakeLockoutTs:setup.shakeLockoutTs,anyInput:setup.anyInput,anyInputTs:setup.anyInputTs,skipQueue:setup.skipQueue,skipTs:setup.skipTs,chain:chain,tapSession:tapStats.session.id,tapSessionTs:tapStats.session.startedAt,tapResetTs:tapStats.resetTs});
 }
 
 /* return flow: userscript links back with ?done=<itemid> */
@@ -2066,6 +2084,8 @@ $('shake').addEventListener('change',function(){readSetup();
   log('Shake to trigger '+(setup.shake?'ON':'OFF')+' — saved for all puppets.');});
 $('shakeSens').addEventListener('change',function(){readSetup();
   log('Shake sensitivity '+setup.shakeSens+' — saved for all puppets.');});
+$('shakeLockout').addEventListener('change',function(){readSetup();fillSetup();
+  log('Shake lockout '+setup.shakeLockout+'ms — saved for all puppets.');});
 $('anyInput').addEventListener('change',function(){readSetup();
   log('Any input triggers '+(setup.anyInput?'ON':'OFF')+' — saved for all puppets.');});
 $('enableShake').onclick=function(){readSetup();mfEnableShake(true);};
@@ -2091,7 +2111,7 @@ $('clear').onclick=function(){
   if(!confirm('Delete setup, queue and stats from this phone?'))return;
   pauseBuildNow(); /* cancel any pending build */
   Object.values(LS).forEach(function(k){localStorage.removeItem(k);});
-  setup={main:'',shared:'',puppets:'',inlinePacks:true,swipeDeck:true,sellMode:false,sellCfg:mfDefaultSellCfg(),sellTs:0,autoFlip:true,autoFlipTs:0,ultraLight:false,ultraLightTs:0,sweep:true,sweepTs:0,tapAnywhere:true,tapAnywhereTs:0,shake:true,shakeTs:0,shakeSens:'medium',shakeSensTs:0,anyInput:true,anyInputTs:0,skipQueue:true,skipTs:0};queue=null;stats={issues:0,packs:0,startedAt:null,sold:0,gifted:0,sellTotal:0,lastPack:null};tapStats=mfNormalizeTapStats(null);
+  setup={main:'',shared:'',puppets:'',inlinePacks:true,swipeDeck:true,sellMode:false,sellCfg:mfDefaultSellCfg(),sellTs:0,autoFlip:true,autoFlipTs:0,ultraLight:false,ultraLightTs:0,sweep:true,sweepTs:0,tapAnywhere:true,tapAnywhereTs:0,shake:true,shakeTs:0,shakeSens:'medium',shakeSensTs:0,shakeLockout:300,shakeLockoutTs:0,anyInput:true,anyInputTs:0,skipQueue:true,skipTs:0};queue=null;stats={issues:0,packs:0,startedAt:null,sold:0,gifted:0,sellTotal:0,lastPack:null};tapStats=mfNormalizeTapStats(null);
   closeSettingsForAction();
   view='setup';fillSetup();$('log').textContent='Cleared.';render();
 };

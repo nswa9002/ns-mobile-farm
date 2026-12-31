@@ -382,3 +382,15 @@ shake a discrete gesture, so it works for restricted states too
 Any-input mode no longer lowers shake to a tiny motion. Triggers
 stay paused while settings are open (editing safety); the
 sensitivity setting itself lives in Setup / ⚙.
+
+
+## v3.41.0 — shake lockout setting + shake answers issues
+
+Shake lockout (ms the phone must stay stopped after a shake before the
+next can fire) is now a setting in sheet Setup and userscript ⚙:
+default **300**, range 0–2000, global newest-change-wins sync
+(`mfShakeLock`/`mfShakeLockTs` on every queue/chain/deck/carry link).
+A single intentional shake (threshold crossing, then stop for the
+lockout) now also fires **Answer** on dilemma pages; sweep,
+tap-anywhere and any-input remain denied on issues — tap the bar or
+shake once.

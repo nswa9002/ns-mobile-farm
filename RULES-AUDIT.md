@@ -193,3 +193,14 @@ can fire again (sensitivity Low/Medium/High in Setup/⚙). On that
 basis shake is allowed for restricted states; issue answering
 remains tap-on-bar only. Any-input no longer lowers the shake
 threshold.
+
+
+## Update — v3.41.0 (2026-12-31)
+
+Per Jeremy: shake lockout/stop time is configurable (default 300ms,
+0–2000) in Setup + ⚙, and one intentional discrete shake (single
+motion crossing the sensitivity threshold, then a full stop for the
+lockout before it can fire again) may answer an issue. This keeps the
+one-gesture → one-request shape: continuous shaking cannot refire.
+Sweep/tap-anywhere/any-input remain denied on dilemma pages; answering
+is tap-on-bar or discrete shake only.
