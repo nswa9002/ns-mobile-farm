@@ -8,7 +8,7 @@
      extensions (the Userscripts app) do not run inside standalone
      home-screen web apps. -->
 <title>NS Mobile Farm</title>
-<!-- sheet v3.34.0 (NationStates dark theme) -->
+<!-- sheet v3.35.0 (NationStates dark theme) -->
 <style>
   /* NationStates dark theme: deep navy/charcoal, gold, cream text. Simple and flat. */
   :root{--bg:#0e1626;--card:#16233c;--ink:#f2e9d0;--mut:#b3a888;--navy:#f2e9d0;
@@ -90,6 +90,20 @@
     font-size:28px;line-height:1;background:#1d2c4a;color:var(--gold);
     border:2px solid var(--gold-soft);box-shadow:0 4px 16px rgba(0,0,0,.55)}
   #closeSettings{display:none}
+  /* Motion overlay (v3.35.0): forces the iOS permission prompt as
+     close as iOS allows — shake ON + not armed this session. */
+  #motionOverlay{position:fixed;inset:0;z-index:100001;
+    background:rgba(8,12,22,.88);display:flex;align-items:center;
+    justify-content:center;padding:24px}
+  #motionOverlay.hidden{display:none!important}
+  .motion-card{background:var(--card);border:2px solid var(--gold-soft);
+    border-radius:16px;padding:28px 22px;max-width:420px;width:100%;
+    text-align:center;box-shadow:0 8px 32px rgba(0,0,0,.6)}
+  .motion-card .item{margin-bottom:10px}
+  #motionEnable{width:100%;min-height:84px;font-size:24px;font-weight:700;
+    background:#24365e;color:#f2e9d0;border:2px solid var(--gold-soft);
+    border-radius:14px;margin:14px 0 10px}
+  #motionDismiss{width:100%;min-height:56px;font-size:17px}
   body.mf-settings-open{overflow:hidden}
   body.mf-settings-open #setup{position:fixed;inset:0;z-index:100000;
     overflow-y:auto;-webkit-overflow-scrolling:touch;margin:0;
@@ -243,7 +257,7 @@ Every issue, pack and login is your own gesture — nothing fires on its own.</d
   <p class="small">Needs a one-time motion permission: tap
   <button type="button" id="enableShake">Enable shake</button>
   <span id="shakeStatus"></span> here and/or in the userscript ⚙ on NationStates
-  (iOS grants motion per Safari session — no permanent grant; with shake ON your first tap re-arms it automatically, shake OFF never asks). Sent as <code>mfShake</code>; newest change wins. Auto-saves.</p>
+  (iOS grants motion per Safari session — no permanent grant; with shake ON a “Tap to enable motion” overlay forces the prompt each session, shake OFF never asks). Sent as <code>mfShake</code>; newest change wins. Auto-saves.</p>
   <label style="display:flex;gap:10px;align-items:center;font-size:16px;color:var(--ink)">
     <input type="checkbox" id="anyInput" checked style="width:26px;height:26px">
     Any input triggers — smallest motion fires the current big bar</label>
@@ -341,6 +355,17 @@ Every issue, pack and login is your own gesture — nothing fires on its own.</d
 
 <button type="button" id="settingsGear" aria-label="Open settings"
   aria-expanded="false" title="Settings">⚙</button>
+<div id="motionOverlay" class="hidden" role="dialog" aria-modal="true"
+  aria-label="Enable motion">
+  <div class="motion-card">
+    <div class="item" id="motionTitle">Tap to enable motion</div>
+    <p class="small" style="color:var(--ink)" id="motionText">Shake is on, but
+    iOS needs your tap to allow motion each Safari session. This tap only
+    asks permission — it won't fire the big bar.</p>
+    <button type="button" id="motionEnable">Tap to enable motion</button>
+    <button type="button" id="motionDismiss">Not now</button>
+  </div>
+</div>
 <div id="sweepStatus" class="small">Last trigger: (none yet)</div>
 <!-- One primary button for every state; only its label/action change, never its spot. -->
 <button id="primary" class="blue">Build queue</button>
@@ -615,7 +640,30 @@ function mfMotionArmDecision(st){
   if(!st.needsPermission)return{action:'listen',status:'listening'};
   if(st.promptInFlight)return{action:'none',status:'motion: asking…'};
   if(st.prompted)return{action:'none',status:'motion: tap Enable shake to retry'};
-  return{action:'request',status:'motion: tap once to arm'};
+  return{action:'request',status:'motion: tap overlay to enable'};
+}
+
+/* Motion overlay (v3.35.0, pure; unit-tested): iOS will not show the
+   permission prompt without a user gesture, and the piggyback first
+   tap did not reliably surface it — so when shake is ON and motion
+   is not armed this session, a prominent overlay asks for the tap.
+   That tap ONLY requests permission (never fires the bar). Hidden
+   on captcha/settings, when armed/off/unsupported/no-permission
+   needed, or after "Not now" dismisses it for the session. Denied
+   shows retry + dismiss. */
+function mfMotionOverlayDecision(st){
+  st=st||{};
+  function hide(reason){return{show:false,mode:'hidden',reason:reason};}
+  if(!st.shakeOn)return hide('off');
+  if(st.armed)return hide('armed');
+  if(!st.supported)return hide('unsupported');
+  if(!st.needsPermission)return hide('no-permission-needed');
+  if(st.dismissed)return hide('dismissed');
+  if(st.inCaptcha)return hide('captcha');
+  if(st.inSettings)return hide('settings');
+  if(st.promptInFlight)return{show:true,mode:'asking',reason:'asking'};
+  if(st.denied)return{show:true,mode:'denied',reason:'denied'};
+  return{show:true,mode:'enable',reason:'not-armed'};
 }
 /* Key press / mouse wheel in any-input mode (pure; unit-tested):
    settings/Setup, inputs and the actual control itself excluded. */
@@ -639,8 +687,9 @@ function mfAnyInputEvent(kind,detail){
    so editing settings can never fire Next/Build. After closing, a
    500ms grace keeps the closing tap itself from firing. */
 var MF_SETTINGS_GRACE_MS=500;
-function mfTriggerGate(settingsOpen,now,graceUntil){
+function mfTriggerGate(settingsOpen,now,graceUntil,motionOverlay){
   if(settingsOpen)return{allowed:false,reason:'settings-open'};
+  if(motionOverlay)return{allowed:false,reason:'motion-overlay'};
   if((Number(now)||0)<(Number(graceUntil)||0))
     return{allowed:false,reason:'settings-grace'};
   return{allowed:true,reason:'open'};
@@ -1244,6 +1293,7 @@ if(typeof module!=='undefined'&&module.exports){
     MF_TRIGGER_COOLDOWN_MS:MF_TRIGGER_COOLDOWN_MS,mfTriggerCooldownOk:mfTriggerCooldownOk,
     mfTapGesture:mfTapGesture,MF_SHAKE_THRESHOLD:MF_SHAKE_THRESHOLD,
     mfShakeStep:mfShakeStep,mfMotionArmDecision:mfMotionArmDecision,
+    mfMotionOverlayDecision:mfMotionOverlayDecision,
     MF_ANY_INPUT_MOVE_PX:MF_ANY_INPUT_MOVE_PX,
     MF_ANY_INPUT_SHAKE_DELTA:MF_ANY_INPUT_SHAKE_DELTA,
     mfAnyInputThresholds:mfAnyInputThresholds,
@@ -1578,9 +1628,9 @@ function fmtDur(ms){var s=Math.round(ms/1000);return Math.floor(s/60)+'m '+(s%60
 /* The fixed primary button: same element, same spot; label/action per state. */
 var primaryAction=null;
 /* Floating gear settings overlay state (v3.33.0). */
-var settingsOpen=false,settingsGraceUntil=0;
+var settingsOpen=false,settingsGraceUntil=0,mfMotionOverlayVisible=false;
 function triggerGate(){
-  return mfTriggerGate(settingsOpen,Date.now(),settingsGraceUntil);
+  return mfTriggerGate(settingsOpen,Date.now(),settingsGraceUntil,mfMotionOverlayVisible);
 }
 function setSettingsOpen(open){
   var gear=$('settingsGear');
@@ -1594,6 +1644,7 @@ function setSettingsOpen(open){
     if(gear){gear.setAttribute('aria-expanded','true');
       gear.setAttribute('aria-label','Close settings');}
     setSweepStatus('settings open — triggers paused');
+    if(typeof mfMotionOverlaySync==='function')mfMotionOverlaySync();
   }else{
     if(!settingsOpen)return;
     readSetup();
@@ -1604,6 +1655,7 @@ function setSettingsOpen(open){
       gear.setAttribute('aria-label','Open settings');}
     render();
     setSweepStatus('settings closed — triggers resume in 500ms');
+    if(typeof mfMotionOverlaySync==='function')mfMotionOverlaySync();
   }
 }
 /* Intentional Setup actions that leave the panel (build/resume/
@@ -1900,7 +1952,37 @@ attachSwipe($('primary'),function(){if(primaryAction)primaryAction();});
    the tap still fires the bar. Shake OFF never requests permission.
    Enable shake button remains as fallback/retry. */
 var mfShakeStatus='off',mfShakeListening=false,mfMotionArmed=false,
-  mfMotionPromptInFlight=false,mfMotionPrompted=false;
+  mfMotionPromptInFlight=false,mfMotionPrompted=false,mfMotionDenied=false;
+function mfMotionDismissed(){
+  try{return sessionStorage.getItem('mf_motion_dismissed')==='1';}catch(e){return false;}
+}
+function mfMotionOverlaySync(){
+  var d=mfMotionOverlayDecision({shakeOn:shakeOn(),
+    supported:typeof DeviceMotionEvent!=='undefined',
+    needsPermission:mfMotionNeedsPermission(),armed:mfMotionArmed,
+    dismissed:mfMotionDismissed(),inCaptcha:false,
+    inSettings:settingsOpen,promptInFlight:mfMotionPromptInFlight,
+    denied:mfMotionDenied});
+  mfMotionOverlayVisible=d.show;
+  var ov=$('motionOverlay');if(!ov)return d;
+  ov.classList.toggle('hidden',!d.show);
+  if(d.show){
+    $('motionTitle').textContent=d.mode==='denied'
+      ?'Motion was denied':d.mode==='asking'
+      ?'Asking iOS…':'Tap to enable motion';
+    $('motionText').textContent=d.mode==='denied'
+      ?'iOS said no last time. Tap to ask again, or Not now to farm without shake this session.'
+      :'Shake is on, but iOS needs your tap to allow motion each Safari session. This tap only asks permission — it will not fire the big bar.';
+    var btn=$('motionEnable');
+    btn.disabled=d.mode==='asking';
+    btn.textContent=d.mode==='denied'?'Tap to retry motion'
+      :d.mode==='asking'?'Asking…':'Tap to enable motion';
+    if(!mfMotionArmed&&shakeOn())
+      mfShakeStatus='motion: tap overlay to enable';
+  }
+  setEasyStatus();
+  return d;
+}
 function setEasyStatus(){
   if($('shakeStatus'))$('shakeStatus').textContent='('+mfShakeStatus+')';
 }
@@ -1911,7 +1993,7 @@ function mfMotionNeedsPermission(){
 var mfShakeSt=null;
 function mfOnMotion(e){
   /* First real event proves the grant is live this session. */
-  if(!mfMotionArmed){mfMotionArmed=true;mfShakeStatus='listening';setEasyStatus();}
+  if(!mfMotionArmed){mfMotionArmed=true;mfMotionDenied=false;mfShakeStatus='listening';mfMotionOverlaySync();}
   if(!shakeOn())return;
   var a=e.accelerationIncludingGravity||e.acceleration;
   if(!a)return;
@@ -1930,35 +2012,53 @@ async function mfEnableShake(manual){
   mfShakeStatus=d.status;setEasyStatus();
   if(d.action==='listen'){mfListenMotion();mfMotionArmed=true;
     try{localStorage.setItem('mf_shake_armed','1');}catch(e){}
-    mfShakeStatus='listening';setEasyStatus();return mfShakeStatus;}
+    mfShakeStatus='listening';mfMotionOverlaySync();return mfShakeStatus;}
   if(d.action!=='request')return mfShakeStatus;
-  mfMotionPromptInFlight=true;mfMotionPrompted=true;
+  mfMotionPromptInFlight=true;mfMotionPrompted=true;mfMotionOverlaySync();
   try{
     var res=await DeviceMotionEvent.requestPermission();
-    if(res!=='granted'){mfShakeStatus='permission '+res;setEasyStatus();
-      return mfShakeStatus;}
+    if(res!=='granted'){mfMotionDenied=true;mfShakeStatus='permission '+res;
+      mfMotionOverlaySync();return mfShakeStatus;}
     try{localStorage.setItem('mf_shake_armed','1');}catch(e){}
-    mfListenMotion();mfMotionArmed=true;mfShakeStatus='listening';
-  }catch(e){mfShakeStatus='error: '+(e&&e.message||e);}
+    mfListenMotion();mfMotionArmed=true;mfMotionDenied=false;mfShakeStatus='listening';
+    settingsGraceUntil=Date.now()+MF_SETTINGS_GRACE_MS;
+  }catch(e){mfMotionDenied=true;mfShakeStatus='error: '+(e&&e.message||e);}
   finally{mfMotionPromptInFlight=false;}
-  setEasyStatus();return mfShakeStatus;
+  mfMotionOverlaySync();return mfShakeStatus;
 }
 /* Auto-arm on first gesture (capture, so it rides the same tap that
    fires the bar; never blocks or swallows it). Only while shake ON. */
 ['pointerdown','touchstart','click','keydown'].forEach(function(ev){
-  document.addEventListener(ev,function(){
-    if(shakeOn()&&!mfMotionArmed)mfEnableShake(false);
+  document.addEventListener(ev,function(e){
+    if(e.target&&e.target.closest&&e.target.closest('#motionOverlay,#setup,#settingsGear'))return;
+    if(shakeOn()&&!mfMotionArmed&&!mfMotionDismissed())mfEnableShake(false);
   },{capture:true,passive:true});
 });
+/* Overlay tap ONLY requests permission: stopPropagation so no
+   trigger path ever sees it, and the gate pauses triggers while
+   the overlay is up. Not now dismisses for this session. */
+$('motionEnable').addEventListener('click',function(e){
+  e.preventDefault();e.stopPropagation();
+  mfEnableShake(true);
+});
+$('motionDismiss').addEventListener('click',function(e){
+  e.preventDefault();e.stopPropagation();
+  try{sessionStorage.setItem('mf_motion_dismissed','1');}catch(err){}
+  settingsGraceUntil=Date.now()+MF_SETTINGS_GRACE_MS;
+  mfShakeStatus='motion: dismissed this session';
+  mfMotionOverlaySync();
+  setSweepStatus('motion overlay dismissed — triggers resume in 500ms');
+});
+setInterval(mfMotionOverlaySync,700);
 try{
   if(shakeOn()){
     mfListenMotion(); /* if grant survived, events flow + mark armed */
     mfShakeStatus=mfMotionNeedsPermission()
-      ?'motion: tap once to arm':'listening';
+      ?'motion: tap overlay to enable':'listening';
     if(!mfMotionNeedsPermission())mfMotionArmed=true;
   }else mfShakeStatus='off';
 }catch(e){}
-setEasyStatus();
+mfMotionOverlaySync();
 
 
 function render(){
@@ -2136,6 +2236,8 @@ $('sweep').addEventListener('change',function(){readSetup();
 $('tapAnywhere').addEventListener('change',function(){readSetup();
   log('Tap anywhere '+(setup.tapAnywhere?'ON':'OFF')+' — saved for all puppets.');});
 $('shake').addEventListener('change',function(){readSetup();
+  if(setup.shake){try{sessionStorage.removeItem('mf_motion_dismissed');}catch(e){}}
+  mfMotionOverlaySync();
   log('Shake to trigger '+(setup.shake?'ON':'OFF')+' — saved for all puppets.');});
 $('anyInput').addEventListener('change',function(){readSetup();
   log('Any input triggers '+(setup.anyInput?'ON':'OFF')+' — saved for all puppets.');});

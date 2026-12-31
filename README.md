@@ -102,7 +102,7 @@ swipe up on it.
    shake **ON**, your first tap after returning to Safari re-arms
    motion automatically, piggybacking that tap (it still fires the
    bar; Safari may show its prompt on that tap). The status line
-   reads "motion: tap once to arm" until then. With shake **OFF**,
+   reads "motion: tap overlay to enable" until then. With shake **OFF**,
    permission is never requested. **Enable shake** (sheet Setup / ⚙)
    remains as a manual fallback/retry, e.g. after denying.
    The sheet status line and **i** diagnostics record the last
@@ -114,7 +114,7 @@ swipe up on it.
    refires, no alternating direction needed), scroll of any amount
    right after a human gesture, tap anywhere, any key press, mouse
    wheel, mouse movement, or a small phone motion (~3 m/s² change,
-   motion auto-arms on first tap). **Warning: accidental triggers are
+   motion overlay forces the prompt). **Warning: accidental triggers are
    likely** — brushing the screen or shifting the phone can fire
    the bar. Protections are unchanged: captcha, settings/Setup,
    inputs and the actual link/button itself (issue options included)

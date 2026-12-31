@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NS Mobile Farm
 // @namespace    ns-mobile-farm
-// @version      3.34.0
+// @version      3.35.0
 // @description  Touch companion for the Mobile Farm tap-through sheet: ONE huge fixed right-side button (tap, swipe up, or any swipe/scroll motion anywhere on the page) drives everything in inline mode — Next, log in, answer, open pack, back to queue. Pack opening feels like a power-pack app: burst, cards dealt one at a time, highest value first, auto-flipped face-up as shown (toggleable, rarity glow); KEEP or SELL never locked — values read from the card before flipping — sell at the standing bid price only when bid >= MV (bid below MV never sells — gift rules or skip; manual Sell disabled) — the Sell button itself becomes Confirm — + localid, disabled with no MV/bid. Optional inline-sell mode: big bar two-tap sells and one-tap gifts pack cards by per-rarity thresholds (gift when value is over 1.00 by default, legendaries always gift, gift beats sell; bid below MV never sells), results pass back to queue. Captcha ("Paperwork Inspection") pages lock the big bar until you solve the captcha yourself, then the bar becomes Proceed and clicks the page's own Proceed control — never solved or bypassed for you. Bank + card count/deck capacity per puppet tracked automatically after each pack (zero extra taps). Tap stats count every action tap by type per session and overall (sheet panel + diagnostics). The big bar does NOT lock on tap or on page arrival/navigation; it locks only once a request has actually been dispatched (fetch sent, form submit fired, page ajax clicked) and unlocks immediately when that response returns or errors, with a 15s watchdog auto-release if a dispatched request never returns (captcha lock exempt); per-action spent flags prevent double-taps/double submits without a grey lockout. Skip-queue-between-puppets (default on): after a stop finishes the bar goes straight to the next puppet in the chain, Back to queue stays as the small escape; gift is API c=giftcard prepare+execute in one tap, no page form. Only acts on URLs carrying mobilefarm=1. Never auto-clicks a restricted action — every login/answer/open/sell is your gesture (card flips are display-only; auto-flip removes the page's "flipped" class (flipped+ready = back showing; ready alone = face showing) in the DOM, display-only, no clicks or requests).
 // @match        https://www.nationstates.net/*
 // @grant        GM_getValue
@@ -1615,6 +1615,7 @@ function mfSweepStart(info, ctx) {
   const i = info || {}, c = ctx || {};
   const no = (reason) => ({ allowed: false, reason });
   if (i.inSettings) return no('settings');
+  if (i.inMotionOverlay) return no('motion-overlay');
   if (i.inDiag) return no('diagnostics');
   if (i.inCaptcha) return no('captcha');
   if (['mf-gear', 'mf-escape', 'mf-manual', 'mf-diag'].includes(i.id))
@@ -1640,6 +1641,7 @@ function mfSweepAction(s) {
   const st = s || {};
   const no = (reason) => ({ action: null, reason, label: '' });
   if (st.settingsOpen) return no('settings-open');
+  if (st.motionOverlay) return no('motion-overlay');
   if (st.locked) return no(st.captchaLocked ? 'captcha-locked' : 'locked');
   const current = st.current
     || (st.login && st.login.present ? 'login'
@@ -1731,7 +1733,30 @@ function mfMotionArmDecision(st) {
   if (!st.needsPermission) return { action: 'listen', status: 'listening' };
   if (st.promptInFlight) return { action: 'none', status: 'motion: asking…' };
   if (st.prompted) return { action: 'none', status: 'motion: tap Enable shake to retry' };
-  return { action: 'request', status: 'motion: tap once to arm' };
+  return { action: 'request', status: 'motion: tap overlay to enable' };
+}
+
+/* Motion overlay (v3.35.0, pure; unit-tested): iOS will not show the
+   permission prompt without a user gesture, and the piggyback first
+   tap did not reliably surface it — so when shake is ON and motion
+   is not armed this session, a prominent overlay asks for the tap.
+   That tap ONLY requests permission (never fires the bar). Hidden
+   on captcha/settings, when armed/off/unsupported/no-permission
+   needed, or after "Not now" dismisses it for the session. Denied
+   shows retry + dismiss. */
+function mfMotionOverlayDecision(st) {
+  st = st || {};
+  const hide = (reason) => ({ show: false, mode: 'hidden', reason });
+  if (!st.shakeOn) return hide('off');
+  if (st.armed) return hide('armed');
+  if (!st.supported) return hide('unsupported');
+  if (!st.needsPermission) return hide('no-permission-needed');
+  if (st.dismissed) return hide('dismissed');
+  if (st.inCaptcha) return hide('captcha');
+  if (st.inSettings) return hide('settings');
+  if (st.promptInFlight) return { show: true, mode: 'asking', reason: 'asking' };
+  if (st.denied) return { show: true, mode: 'denied', reason: 'denied' };
+  return { show: true, mode: 'enable', reason: 'not-armed' };
 }
 /* Key press / mouse wheel in any-input mode (pure; unit-tested).
    Same exclusions as every trigger: settings, diagnostics, captcha,
@@ -1814,7 +1839,7 @@ if (typeof module !== 'undefined' && module.exports) {
     MF_SWEEP_PX, MF_SWEEP_COOLDOWN_MS, mfSweepStep,
     mfSweepStart, mfSweepAction, mfResolveEasyInputSync,
     MF_TRIGGER_COOLDOWN_MS, mfTriggerCooldownOk, mfTapGesture,
-    MF_SHAKE_THRESHOLD, mfShakeStep, mfMotionArmDecision,
+    MF_SHAKE_THRESHOLD, mfShakeStep, mfMotionArmDecision, mfMotionOverlayDecision,
     MF_ANY_INPUT_MOVE_PX, MF_ANY_INPUT_SHAKE_DELTA,
     mfAnyInputThresholds, mfAnyInputEvent,
     MF_CHAIN_MAX, mfEncodeChain, mfDecodeChain, mfEncodeDoneChain,
@@ -2073,6 +2098,7 @@ function main() {
   let mfLastSweep = 'none yet';
   let mfLastTrigger = 'none yet', mfLastTriggerAt = -Infinity;
   let mfShakeStatus = 'off';
+  let mfMotionOverlayVisible = false, mfMotionGraceUntil = 0;
   /* Bar lockout: set ONLY once a request has actually been
      dispatched (mfBeginRequestLock around a sent fetch, a fired
      form submit, a clicked page-ajax control) and cleared the
@@ -2663,6 +2689,7 @@ function main() {
     let start = null, suppressClickUntil = 0, sweepSt = null;
     const reset = () => { start = null; btn.style.transform = ''; btn.classList.remove('mf-swiping'); };
     btn.addEventListener('pointerdown', (e) => {
+      if (mfMotionOverlayVisible) return;
       if (btn.disabled || mfBarLocked) return;
       start = { id: e.pointerId, x: e.clientX, y: e.clientY, t: Date.now() };
       sweepSt = mfSweepStep(sweepSt, { type: 'down', x: e.clientX,
@@ -2698,6 +2725,9 @@ function main() {
     });
     btn.addEventListener('pointercancel', reset);
     btn.addEventListener('click', (e) => {
+      if (mfMotionOverlayVisible || Date.now() < mfMotionGraceUntil) {
+        e.preventDefault(); e.stopPropagation(); return;
+      }
       if (Date.now() < suppressClickUntil) { e.preventDefault(); return; }
       if (mfBarLocked) { e.preventDefault(); return; }
       if (btn.disabled) return;
@@ -2738,6 +2768,7 @@ function main() {
       return {
         tag: el.tagName || '', id: el.id || '',
         inSettings: !!el.closest('#mf-settings'),
+        inMotionOverlay: !!el.closest('#mf-motion-overlay'),
         inDiag: !!el.closest('#mf-diag-panel'),
         inCaptcha: !!el.closest(
           '.h-captcha,.g-recaptcha,[data-sitekey],iframe[src*="captcha"]'),
@@ -2759,6 +2790,8 @@ function main() {
         current: mfCurrentBar, locked: mfBarLocked,
         captchaLocked: !!(mfCaptchaInfo && !mfCaptchaInfo.solved),
         settingsOpen: !!document.getElementById('mf-settings'),
+        motionOverlay: mfMotionOverlayVisible
+          || Date.now() < mfMotionGraceUntil,
         login: { present: !!(mfLoginSubmit
             && document.contains(mfLoginSubmit)),
           disabled: !!(mfLoginSubmit && mfLoginSubmit.disabled),
@@ -2897,12 +2930,96 @@ function main() {
        fires the bar). Shake OFF never requests permission. Enable
        shake in ⚙ remains fallback/retry. */
     let shakeSt = null, motionArmed = false,
-      motionPromptInFlight = false, motionPrompted = false;
+      motionPromptInFlight = false, motionPrompted = false,
+      motionDenied = false;
+    const motionDismissed = () => {
+      try { return sessionStorage.getItem('mf_motion_dismissed') === '1'; }
+      catch (e) { return false; }
+    };
+    let motionOverlayEl = null;
+    const motionOverlaySync = () => {
+      const d = mfMotionOverlayDecision({ shakeOn: shake,
+        supported: typeof DeviceMotionEvent !== 'undefined',
+        needsPermission: motionNeedsPermission(), armed: motionArmed,
+        dismissed: motionDismissed(),
+        inCaptcha: !!(mfCaptchaInfo && !mfCaptchaInfo.solved)
+          || !!document.querySelector('.h-captcha,.g-recaptcha'),
+        inSettings: !!document.getElementById('mf-settings'),
+        promptInFlight: motionPromptInFlight, denied: motionDenied });
+      mfMotionOverlayVisible = d.show;
+      if (!d.show) {
+        if (motionOverlayEl) motionOverlayEl.style.display = 'none';
+        return d;
+      }
+      if (!motionOverlayEl) {
+        motionOverlayEl = document.createElement('div');
+        motionOverlayEl.id = 'mf-motion-overlay';
+        motionOverlayEl.setAttribute('role', 'dialog');
+        motionOverlayEl.setAttribute('aria-modal', 'true');
+        motionOverlayEl.style.cssText = 'position:fixed;inset:0;'
+          + 'z-index:99997;background:rgba(8,12,22,.88);display:flex;'
+          + 'align-items:center;justify-content:center;padding:24px;'
+          + 'font-family:-apple-system,system-ui,sans-serif;'
+          + 'box-sizing:border-box';
+        motionOverlayEl.innerHTML =
+          '<div style="background:#16233c;border:2px solid #c9a227;'
+          + 'border-radius:16px;padding:28px 22px;max-width:420px;'
+          + 'width:100%;text-align:center;color:#f2e9d0;'
+          + 'box-sizing:border-box">'
+          + '<div id="mf-motion-title" style="font-family:Georgia,serif;'
+          + 'font-size:26px;font-weight:700;margin-bottom:10px"></div>'
+          + '<p id="mf-motion-text" style="font-size:16px;line-height:1.45;'
+          + 'color:#e8d9ae;margin:0"></p>'
+          + '<button type="button" id="mf-motion-enable" '
+          + 'style="width:100%;min-height:84px;font-size:24px;'
+          + 'font-weight:700;background:#24365e;color:#f2e9d0;'
+          + 'border:2px solid #c9a227;border-radius:14px;'
+          + 'margin:14px 0 10px">Tap to enable motion</button>'
+          + '<button type="button" id="mf-motion-dismiss" '
+          + 'style="width:100%;min-height:56px;font-size:17px;'
+          + 'font-weight:600;background:#1d2c4a;color:#f2e9d0;'
+          + 'border:1px solid #33456b;border-radius:10px">Not now</button>'
+          + '</div>';
+        document.documentElement.appendChild(motionOverlayEl);
+        motionOverlayEl.querySelector('#mf-motion-enable')
+          .addEventListener('click', (e) => {
+            e.preventDefault(); e.stopPropagation();
+            window.mfEnableShake(true);
+          });
+        motionOverlayEl.querySelector('#mf-motion-dismiss')
+          .addEventListener('click', (e) => {
+            e.preventDefault(); e.stopPropagation();
+            try { sessionStorage.setItem('mf_motion_dismissed', '1'); }
+            catch (err) {}
+            mfMotionGraceUntil = Date.now() + 500;
+            mfShakeStatus = 'motion: dismissed this session';
+            mfLastTrigger = 'motion overlay dismissed';
+            motionOverlaySync();
+          });
+      }
+      motionOverlayEl.style.display = 'flex';
+      motionOverlayEl.querySelector('#mf-motion-title').textContent =
+        d.mode === 'denied' ? 'Motion was denied'
+        : d.mode === 'asking' ? 'Asking iOS…' : 'Tap to enable motion';
+      motionOverlayEl.querySelector('#mf-motion-text').textContent =
+        d.mode === 'denied'
+        ? 'iOS said no last time. Tap to ask again, or Not now to farm without shake this session.'
+        : 'Shake is on, but iOS needs your tap to allow motion each Safari session. This tap only asks permission — it will not fire the big bar.';
+      const btn = motionOverlayEl.querySelector('#mf-motion-enable');
+      btn.disabled = d.mode === 'asking';
+      btn.textContent = d.mode === 'denied' ? 'Tap to retry motion'
+        : d.mode === 'asking' ? 'Asking…' : 'Tap to enable motion';
+      if (!motionArmed && shake)
+        mfShakeStatus = 'motion: tap overlay to enable';
+      return d;
+    };
+    window.mfMotionOverlaySync = motionOverlaySync;
     const motionNeedsPermission = () =>
       typeof DeviceMotionEvent !== 'undefined'
       && typeof DeviceMotionEvent.requestPermission === 'function';
     const onMotion = (e) => {
-      if (!motionArmed) { motionArmed = true; mfShakeStatus = 'listening'; }
+      if (!motionArmed) { motionArmed = true; motionDenied = false;
+        mfShakeStatus = 'listening'; motionOverlaySync(); }
       if (!shake) return;
       const a = e.accelerationIncludingGravity || e.acceleration;
       if (!a) return;
@@ -2926,31 +3043,44 @@ function main() {
       if (d.action === 'listen') {
         listenMotion(); motionArmed = true;
         try { localStorage.setItem('mf_shake_armed', '1'); } catch (e) {}
-        mfShakeStatus = 'listening'; return mfShakeStatus;
+        mfShakeStatus = 'listening'; motionOverlaySync();
+        return mfShakeStatus;
       }
       if (d.action !== 'request') return mfShakeStatus;
       motionPromptInFlight = true; motionPrompted = true;
+      motionOverlaySync();
       try {
         const res = await DeviceMotionEvent.requestPermission();
         if (res !== 'granted') {
-          mfShakeStatus = 'permission ' + res; return mfShakeStatus;
+          motionDenied = true;
+          mfShakeStatus = 'permission ' + res;
+          motionOverlaySync(); return mfShakeStatus;
         }
         try { localStorage.setItem('mf_shake_armed', '1'); } catch (e) {}
-        listenMotion(); motionArmed = true; mfShakeStatus = 'listening';
-      } catch (e) { mfShakeStatus = 'error: ' + (e && e.message || e); }
+        listenMotion(); motionArmed = true; motionDenied = false;
+        mfShakeStatus = 'listening';
+        mfMotionGraceUntil = Date.now() + 500;
+      } catch (e) { motionDenied = true;
+        mfShakeStatus = 'error: ' + (e && e.message || e); }
       finally { motionPromptInFlight = false; }
+      motionOverlaySync();
       return mfShakeStatus;
     };
     ['pointerdown', 'touchstart', 'click', 'keydown'].forEach(ev =>
-      document.addEventListener(ev, () => {
-        if (shake && !motionArmed) window.mfEnableShake(false);
+      document.addEventListener(ev, (e) => {
+        if (e.target && e.target.closest && e.target.closest(
+            '#mf-motion-overlay,#mf-settings,.mf-gear')) return;
+        if (shake && !motionArmed && !motionDismissed())
+          window.mfEnableShake(false);
       }, { capture: true, passive: true }));
+    setInterval(motionOverlaySync, 700);
     if (shake) {
       listenMotion();
       mfShakeStatus = motionNeedsPermission()
-        ? 'motion: tap once to arm' : 'listening';
+        ? 'motion: tap overlay to enable' : 'listening';
       if (!motionNeedsPermission()) motionArmed = true;
     } else mfShakeStatus = 'off';
+    motionOverlaySync();
     /* Any-input extras: key press, mouse wheel, mouse movement, and
        scroll of any amount — same exclusions/locks/cooldown via
        fireTrigger. Scroll only counts right after a human gesture
@@ -3276,7 +3406,7 @@ function main() {
           + ' dpr ' + window.devicePixelRatio
           + '\nviewport meta: ' + (meta ? meta.getAttribute('content') : '(missing)');
       } catch (e) { /* diagnostics only */ }
-      const text = 'Mobile Farm v3.34.0\nbranch: ' + mfBranch
+      const text = 'Mobile Farm v3.35.0\nbranch: ' + mfBranch
         + '\npage: ' + location.pathname
         + '\nitem: ' + (itemId || '(none)')
         + '\nreturn: ' + ret
@@ -3292,7 +3422,8 @@ function main() {
         + ' (source ' + sweepSync.source + ', ts ' + sweepTs + ')'
         + '\nlast sweep: ' + mfLastSweep
         + '\neasy inputs: tap-anywhere ' + (tapAnywhere ? 'ON' : 'off')
-        + ' shake ' + (shake ? 'ON' : 'off') + ' (' + mfShakeStatus + ')'
+        + ' shake ' + (shake ? 'ON' : 'off') + ' (' + mfShakeStatus
+          + (mfMotionOverlayVisible ? ', overlay up' : '') + ')'
         + '\nany-input mode: ' + (anyInput ? 'ON' : 'off')
         + ' (source ' + anyInputSync.source + ', ts ' + anyInputTs + ')'
         + '\nlast trigger: ' + mfLastTrigger
