@@ -442,3 +442,16 @@ shake-enable) are guarded, so a rejection can no longer surface as
 an anonymous `unhandledrejection`. Error records always carry a
 branch: the branch reason syncs to the error capture the moment
 routing sets it, with a `pre-route <path>` fallback before routing.
+
+## v3.46.0 — tap big button or shake only; fewer tap stats
+
+Swipe/sweep-to-trigger, tap-anywhere, and any-input triggers are
+removed, toggles included, on the sheet and in the userscript.
+The only inputs that fire the big bar are tapping the big button
+itself or motion mode (one discrete shake, sensitivity + stop
+lockout). Stale `mfSweep`/`mfTapAny`/`mfAnyInput` params and saved
+prefs are ignored. Manual pack-processing card swipe
+(keep/gift/sell/junk) is unchanged — that is a card gesture, not
+an advance trigger. Junk, Keep and Proceed are also removed from
+tap-stats tracking and display (encoding v2; v1 snapshots still
+decode, dropping those three counts).

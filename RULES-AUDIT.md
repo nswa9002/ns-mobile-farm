@@ -204,3 +204,10 @@ lockout before it can fire again) may answer an issue. This keeps the
 one-gesture → one-request shape: continuous shaking cannot refire.
 Sweep/tap-anywhere/any-input remain denied on dilemma pages; answering
 is tap-on-bar or discrete shake only.
+
+## v3.46.0 update
+
+Swipe/sweep, tap-anywhere and any-input triggers removed entirely.
+Advance inputs are now only: tap the big button, or one discrete
+shake (single motion + stop lockout). This closes the audit's
+generic-trigger concerns for answer/restricted states.
