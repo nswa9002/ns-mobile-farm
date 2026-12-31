@@ -8,7 +8,7 @@
      extensions (the Userscripts app) do not run inside standalone
      home-screen web apps. -->
 <title>NS Mobile Farm</title>
-<!-- sheet v3.31.0 (NationStates dark theme) -->
+<!-- sheet v3.32.0 (NationStates dark theme) -->
 <style>
   /* NationStates dark theme: deep navy/charcoal, gold, cream text. Simple and flat. */
   :root{--bg:#0e1626;--card:#16233c;--ink:#f2e9d0;--mut:#b3a888;--navy:#f2e9d0;
@@ -76,6 +76,10 @@
     font-size:15px;font-weight:600;opacity:.75}
   #primary.mf-swiping{filter:brightness(1.2)}
   #primary.blue{background:#24365e;color:#f2e9d0}
+  #sweepStatus{position:fixed;left:var(--mf-btn-left);right:var(--mf-btn-right);
+    bottom:calc(var(--mf-btn-bottom) + var(--mf-btn-h) + 6px);z-index:99998;
+    background:rgba(14,22,38,.92);border:1px solid var(--line);border-radius:8px;
+    padding:4px 10px;font-size:13px;pointer-events:none}
   /* Template none / ultra-light: no images, no decoration, flat + fast. */
   body.mf-ultralight img,body.mf-ultralight picture,body.mf-ultralight video,
   body.mf-ultralight canvas,body.mf-ultralight svg{display:none!important}
@@ -309,7 +313,7 @@ Every issue, pack and login is your own gesture — nothing fires on its own.</d
   leaving and coming back resumes.</p>
 </section>
 
-<div id="sweepStatus" class="small" style="margin:2px 2px 10px">Last trigger: (none yet)</div>
+<div id="sweepStatus" class="small">Last trigger: (none yet)</div>
 <!-- One primary button for every state; only its label/action change, never its spot. -->
 <button id="primary" class="blue">Build queue</button>
 
@@ -1623,8 +1627,15 @@ attachSwipe($('primary'),function(){if(primaryAction)primaryAction();});
    pointercancel when it takes over scrolling; touchmove keeps
    coming), plus window scroll while the finger is down. */
 (function installSheetSweep(){
-  var st=null,activeId=null,source=null;
-  var startX=0,startY=0,startScrollY=0,startReason='',tapStart=null;
+  /* Dual-stream tracking (v3.32.0): pointer AND touch moves are both
+     accepted for the same finger. iOS may stop pointermove (with or
+     without pointercancel) once it takes over scrolling, while
+     touchmove keeps coming — locking onto one stream (the old code)
+     meant sweeps on the queue page silently died mid-scroll. Shared
+     cooldown in fireSheetSweep dedupes the two streams. Capture
+     phase so nothing on the page can swallow the gesture first. */
+  var st=null,downAt=0,startReason='',tapStart=null;
+  var startX=0,startY=0,startScrollY=0;
   function startInfo(t){
     var el=t&&t.nodeType===1?t:(t&&t.parentElement)||null;
     if(!el||!el.closest)return{tag:''};
@@ -1634,22 +1645,23 @@ attachSwipe($('primary'),function(){if(primaryAction)primaryAction();});
       inButton:!!el.closest('button'),
       inLink:!!el.closest('a[href]')};
   }
-  function down(id,x,y,target,src){
-    if(activeId!==null)return;
+  function down(x,y,target){
+    if(st&&st.active)return; /* second stream's down: same finger */
     if(!sweepOn()&&!tapAnyOn()&&!anyInputOn()){setSweepStatus('ignored: sweep-off');return;}
     var verdict=mfSheetSweepStart(startInfo(target),{view:view});
     if(!verdict.allowed){
-      setSweepStatus('ignored start: '+verdict.reason);
+      setSweepStatus('ignored start: '+verdict.reason
+        +(verdict.reason==='settings'?' (Setup open)':''));
       return;
     }
-    activeId=id;source=src;startReason=verdict.reason;
+    startReason=verdict.reason;downAt=Date.now();
     startX=x;startY=y;startScrollY=window.scrollY||0;
-    tapStart={x:x,y:y,t:Date.now()};
-    st=mfSweepStep(st,{type:'down',x:x,y:y,t:Date.now()}).state;
+    tapStart={x:x,y:y,t:downAt};
+    st=mfSweepStep(st,{type:'down',x:x,y:y,t:downAt}).state;
   }
-  function move(id,x,y,src,e){
+  function move(x,y,src,e){
     if(!sweepOn()&&!anyInputOn())return;
-    if(activeId===null||id!==activeId||src!==source||!st)return;
+    if(!st||!st.active)return;
     if(Math.hypot(x-startX,y-startY)>(anyInputOn()?2:12)&&e&&e.cancelable)e.preventDefault();
     var r=mfSweepStep(st,{type:'move',x:x,y:y,t:Date.now()},{anyInput:anyInputOn()});
     st=r.state;
@@ -1658,56 +1670,60 @@ attachSwipe($('primary'),function(){if(primaryAction)primaryAction();});
       startX=x;startY=y;startScrollY=window.scrollY||0;
       fireSheetSweep(src,startReason);
     }else if(r.reason==='same-direction'||r.reason==='cooldown'){
-      setSweepStatus('ignored: '+r.reason+' (start '+startReason+')');
+      setSweepStatus('ignored: '+r.reason+' (start '+startReason+', via '+src+')');
     }
   }
-  function end(id,src,x,y){
-    if(activeId===null||id!==activeId||src!==source)return;
-    activeId=null;source=null;
+  function end(x,y,src){
+    if(!st||!st.active)return;
+    /* Only the first end stream counts; the twin stream's end finds
+       st inactive. Tap-anywhere fires here; a sweep already fired
+       on move, and mfTapGesture rejects moved touches. */
     st=mfSweepStep(st,{type:'up',x:startX,y:startY,t:Date.now()}).state;
     if((tapAnyOn()||anyInputOn())&&tapStart&&x!=null){
       var g=mfTapGesture(tapStart,{x:x,y:y,t:Date.now()});
       if(g.fire)fireSheetSweep('tap-anywhere',startReason);
-      else setSweepStatus('ignored: tap-'+g.reason);
+      else if(g.reason==='held')setSweepStatus('ignored: tap-held (start '+startReason+')');
     }
     tapStart=null;
   }
   document.addEventListener('pointerdown',function(e){
     if(e.pointerType==='mouse')return;
-    down(e.pointerId,e.clientX,e.clientY,e.target,'pointer');
-  },{passive:true});
+    down(e.clientX,e.clientY,e.target);
+  },{passive:true,capture:true});
   document.addEventListener('pointermove',function(e){
-    move(e.pointerId,e.clientX,e.clientY,'pointer',e);
-  },{passive:false});
+    if(e.pointerType==='mouse')return;
+    move(e.clientX,e.clientY,'pointer',e);
+  },{passive:false,capture:true});
   document.addEventListener('pointerup',function(e){
-    end(e.pointerId,'pointer',e.clientX,e.clientY);
-  },{passive:true});
-  document.addEventListener('pointercancel',function(e){
-    if(source==='pointer'&&e.pointerId===activeId)source='touch-pending';
-  },{passive:true});
+    if(e.pointerType==='mouse')return;
+    end(e.clientX,e.clientY,'pointer');
+  },{passive:true,capture:true});
+  document.addEventListener('pointercancel',function(){
+    /* Scroll takeover: keep st active — touchmove/scroll continue it. */
+  },{passive:true,capture:true});
   document.addEventListener('touchstart',function(e){
     var t=e.changedTouches&&e.changedTouches[0];
-    if(!t)return;
-    if(source==='touch-pending'&&activeId!==null){
-      source='touch';activeId=t.identifier;return;
-    }
-    down(t.identifier,t.clientX,t.clientY,e.target,'touch');
-  },{passive:true});
+    if(t)down(t.clientX,t.clientY,e.target);
+  },{passive:true,capture:true});
   document.addEventListener('touchmove',function(e){
     var t=e.changedTouches&&e.changedTouches[0];
-    if(!t)return;
-    if(source==='touch-pending'&&activeId!==null){
-      source='touch';activeId=t.identifier;
-    }
-    move(t.identifier,t.clientX,t.clientY,'touch',e);
-  },{passive:false});
+    if(t)move(t.clientX,t.clientY,'touch',e);
+  },{passive:false,capture:true});
   function touchEnd(e){
     var t=e.changedTouches&&e.changedTouches[0];
-    if(t)end(t.identifier,'touch',t.clientX,t.clientY);
-    if(source==='touch-pending'){activeId=null;source=null;}
+    if(t)end(t.clientX,t.clientY,'touch');
   }
-  document.addEventListener('touchend',touchEnd,{passive:true});
-  document.addEventListener('touchcancel',touchEnd,{passive:true});
+  document.addEventListener('touchend',touchEnd,{passive:true,capture:true});
+  document.addEventListener('touchcancel',touchEnd,{passive:true,capture:true});
+  /* Click fallback: if both end streams were eaten, a plain click on
+     non-interactive surface still counts as tap-anywhere. Cooldown
+     dedupes against the touch/pointer tap that normally fires. */
+  document.addEventListener('click',function(e){
+    if(!tapAnyOn()&&!anyInputOn())return;
+    if(Date.now()-downAt<50)return;
+    var verdict=mfSheetSweepStart(startInfo(e.target),{view:view});
+    if(verdict.allowed)fireSheetSweep('tap-anywhere',verdict.reason);
+  },{passive:true,capture:true});
   /* Any-input extras: key, wheel, mouse movement, scroll of any
      amount — same exclusions/cooldown. Scroll counts only right
      after a human gesture or with finger down, so programmatic
@@ -1745,7 +1761,7 @@ attachSwipe($('primary'),function(){if(primaryAction)primaryAction();});
   },{passive:true});
   window.addEventListener('scroll',function(){
     var y=window.scrollY||0;
-    if(activeId!==null&&st&&(sweepOn()||anyInputOn())){
+    if(st&&st.active&&(sweepOn()||anyInputOn())){
       var dy=y-startScrollY;
       if(Math.abs(dy)>=mfAnyInputThresholds(anyInputOn()).movePx){
         var r=mfSweepStep(st,{type:'move',x:st.x,y:st.y+dy,t:Date.now()},
@@ -1791,8 +1807,13 @@ async function mfEnableShake(){
   setEasyStatus();return mfShakeStatus;
 }
 try{
-  if(shakeOn()&&localStorage.getItem('mf_shake_armed')==='1')mfEnableShake();
-  else mfShakeStatus=shakeOn()?'needs Enable shake tap':'off';
+  if(shakeOn()&&localStorage.getItem('mf_shake_armed')==='1'){
+    /* Already granted once: listen directly. requestPermission needs
+       a user gesture, so calling it on load (old code) could reject
+       and shake never armed on the queue page. */
+    if(!mfShakeListening){window.addEventListener('devicemotion',mfOnMotion);mfShakeListening=true;}
+    mfShakeStatus='listening';
+  }else mfShakeStatus=shakeOn()?'needs Enable shake tap':'off';
 }catch(e){}
 setEasyStatus();
 
@@ -2008,6 +2029,7 @@ if(isStandalone(navigator,window.matchMedia&&window.matchMedia.bind(window))){
   $('standaloneWarn').classList.remove('hidden');
 }
 fillSetup();
+setSweepStatus('(none yet) — sweep/tap/shake anywhere on the queue');
 if(queue)view='queue';
 render();
 maybeResumeBuild();

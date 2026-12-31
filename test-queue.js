@@ -383,7 +383,7 @@ for (const frag of ['initPackProcessing', 'mfFaceDownControl', 'mf-pack-panel',
   'mfAssembleSellFields', 'Junk', 'Sell @ ']) {
   assert(user.includes(frag), 'pack processing wiring: ' + frag);
 }
-assert(user.includes('@version      3.31.0'), 'userscript version bumped');
+assert(user.includes('@version      3.32.0'), 'userscript version bumped');
 
 /* bid badge labeling: NO automatic auction fetches (10/min rule).
    .deckcard-card-buyers is the pack-reveal badge community scripts read. */
@@ -483,7 +483,7 @@ console.log('test-queue.js: bid-badge assertions passed');
 console.log('test-queue.js: pack-processing assertions passed');
 
 /* ---- inline pack opening: toggle + literal real-button click ---- */
-assert(user.includes('@version      3.31.0'), 'userscript version bumped');
+assert(user.includes('@version      3.32.0'), 'userscript version bumped');
 /* no fetch-based opening left: no constructed open URL, no form copying,
    no retry ladder */
 for (const gone of ['mfInlineOpenUrl', 'mfPlainDeckUrl', 'mfExtractOpenPackAction',
@@ -1602,8 +1602,8 @@ console.log('test-queue.js: compact settings assertions passed');
 /* ---- tap stats session + overall (v3.20.0) ---- */
 {
   const U10 = require(path.join(__dirname, 'ns-mobile-farm.user.js'));
-  assert(user.includes('@version      3.31.0'), 'userscript version bumped');
-  assert(html.includes('sheet v3.31.0'), 'sheet version bumped');
+  assert(user.includes('@version      3.32.0'), 'userscript version bumped');
+  assert(html.includes('sheet v3.32.0'), 'sheet version bumped');
   assert.deepStrictEqual(H.MF_TAP_ACTIONS, U10.MF_TAP_ACTIONS);
   assert.deepStrictEqual(H.MF_TAP_ACTIONS,
     ['login','answer','openPack','sellFetch','sellConfirm','gift','junk',
@@ -1816,7 +1816,7 @@ console.log('test-queue.js: compact settings assertions passed');
 /* ---- dark mode + minimal pack view (v3.26.0) ---- */
 {
   for (const frag of ['--bg:#0e1626','--card:#16233c','--ink:#f2e9d0','--gold-soft:#c9a227',
-    'color-scheme:dark',"font-family:Georgia,'Times New Roman',serif",'sheet v3.31.0'])
+    'color-scheme:dark',"font-family:Georgia,'Times New Roman',serif",'sheet v3.32.0'])
     assert(html.includes(frag), 'sheet dark theme: ' + frag);
   for (const frag of ['background:#24365e;color:#f2e9d0','border:2px solid #c9a227!important',
     "font-family:Georgia,'Times New Roman',serif",'height:120px!important',
@@ -1913,8 +1913,8 @@ console.log('test-queue.js: compact settings assertions passed');
   for (const frag of ['bankStatsQueue', 'bankStatsSetup', 'mfBankTotals',
     "q.get('mfBank')", 'bank:bankStats', 'Bank + deck capacity'])
     assert(html.includes(frag), 'sheet bank wiring: ' + frag);
-  assert(user.includes('@version      3.31.0'), 'userscript version bumped');
-  assert(html.includes('sheet v3.31.0'), 'sheet version bumped');
+  assert(user.includes('@version      3.32.0'), 'userscript version bumped');
+  assert(html.includes('sheet v3.32.0'), 'sheet version bumped');
   console.log('test-queue.js: bank + deck capacity assertions passed');
 }
 
@@ -2076,8 +2076,8 @@ console.log('test-queue.js: compact settings assertions passed');
     'old whole-form/card exclusion gone');
   for (const frag of ['id="sweep"','mfSweep=','Sweep to trigger'])
     assert(html.includes(frag), 'sheet sweep wiring: ' + frag);
-  assert(user.includes('@version      3.31.0'), 'userscript version bumped');
-  assert(html.includes('sheet v3.31.0'), 'sheet version bumped');
+  assert(user.includes('@version      3.32.0'), 'userscript version bumped');
+  assert(html.includes('sheet v3.32.0'), 'sheet version bumped');
   console.log('test-queue.js: sweep-to-trigger assertions passed');
 }
 
@@ -2157,8 +2157,8 @@ console.log('test-queue.js: compact settings assertions passed');
     'mfSheetSweepAction','fireSheetSweep','sweepStatus','Last trigger: ',
     'touchmove',"'scroll'",'ignored start: '])
     assert(html.includes(frag), 'sheet queue sweep wiring: ' + frag);
-  assert(html.includes('sheet v3.31.0'), 'sheet version bumped');
-  assert(user.includes('@version      3.31.0'), 'userscript version bumped');
+  assert(html.includes('sheet v3.32.0'), 'sheet version bumped');
+  assert(user.includes('@version      3.32.0'), 'userscript version bumped');
   console.log('test-queue.js: sheet queue sweep assertions passed');
 }
 
@@ -2214,7 +2214,7 @@ console.log('test-queue.js: compact settings assertions passed');
   console.log('test-queue.js: easy-input assertions passed');
 }
 
-/* ---- any-input mode (v3.31.0) ---- */
+/* ---- any-input mode (v3.32.0) ---- */
 {
   for (const M of [U, H]) {
     const down = (x,y,t,st) => M.mfSweepStep(st,{type:'down',x,y,t},{anyInput:true});
@@ -2289,7 +2289,11 @@ console.log('test-queue.js: compact settings assertions passed');
     'mf-set-voice','enableVoice','id="voice"'])
     assert(!user.includes(frag) && !html.includes(frag),
       'voice/sound trigger removed: ' + frag);
-  assert(user.includes('@version      3.31.0'), 'userscript version bumped');
-  assert(html.includes('sheet v3.31.0'), 'sheet version bumped');
+  assert(user.includes('@version      3.32.0'), 'userscript version bumped');
+  assert(html.includes('sheet v3.32.0'), 'sheet version bumped');
+  for (const frag of ['Dual-stream tracking','capture:true',
+    'Click fallback','Already granted once','#sweepStatus{position:fixed'])
+    assert(html.includes(frag), 'sheet queue any-input robust: ' + frag);
+  assert(!html.includes('touch-pending'), 'no single-stream lock on sheet');
   console.log('test-queue.js: any-input assertions passed');
 }
