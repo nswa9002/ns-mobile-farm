@@ -339,3 +339,15 @@ bar, or an error bar with a Back-to-queue link if init throws),
 pack-processing failures can't take the bar down, a deck URL that
 arrives without a `nation=` segment falls back to the logged-in
 nation, and diagnostics show init errors + URL length.
+
+## v3.37.0 — deck no-load: document-start injection
+
+The deck page could arrive with no script at all (not even the boot
+bar). The userscript now injects at `document-start` (boot bar as
+soon as a root element exists, main flow at DOMContentLoaded),
+matches www/bare and http/https NationStates hosts with an
+`@include` fallback, runs in the content world (`@inject-into
+content`, `@noframes`), and activates on a `mobilefarm` marker
+anywhere in the href — query, NS path-style segments, or hash —
+with params parsed from all three. GM storage access stays guarded
+so a throwing manager API can't kill startup.

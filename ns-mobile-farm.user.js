@@ -1,12 +1,19 @@
 // ==UserScript==
 // @name         NS Mobile Farm
 // @namespace    ns-mobile-farm
-// @version      3.36.0
+// @version      3.37.0
 // @description  Touch companion for the Mobile Farm tap-through sheet: ONE huge fixed right-side button (tap, swipe up, or any swipe/scroll motion anywhere on the page) drives everything in inline mode — Next, log in, answer, open pack, back to queue. Pack opening feels like a power-pack app: burst, cards dealt one at a time, highest value first, auto-flipped face-up as shown (toggleable, rarity glow); KEEP or SELL never locked — values read from the card before flipping — sell at the standing bid price only when bid >= MV (bid below MV never sells — gift rules or skip; manual Sell disabled) — the Sell button itself becomes Confirm — + localid, disabled with no MV/bid. Optional inline-sell mode: big bar two-tap sells and one-tap gifts pack cards by per-rarity thresholds (gift when value is over 1.00 by default, legendaries always gift, gift beats sell; bid below MV never sells), results pass back to queue. Captcha ("Paperwork Inspection") pages lock the big bar until you solve the captcha yourself, then the bar becomes Proceed and clicks the page's own Proceed control — never solved or bypassed for you. Tap stats count every action tap by type per session and overall (sheet panel + diagnostics). The big bar does NOT lock on tap or on page arrival/navigation; it locks only once a request has actually been dispatched (fetch sent, form submit fired, page ajax clicked) and unlocks immediately when that response returns or errors, with a 15s watchdog auto-release if a dispatched request never returns (captcha lock exempt); per-action spent flags prevent double-taps/double submits without a grey lockout. Skip-queue-between-puppets (default on): after a stop finishes the bar goes straight to the next puppet in the chain, Back to queue stays as the small escape; gift is API c=giftcard prepare+execute in one tap, no page form. Only acts on URLs carrying mobilefarm=1. Never auto-clicks a restricted action — every login/answer/open/sell is your gesture (card flips are display-only; auto-flip removes the page's "flipped" class (flipped+ready = back showing; ready alone = face showing) in the DOM, display-only, no clicks or requests).
 // @match        https://www.nationstates.net/*
+// @match        https://nationstates.net/*
+// @match        http://www.nationstates.net/*
+// @match        http://nationstates.net/*
+// @include      *://*.nationstates.net/*
+// @include      *://nationstates.net/*
 // @grant        GM_getValue
 // @grant        GM_setValue
-// @run-at       document-end
+// @run-at       document-start
+// @noframes
+// @inject-into  content
 // ==/UserScript==
 
 'use strict';
@@ -1317,6 +1324,37 @@ function mfShouldActivate(hasParam, activeAt, now) {
   const t = Number(activeAt) || 0;
   return t > 0 && (now - t) >= 0 && (now - t) <= MF_ACTIVE_WINDOW_MS;
 }
+/* Activation marker anywhere in the href: normal ?mobilefarm=1,
+   NS path-style /mobilefarm=1/ segments, hash, or encoded forms.
+   Pure; unit-tested. */
+function mfHrefHasMobileFarm(href) {
+  const h = String(href || '');
+  return /(?:^|[?&#/])mobilefarm(?:=1|%3[dD]1)?(?:[&#/]|$)/.test(h)
+    || /mobilefarm%3[dD]1/i.test(h);
+}
+/* Params from search + hash + path-style key=value segments
+   (NationStates path URLs can carry mf* markers outside the query).
+   Returns a plain object; first value wins. Pure; unit-tested. */
+function mfParamsFromHref(href) {
+  const out = {};
+  const h = String(href || '');
+  const add = (k, v) => { if (k && !(k in out)) {
+    try { out[k] = decodeURIComponent(String(v).replace(/\+/g, ' ')); }
+    catch (e) { out[k] = String(v); } } };
+  try {
+    const u = new URL(h);
+    u.searchParams.forEach((v, k) => add(k, v));
+    const hash = u.hash.replace(/^#/, '');
+    if (hash.includes('=')) new URLSearchParams(hash).forEach((v, k) => add(k, v));
+    for (const seg of u.pathname.split('/')) {
+      const m = seg.match(/^([A-Za-z][\w-]*)=(.+)$/);
+      if (m) add(m[1], m[2]);
+    }
+  } catch (e) {
+    for (const m of h.matchAll(/[?&#/]([A-Za-z][\w-]*)=([^&#/]*)/g)) add(m[1], m[2]);
+  }
+  return out;
+}
 
 
 /* ---- settings storage (pure; unit-tested) ----
@@ -1675,6 +1713,7 @@ if (typeof module !== 'undefined' && module.exports) {
     mfNormalizeSellCfg, mfEncodeSellCfg, mfDecodeSellCfg,
     mfInlineSellDecision, mfEncodeResults, mfDecodeResults,
     mfBuildReturnUrl, mfShouldActivate, MF_ACTIVE_WINDOW_MS,
+    mfHrefHasMobileFarm, mfParamsFromHref,
     mfWrapStored, mfUnwrapStored, mfPickStored, mfStripSyncParams, mfResolveSellSync, mfResolveAutoFlipSync,
     mfResolveUltraLightSync, mfResolveSweepSync, mfApplyTemplateNone,
     MF_SWEEP_PX, MF_SWEEP_COOLDOWN_MS, mfSweepStep,
@@ -1693,8 +1732,17 @@ if (typeof module !== 'undefined' && module.exports) {
 }
 
 /* Only ever act on sheet-generated links. Normal browsing is untouched. */
-const params = typeof location !== 'undefined'
-  ? new URLSearchParams(location.search) : new URLSearchParams();
+const params = (() => {
+  const p = new URLSearchParams();
+  try {
+    const fromHref = mfParamsFromHref(location.href);
+    for (const k of Object.keys(fromHref)) p.set(k, fromHref[k]);
+    new URLSearchParams(location.search).forEach((v, k) => p.set(k, v));
+    if (mfHrefHasMobileFarm(location.href) && !p.has('mobilefarm'))
+      p.set('mobilefarm', '1');
+  } catch (e) { /* params stay empty; session fallback may activate */ }
+  return p;
+})();
 let mfActiveAt = 0;
 try { mfActiveAt = Number(sessionStorage.getItem('mf_active_at')) || 0; } catch (e) {}
 try { mfActiveAt = Math.max(mfActiveAt,
@@ -1719,7 +1767,9 @@ function mfShowBootBar(msg, isError) {
         + 'background:#24365e;color:#f2e9d0;border:2px solid #c9a227;'
         + 'border-radius:14px;padding:12px 16px;'
         + 'font:700 18px -apple-system,system-ui,sans-serif';
-      document.documentElement.appendChild(el);
+      const root = document.documentElement || document.body;
+      if (!root) return;
+      root.appendChild(el);
     }
     el.textContent = msg;
     if (isError) {
@@ -1741,21 +1791,46 @@ function mfClearBootBar() {
   try { const el = document.getElementById('mf-boot'); if (el) el.remove(); }
   catch (e) {}
 }
-if (mfShouldActivate(params.has('mobilefarm'), mfActiveAt, Date.now())) {
-  try { sessionStorage.setItem('mf_active_at', String(Date.now())); } catch (e) {}
-  try { localStorage.setItem('mf_active_at', String(Date.now())); } catch (e) {}
-  mfShowBootBar('Mobile Farm loading…');
-  try {
-    main();
-    if (document.getElementById('mf-primary')
-        || document.getElementById('mf-login')) mfClearBootBar();
-    else mfShowBootBar('Mobile Farm loaded but no button rendered — '
-      + 'tap i if visible, or go back and reopen.', true);
-  } catch (e) {
-    mfNoteInitError('main', e);
-    mfShowBootBar('Mobile Farm hit an error: ' + (e && e.message || e), true);
+try {
+  if (mfShouldActivate(params.has('mobilefarm'), mfActiveAt, Date.now())) {
+    try { sessionStorage.setItem('mf_active_at', String(Date.now())); } catch (e) {}
+    try { localStorage.setItem('mf_active_at', String(Date.now())); } catch (e) {}
+    /* document-start: <html> may not exist yet. Show the boot bar as
+       soon as a root appears; run main() at DOMContentLoaded (or now
+       if the document is already parsed). */
+    mfShowBootBar('Mobile Farm loading…');
+    let mfBooted = false;
+    const mfBootOnce = () => {
+      if (mfBooted) return; mfBooted = true;
+      try { mfShowBootBar('Mobile Farm loading…'); } catch (e) {}
+      try {
+        main();
+        if (document.getElementById('mf-primary')
+            || document.getElementById('mf-login')) mfClearBootBar();
+        else mfShowBootBar('Mobile Farm loaded but no button rendered — '
+          + 'tap i if visible, or go back and reopen.', true);
+      } catch (e) {
+        mfNoteInitError('main', e);
+        mfShowBootBar('Mobile Farm hit an error: ' + (e && e.message || e), true);
+      }
+    };
+    if (typeof document !== 'undefined'
+        && document.readyState === 'loading') {
+      try {
+        const mo = new MutationObserver(() => {
+          if (document.documentElement) {
+            mfShowBootBar('Mobile Farm loading…'); mo.disconnect();
+          }
+        });
+        mo.observe(document, { childList: true });
+      } catch (e) {}
+      document.addEventListener('DOMContentLoaded', mfBootOnce, { once: true });
+      /* Backstop if DOMContentLoaded already raced past us. */
+      setTimeout(mfBootOnce, 3000);
+    } else mfBootOnce();
   }
-}
+} catch (e) { try { mfShowBootBar('Mobile Farm boot error: '
+  + (e && e.message || e), true); } catch (err) {} }
 
 function main() {
   const url = new URL(location.href);
@@ -3289,7 +3364,7 @@ function main() {
           + ' dpr ' + window.devicePixelRatio
           + '\nviewport meta: ' + (meta ? meta.getAttribute('content') : '(missing)');
       } catch (e) { /* diagnostics only */ }
-      const text = 'Mobile Farm v3.36.0\nbranch: ' + mfBranch
+      const text = 'Mobile Farm v3.37.0\nbranch: ' + mfBranch
         + '\npage: ' + location.pathname
         + '\nitem: ' + (itemId || '(none)')
         + '\nreturn: ' + ret
