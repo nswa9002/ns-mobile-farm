@@ -383,7 +383,7 @@ for (const frag of ['initPackProcessing', 'mfFaceDownControl', 'mf-pack-panel',
   'mfAssembleSellFields', 'Junk', 'Sell @ ']) {
   assert(user.includes(frag), 'pack processing wiring: ' + frag);
 }
-assert(user.includes('@version      3.30.0'), 'userscript version bumped');
+assert(user.includes('@version      3.31.0'), 'userscript version bumped');
 
 /* bid badge labeling: NO automatic auction fetches (10/min rule).
    .deckcard-card-buyers is the pack-reveal badge community scripts read. */
@@ -483,7 +483,7 @@ console.log('test-queue.js: bid-badge assertions passed');
 console.log('test-queue.js: pack-processing assertions passed');
 
 /* ---- inline pack opening: toggle + literal real-button click ---- */
-assert(user.includes('@version      3.30.0'), 'userscript version bumped');
+assert(user.includes('@version      3.31.0'), 'userscript version bumped');
 /* no fetch-based opening left: no constructed open URL, no form copying,
    no retry ladder */
 for (const gone of ['mfInlineOpenUrl', 'mfPlainDeckUrl', 'mfExtractOpenPackAction',
@@ -1602,8 +1602,8 @@ console.log('test-queue.js: compact settings assertions passed');
 /* ---- tap stats session + overall (v3.20.0) ---- */
 {
   const U10 = require(path.join(__dirname, 'ns-mobile-farm.user.js'));
-  assert(user.includes('@version      3.30.0'), 'userscript version bumped');
-  assert(html.includes('sheet v3.30.0'), 'sheet version bumped');
+  assert(user.includes('@version      3.31.0'), 'userscript version bumped');
+  assert(html.includes('sheet v3.31.0'), 'sheet version bumped');
   assert.deepStrictEqual(H.MF_TAP_ACTIONS, U10.MF_TAP_ACTIONS);
   assert.deepStrictEqual(H.MF_TAP_ACTIONS,
     ['login','answer','openPack','sellFetch','sellConfirm','gift','junk',
@@ -1816,7 +1816,7 @@ console.log('test-queue.js: compact settings assertions passed');
 /* ---- dark mode + minimal pack view (v3.26.0) ---- */
 {
   for (const frag of ['--bg:#0e1626','--card:#16233c','--ink:#f2e9d0','--gold-soft:#c9a227',
-    'color-scheme:dark',"font-family:Georgia,'Times New Roman',serif",'sheet v3.30.0'])
+    'color-scheme:dark',"font-family:Georgia,'Times New Roman',serif",'sheet v3.31.0'])
     assert(html.includes(frag), 'sheet dark theme: ' + frag);
   for (const frag of ['background:#24365e;color:#f2e9d0','border:2px solid #c9a227!important',
     "font-family:Georgia,'Times New Roman',serif",'height:120px!important',
@@ -1913,8 +1913,8 @@ console.log('test-queue.js: compact settings assertions passed');
   for (const frag of ['bankStatsQueue', 'bankStatsSetup', 'mfBankTotals',
     "q.get('mfBank')", 'bank:bankStats', 'Bank + deck capacity'])
     assert(html.includes(frag), 'sheet bank wiring: ' + frag);
-  assert(user.includes('@version      3.30.0'), 'userscript version bumped');
-  assert(html.includes('sheet v3.30.0'), 'sheet version bumped');
+  assert(user.includes('@version      3.31.0'), 'userscript version bumped');
+  assert(html.includes('sheet v3.31.0'), 'sheet version bumped');
   console.log('test-queue.js: bank + deck capacity assertions passed');
 }
 
@@ -2076,8 +2076,8 @@ console.log('test-queue.js: compact settings assertions passed');
     'old whole-form/card exclusion gone');
   for (const frag of ['id="sweep"','mfSweep=','Sweep to trigger'])
     assert(html.includes(frag), 'sheet sweep wiring: ' + frag);
-  assert(user.includes('@version      3.30.0'), 'userscript version bumped');
-  assert(html.includes('sheet v3.30.0'), 'sheet version bumped');
+  assert(user.includes('@version      3.31.0'), 'userscript version bumped');
+  assert(html.includes('sheet v3.31.0'), 'sheet version bumped');
   console.log('test-queue.js: sweep-to-trigger assertions passed');
 }
 
@@ -2157,8 +2157,8 @@ console.log('test-queue.js: compact settings assertions passed');
     'mfSheetSweepAction','fireSheetSweep','sweepStatus','Last trigger: ',
     'touchmove',"'scroll'",'ignored start: '])
     assert(html.includes(frag), 'sheet queue sweep wiring: ' + frag);
-  assert(html.includes('sheet v3.30.0'), 'sheet version bumped');
-  assert(user.includes('@version      3.30.0'), 'userscript version bumped');
+  assert(html.includes('sheet v3.31.0'), 'sheet version bumped');
+  assert(user.includes('@version      3.31.0'), 'userscript version bumped');
   console.log('test-queue.js: sheet queue sweep assertions passed');
 }
 
@@ -2218,4 +2218,91 @@ console.log('test-queue.js: compact settings assertions passed');
     'devicemotion','SpeechRecognition','Last trigger: '])
     assert(html.includes(frag), 'sheet easy-input wiring: ' + frag);
   console.log('test-queue.js: easy-input assertions passed');
+}
+
+/* ---- any-input mode (v3.31.0) ---- */
+{
+  for (const M of [U, H]) {
+    const down = (x,y,t,st) => M.mfSweepStep(st,{type:'down',x,y,t},{anyInput:true});
+    const move = (x,y,t,st) => M.mfSweepStep(st,{type:'move',x,y,t},{anyInput:true});
+    /* 2px movement fires; 1px does not */
+    let r = down(100,100,0); r = move(101,100,100,r.state);
+    assert.strictEqual(r.fire, false, 'any-input: 1px too small');
+    r = move(102,100,200,r.state);
+    assert.strictEqual(r.fire, true, 'any-input: 2px movement fires');
+    /* continued same-direction motion refires after cooldown */
+    r = move(104,100,300,r.state);
+    assert.strictEqual(r.reason, 'cooldown', 'any-input: cooldown blocks');
+    r = move(106,100,600,r.state);
+    assert.strictEqual(r.fire, true,
+      'any-input: same-direction refires after cooldown');
+    /* thresholds helper */
+    assert.deepStrictEqual(M.mfAnyInputThresholds(true),
+      {movePx:2, shakeDelta:3, voiceAny:true}, 'any-input thresholds on');
+    assert.deepStrictEqual(M.mfAnyInputThresholds(false),
+      {movePx:48, shakeDelta:null, voiceAny:false},
+      'any-input thresholds off = previous');
+    /* off mode unchanged: 2px does not fire */
+    r = M.mfSweepStep(null,{type:'down',x:0,y:0,t:0});
+    r = M.mfSweepStep(r.state,{type:'move',x:2,y:0,t:100});
+    assert.strictEqual(r.reason, 'too-short', 'off: 2px does not fire');
+    /* small motion: delta >=3 fires, smaller does not */
+    let sh = M.mfShakeStep(null,{x:0,y:0,z:9.8},0,{anyInput:true});
+    assert.strictEqual(sh.fire, false, 'any-input shake: first sample baseline');
+    sh = M.mfShakeStep(sh.state,{x:2,y:0,z:9.8},100,{anyInput:true});
+    assert.strictEqual(sh.fire, false, 'any-input shake: 2 m/s2 delta too small');
+    sh = M.mfShakeStep(sh.state,{x:5,y:0,z:9.8},200,{anyInput:true});
+    assert.strictEqual(sh.fire, true, 'any-input shake: 3 m/s2 delta fires');
+    sh = M.mfShakeStep(sh.state,{x:9,y:0,z:9.8},300,{anyInput:true});
+    assert.strictEqual(sh.reason, 'cooldown', 'any-input shake: cooldown');
+    /* off mode: small motion does not fire */
+    sh = M.mfShakeStep(null,{x:5,y:0,z:9.8},0);
+    assert.strictEqual(sh.fire, false, 'off: small motion below shake threshold');
+    /* voice: any word fires, empty/punctuation does not */
+    assert.strictEqual(M.mfVoiceWordMatch('banana', true), 'banana',
+      'any-input voice: any word fires');
+    assert.strictEqual(M.mfVoiceWordMatch('uh', true), 'uh',
+      'any-input voice: sound token fires');
+    assert.strictEqual(M.mfVoiceWordMatch('...', true), null,
+      'any-input voice: punctuation ignored');
+    assert.strictEqual(M.mfVoiceWordMatch('', true), null,
+      'any-input voice: empty ignored');
+    assert.strictEqual(M.mfVoiceWordMatch('banana'), null,
+      'off: non-command word ignored');
+    /* key/wheel with exclusions */
+    assert.strictEqual(M.mfAnyInputEvent('key',
+      {anyInput:true,key:'a'}).fire, true, 'any-input: key fires');
+    assert.strictEqual(M.mfAnyInputEvent('key',
+      {anyInput:false,key:'a'}).reason, 'any-input-off', 'off: key ignored');
+    assert.strictEqual(M.mfAnyInputEvent('key',
+      {anyInput:true,key:'a',inInput:true}).reason, 'input',
+      'key in input excluded');
+    assert.strictEqual(M.mfAnyInputEvent('key',
+      {anyInput:true,key:'Enter',inControl:true}).reason, 'control',
+      'key on button/link excluded (native)');
+    assert.strictEqual(M.mfAnyInputEvent('key',
+      {anyInput:true,key:'a',inCaptcha:true}).reason, 'captcha',
+      'key on captcha excluded');
+    assert.strictEqual(M.mfAnyInputEvent('key',
+      {anyInput:true,key:'a',inSettings:true}).reason, 'settings',
+      'key in settings excluded');
+    assert.strictEqual(M.mfAnyInputEvent('wheel',
+      {anyInput:true,deltaY:1}).fire, true, 'any-input: tiny wheel fires');
+    assert.strictEqual(M.mfAnyInputEvent('wheel',
+      {anyInput:true,deltaX:0,deltaY:0}).reason, 'no-wheel',
+      'zero wheel ignored');
+  }
+  /* sync default ON via same resolver */
+  assert.strictEqual(U.mfResolveEasyInputSync(null,0,undefined,0).value, true,
+    'any-input default ON');
+  for (const frag of ['mfAnyInput=','mf-set-anyinput','any-input mode: ',
+    'mfAnyInputEvent','pointer-move',"'keydown'",'lastGestureAt'])
+    assert(user.includes(frag), 'userscript any-input wiring: ' + frag);
+  for (const frag of ['id="anyInput"','mfAnyInput=','Any input triggers',
+    'mfAnyInputEvent','pointer-move',"'keydown'",'lastGestureAt',
+    'any-input '])
+    assert(html.includes(frag), 'sheet any-input wiring: ' + frag);
+  assert(user.includes('@version      3.31.0'), 'userscript version bumped');
+  assert(html.includes('sheet v3.31.0'), 'sheet version bumped');
+  console.log('test-queue.js: any-input assertions passed');
 }

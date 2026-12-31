@@ -8,7 +8,7 @@
      extensions (the Userscripts app) do not run inside standalone
      home-screen web apps. -->
 <title>NS Mobile Farm</title>
-<!-- sheet v3.30.0 (NationStates dark theme) -->
+<!-- sheet v3.31.0 (NationStates dark theme) -->
 <style>
   /* NationStates dark theme: deep navy/charcoal, gold, cream text. Simple and flat. */
   :root{--bg:#0e1626;--card:#16233c;--ink:#f2e9d0;--mut:#b3a888;--navy:#f2e9d0;
@@ -224,6 +224,21 @@ Every issue, pack and login is your own gesture — nothing fires on its own.</d
   goes only to the browser's own speech service; this page never records or sends
   audio itself. Sent as <code>mfVoice</code>; newest change wins. Auto-saves.</p>
   <label style="display:flex;gap:10px;align-items:center;font-size:16px;color:var(--ink)">
+    <input type="checkbox" id="anyInput" checked style="width:26px;height:26px">
+    Any input triggers — smallest motion fires the current big bar</label>
+  <p class="small">On (default): <b>any human input, no matter how small</b> —
+  a 2px finger/pointer movement, scroll of any amount, tap anywhere, any key
+  press, mouse wheel, a small phone motion (~3 m/s², needs Enable shake), or
+  any recognized spoken word/sound (needs Enable voice) — fires whatever big
+  bar is showing, here and on NationStates. <b>Warning: accidental triggers
+  are likely</b> — brushing the screen, shifting the phone, or background
+  speech can fire it. Protections stay: captcha, settings/Setup, inputs and
+  the actual link/button itself (issue options included) are excluded, a
+  locked bar (request in flight / captcha unsolved) ignores inputs, and a
+  350ms cooldown means one input fires at most one action. Off: back to the
+  previous thresholds (48px sweep, firm shake, “next/go/yes” only).
+  Sent as <code>mfAnyInput</code>; ⚙ mirrors it; newest change wins. Auto-saves.</p>
+  <label style="display:flex;gap:10px;align-items:center;font-size:16px;color:var(--ink)">
     <input type="checkbox" id="sellMode" style="width:26px;height:26px">
     Inline sell mode — big bar sells/gifts pack cards</label>
   <p class="small">Own mode, takes precedence over inline processing and
@@ -381,6 +396,8 @@ function itemUrl(item, main, returnUrl, inlinePacks, swipeDeck, opts){
     +'&mfShakeTs='+((opts&&opts.shakeTs)||0)
     +'&mfVoice='+((opts&&opts.voice===false)?'0':'1')
     +'&mfVoiceTs='+((opts&&opts.voiceTs)||0)
+    +'&mfAnyInput='+((opts&&opts.anyInput===false)?'0':'1')
+    +'&mfAnyInputTs='+((opts&&opts.anyInputTs)||0)
     +((opts&&opts.ultraLight)?'&template=none':'')
     +'&mfSkipQueue='+((opts&&opts.skipQueue===false)?'0':'1')
     +'&mfSkipTs='+((opts&&opts.skipTs)||0)
@@ -458,7 +475,17 @@ function isSwipeUp(dx,dy,ms){
    fires again (alternating direction, 350ms cooldown); lifting
    resets direction. Pure; unit-tested. */
 var MF_SWEEP_PX=48, MF_SWEEP_COOLDOWN_MS=350;
-function mfSweepStep(state,ev){
+/* Any-input mode: 2px instead of 48px, no alternating-direction
+   requirement (continued motion refires after the 350ms cooldown). */
+var MF_ANY_INPUT_MOVE_PX=2, MF_ANY_INPUT_SHAKE_DELTA=3;
+function mfAnyInputThresholds(anyInput){
+  return{movePx:anyInput?MF_ANY_INPUT_MOVE_PX:MF_SWEEP_PX,
+    shakeDelta:anyInput?MF_ANY_INPUT_SHAKE_DELTA:null,
+    voiceAny:!!anyInput};
+}
+function mfSweepStep(state,ev,opts){
+  var anyInput=!!(opts&&opts.anyInput);
+  var threshold=mfAnyInputThresholds(anyInput).movePx;
   var st={active:false,x:0,y:0,t:0,dirX:0,dirY:0,lastFireAt:-Infinity};
   if(state)for(var k in st)if(state[k]!==undefined)st[k]=state[k];
   if(!ev)return{state:st,fire:false,reason:'no-event'};
@@ -473,9 +500,9 @@ function mfSweepStep(state,ev){
   if(ev.type!=='move'||!st.active)
     return{state:st,fire:false,reason:'inactive'};
   var dx=ev.x-st.x, dy=ev.y-st.y, dist=Math.hypot(dx,dy);
-  if(dist<MF_SWEEP_PX)return{state:st,fire:false,reason:'too-short'};
+  if(dist<threshold)return{state:st,fire:false,reason:'too-short'};
   var dirX=dx/dist, dirY=dy/dist;
-  var alternating=!(st.dirX||st.dirY)||(dirX*st.dirX+dirY*st.dirY)<0;
+  var alternating=anyInput||!(st.dirX||st.dirY)||(dirX*st.dirX+dirY*st.dirY)<0;
   var cooled=ev.t-st.lastFireAt>=MF_SWEEP_COOLDOWN_MS;
   st.x=ev.x;st.y=ev.y;st.t=ev.t; /* re-anchor either way */
   if(alternating&&cooled){
@@ -533,23 +560,55 @@ function mfTapGesture(start,end){
   return{fire:true,reason:'tap'};
 }
 var MF_SHAKE_THRESHOLD=18;
-function mfShakeStep(state,sample,t){
-  var st={lastFireAt:-Infinity};
-  if(state&&state.lastFireAt!==undefined)st.lastFireAt=state.lastFireAt;
+/* Any-input mode: small motion — >=3 m/s^2 change from the previous
+   sample (or that far off resting gravity) fires. */
+function mfShakeStep(state,sample,t,opts){
+  var st={lastFireAt:-Infinity,prev:null};
+  if(state){if(state.lastFireAt!==undefined)st.lastFireAt=state.lastFireAt;
+    if(state.prev)st.prev=state.prev;}
   var a=sample||{};
   if([a.x,a.y,a.z].some(function(v){return v==null||!isFinite(v);}))
     return{state:st,fire:false,reason:'no-motion'};
-  var mag=Math.hypot(a.x,a.y,a.z);
-  if(mag<MF_SHAKE_THRESHOLD)
+  var mag=Math.hypot(a.x,a.y,a.z), prev=st.prev;
+  st.prev={x:a.x,y:a.y,z:a.z};
+  if(opts&&opts.anyInput){
+    var delta=prev?Math.hypot(a.x-prev.x,a.y-prev.y,a.z-prev.z):0;
+    if(delta<MF_ANY_INPUT_SHAKE_DELTA
+      &&Math.abs(mag-9.81)<MF_ANY_INPUT_SHAKE_DELTA)
+      return{state:st,fire:false,reason:'below-threshold',mag:mag,delta:delta};
+  }else if(mag<MF_SHAKE_THRESHOLD){
     return{state:st,fire:false,reason:'below-threshold',mag:mag};
+  }
   if(!mfTriggerCooldownOk(st.lastFireAt,t))
     return{state:st,fire:false,reason:'cooldown',mag:mag};
   st.lastFireAt=t;
   return{state:st,fire:true,reason:'shake',mag:mag};
 }
-function mfVoiceWordMatch(transcript){
-  var m=String(transcript||'').toLowerCase().match(/\b(next|go|yes)\b/);
+/* Voice: next/go/yes normally; any recognized word in any-input mode. */
+function mfVoiceWordMatch(transcript,anyInput){
+  var text=String(transcript||'').toLowerCase();
+  if(anyInput){
+    var any=text.match(/[a-z0-9][a-z0-9']*/);
+    return any?any[0]:null;
+  }
+  var m=text.match(/\b(next|go|yes)\b/);
   return m?m[1]:null;
+}
+/* Key press / mouse wheel in any-input mode (pure; unit-tested):
+   settings/Setup, inputs and the actual control itself excluded. */
+function mfAnyInputEvent(kind,detail){
+  var d=detail||{};
+  function no(reason){return{fire:false,reason:reason};}
+  if(!d.anyInput)return no('any-input-off');
+  if(d.inSettings)return no('settings');
+  if(d.inDiag)return no('diagnostics');
+  if(d.inCaptcha)return no('captcha');
+  if(d.inInput)return no('input');
+  if(d.inControl)return no('control');
+  if(kind==='key')return d.key?{fire:true,reason:'key'}:no('no-key');
+  if(kind==='wheel')return(d.deltaX||d.deltaY)
+    ?{fire:true,reason:'wheel'}:no('no-wheel');
+  return no('unknown-kind');
 }
 /* Abort vs CORS: tapping Next mid-build navigates away and aborts the
    in-flight fetch, which Safari reports as a TypeError — the SAME error
@@ -1149,7 +1208,11 @@ if(typeof module!=='undefined'&&module.exports){
     mfSheetSweepStart:mfSheetSweepStart,mfSheetSweepAction:mfSheetSweepAction,
     MF_TRIGGER_COOLDOWN_MS:MF_TRIGGER_COOLDOWN_MS,mfTriggerCooldownOk:mfTriggerCooldownOk,
     mfTapGesture:mfTapGesture,MF_SHAKE_THRESHOLD:MF_SHAKE_THRESHOLD,
-    mfShakeStep:mfShakeStep,mfVoiceWordMatch:mfVoiceWordMatch};
+    mfShakeStep:mfShakeStep,mfVoiceWordMatch:mfVoiceWordMatch,
+    MF_ANY_INPUT_MOVE_PX:MF_ANY_INPUT_MOVE_PX,
+    MF_ANY_INPUT_SHAKE_DELTA:MF_ANY_INPUT_SHAKE_DELTA,
+    mfAnyInputThresholds:mfAnyInputThresholds,
+    mfAnyInputEvent:mfAnyInputEvent};
 }
 
 /* ================= app ================= */
@@ -1158,7 +1221,7 @@ var $=function(id){return document.getElementById(id);};
 var LS={setup:'mf_setup',queue:'mf_queue',stats:'mf_stats',tapStats:'mf_tap_stats',bankStats:'mf_bank_stats'};
 function lsGet(k,d){try{var v=localStorage.getItem(k);return v?JSON.parse(v):d;}catch(e){return d;}}
 function lsSet(k,v){try{localStorage.setItem(k,JSON.stringify(v));}catch(e){}}
-var setup=lsGet(LS.setup,{main:'',shared:'',puppets:'',inlinePacks:true,swipeDeck:true,sellMode:false,sellCfg:null,sellTs:0,autoFlip:true,autoFlipTs:0,ultraLight:false,ultraLightTs:0,sweep:true,sweepTs:0,tapAnywhere:true,tapAnywhereTs:0,shake:true,shakeTs:0,voice:true,voiceTs:0,skipQueue:true,skipTs:0});
+var setup=lsGet(LS.setup,{main:'',shared:'',puppets:'',inlinePacks:true,swipeDeck:true,sellMode:false,sellCfg:null,sellTs:0,autoFlip:true,autoFlipTs:0,ultraLight:false,ultraLightTs:0,sweep:true,sweepTs:0,tapAnywhere:true,tapAnywhereTs:0,shake:true,shakeTs:0,voice:true,voiceTs:0,anyInput:true,anyInputTs:0,skipQueue:true,skipTs:0});
 setup.sellCfg=mfNormalizeSellCfg(setup.sellCfg);
 var queue=lsGet(LS.queue,null); /* {items:[],idx:0,pendingId:null,builtAt} */
 var stats=lsGet(LS.stats,{issues:0,packs:0,startedAt:null,sold:0,gifted:0,sellTotal:0,lastPack:null});
@@ -1245,7 +1308,7 @@ function readSellCfg(){
   return mfNormalizeSellCfg({rarities:r});
 }
 function applyUltraLight(){document.body.classList.toggle('mf-ultralight',!!setup.ultraLight);}
-function fillSetup(){$('main').value=setup.main||'';$('shared').value=setup.shared||'';$('puppets').value=setup.puppets||'';$('inlinePacks').checked=setup.inlinePacks!==false;$('swipeDeck').checked=setup.swipeDeck!==false;$('sellMode').checked=!!setup.sellMode;$('autoFlip').checked=setup.autoFlip!==false;$('ultraLight').checked=!!setup.ultraLight;$('sweep').checked=setup.sweep!==false;$('tapAnywhere').checked=setup.tapAnywhere!==false;$('shake').checked=setup.shake!==false;$('voice').checked=setup.voice!==false;$('skipQueue').checked=setup.skipQueue!==false;applyUltraLight();renderSellCfg();}
+function fillSetup(){$('main').value=setup.main||'';$('shared').value=setup.shared||'';$('puppets').value=setup.puppets||'';$('inlinePacks').checked=setup.inlinePacks!==false;$('swipeDeck').checked=setup.swipeDeck!==false;$('sellMode').checked=!!setup.sellMode;$('autoFlip').checked=setup.autoFlip!==false;$('ultraLight').checked=!!setup.ultraLight;$('sweep').checked=setup.sweep!==false;$('tapAnywhere').checked=setup.tapAnywhere!==false;$('shake').checked=setup.shake!==false;$('voice').checked=setup.voice!==false;$('anyInput').checked=setup.anyInput!==false;$('skipQueue').checked=setup.skipQueue!==false;applyUltraLight();renderSellCfg();}
 function readSetup(){
   var prev=setup, cfg=readSellCfg();
   /* sellTs = when inline-sell (toggle or knobs) last CHANGED here. It rides
@@ -1263,6 +1326,7 @@ function readSetup(){
   var tapAnyChanged=(prev.tapAnywhere!==false)!==$('tapAnywhere').checked;
   var shakeChanged=(prev.shake!==false)!==$('shake').checked;
   var voiceChanged=(prev.voice!==false)!==$('voice').checked;
+  var anyInputChanged=(prev.anyInput!==false)!==$('anyInput').checked;
   setup={main:$('main').value.trim(),shared:$('shared').value,
     puppets:$('puppets').value.trim(),inlinePacks:$('inlinePacks').checked,swipeDeck:$('swipeDeck').checked,
     sellMode:$('sellMode').checked,sellCfg:cfg,
@@ -1279,6 +1343,8 @@ function readSetup(){
     shakeTs:shakeChanged?Date.now():(prev.shakeTs||0),
     voice:$('voice').checked,
     voiceTs:voiceChanged?Date.now():(prev.voiceTs||0),
+    anyInput:$('anyInput').checked,
+    anyInputTs:anyInputChanged?Date.now():(prev.anyInputTs||0),
     skipQueue:$('skipQueue').checked,
     skipTs:skipChanged?Date.now():(prev.skipTs||0)};
   applyUltraLight();
@@ -1488,13 +1554,15 @@ var mfLastSweep='(none yet)';
 function setSweepStatus(msg){
   mfLastSweep=msg;
   var el=$('sweepStatus');
-  if(el)el.textContent='Last trigger: '+msg;
+  if(el)el.textContent='Last trigger: '+msg
+    +' · any-input '+(anyInputOn()?'ON':'off');
 }
 var mfLastTriggerAt=-Infinity;
 function tapAnyOn(){return setup.tapAnywhere!==false;}
 function shakeOn(){return setup.shake!==false;}
 function voiceOn(){return setup.voice!==false;}
 function sweepOn(){return setup.sweep!==false;}
+function anyInputOn(){return setup.anyInput!==false;}
 /* Fire the current primary action from a sweep, if the decision
    allows it; record the outcome either way. Shared by the on-bar
    sweep and the anywhere-on-the-page sweep. */
@@ -1504,7 +1572,7 @@ function fireSheetSweep(via,startReason){
   }
   var btn=$('primary');
   var decision=mfSheetSweepAction({
-    sweepOn:(via==='sweep'||via==='on-bar'||via==='scroll'||via==='pointer'||via==='touch')?sweepOn():true,navigating:navigatingAway,building:building,
+    sweepOn:(via==='sweep'||via==='on-bar'||via==='scroll'||via==='pointer'||via==='touch'||via==='pointer-move')?(sweepOn()||anyInputOn()):true,navigating:navigatingAway,building:building,
     hasFn:!!primaryAction,disabled:!!btn.disabled,
     label:(btn.textContent||'').trim().slice(0,40)});
   if(!decision.action){
@@ -1540,8 +1608,8 @@ function attachSwipe(btn,fire){
     if(!start||e.pointerId!==start.id)return;
     /* Bar never moves: swipe is detected, button stays fixed. */
     btn.classList.add('mf-swiping');
-    if(!sweepOn()||btn.disabled)return;
-    var r=mfSweepStep(sweepSt,{type:'move',x:e.clientX,y:e.clientY,t:Date.now()});
+    if((!sweepOn()&&!anyInputOn())||btn.disabled)return;
+    var r=mfSweepStep(sweepSt,{type:'move',x:e.clientX,y:e.clientY,t:Date.now()},{anyInput:anyInputOn()});
     sweepSt=r.state;
     if(r.fire){
       suppressClickUntil=Date.now()+600;
@@ -1596,7 +1664,7 @@ attachSwipe($('primary'),function(){if(primaryAction)primaryAction();});
   }
   function down(id,x,y,target,src){
     if(activeId!==null)return;
-    if(!sweepOn()&&!tapAnyOn()){setSweepStatus('ignored: sweep-off');return;}
+    if(!sweepOn()&&!tapAnyOn()&&!anyInputOn()){setSweepStatus('ignored: sweep-off');return;}
     var verdict=mfSheetSweepStart(startInfo(target),{view:view});
     if(!verdict.allowed){
       setSweepStatus('ignored start: '+verdict.reason);
@@ -1608,10 +1676,10 @@ attachSwipe($('primary'),function(){if(primaryAction)primaryAction();});
     st=mfSweepStep(st,{type:'down',x:x,y:y,t:Date.now()}).state;
   }
   function move(id,x,y,src,e){
-    if(!sweepOn())return;
+    if(!sweepOn()&&!anyInputOn())return;
     if(activeId===null||id!==activeId||src!==source||!st)return;
-    if(Math.hypot(x-startX,y-startY)>12&&e&&e.cancelable)e.preventDefault();
-    var r=mfSweepStep(st,{type:'move',x:x,y:y,t:Date.now()});
+    if(Math.hypot(x-startX,y-startY)>(anyInputOn()?2:12)&&e&&e.cancelable)e.preventDefault();
+    var r=mfSweepStep(st,{type:'move',x:x,y:y,t:Date.now()},{anyInput:anyInputOn()});
     st=r.state;
     if(r.fire){
       if(e&&e.cancelable)e.preventDefault();
@@ -1625,7 +1693,7 @@ attachSwipe($('primary'),function(){if(primaryAction)primaryAction();});
     if(activeId===null||id!==activeId||src!==source)return;
     activeId=null;source=null;
     st=mfSweepStep(st,{type:'up',x:startX,y:startY,t:Date.now()}).state;
-    if(tapAnyOn()&&tapStart&&x!=null){
+    if((tapAnyOn()||anyInputOn())&&tapStart&&x!=null){
       var g=mfTapGesture(tapStart,{x:x,y:y,t:Date.now()});
       if(g.fire)fireSheetSweep('tap-anywhere',startReason);
       else setSweepStatus('ignored: tap-'+g.reason);
@@ -1668,16 +1736,56 @@ attachSwipe($('primary'),function(){if(primaryAction)primaryAction();});
   }
   document.addEventListener('touchend',touchEnd,{passive:true});
   document.addEventListener('touchcancel',touchEnd,{passive:true});
+  /* Any-input extras: key, wheel, mouse movement, scroll of any
+     amount — same exclusions/cooldown. Scroll counts only right
+     after a human gesture or with finger down, so programmatic
+     scrolling never fires. */
+  var lastGestureAt=-Infinity,lastScrollY=window.scrollY||0,mousePos=null;
+  function noteGesture(){lastGestureAt=Date.now();}
+  ['pointerdown','touchstart','keydown','wheel'].forEach(function(ev){
+    document.addEventListener(ev,noteGesture,{passive:true});});
+  function eventDetail(target){
+    var info=startInfo(target);
+    return{anyInput:anyInputOn(),inSettings:info.inSetup,
+      inInput:info.tag==='INPUT'||info.tag==='TEXTAREA'||info.tag==='SELECT',
+      inControl:!!(info.inButton||info.inLink)};
+  }
+  document.addEventListener('keydown',function(e){
+    if(!anyInputOn())return;
+    var d=eventDetail(e.target);d.key=e.key;
+    var v=mfAnyInputEvent('key',d);
+    if(v.fire)fireSheetSweep('key','page');
+    else setSweepStatus('ignored: key-'+v.reason);
+  });
+  document.addEventListener('wheel',function(e){
+    if(!anyInputOn())return;
+    var d=eventDetail(e.target);d.deltaX=e.deltaX;d.deltaY=e.deltaY;
+    if(mfAnyInputEvent('wheel',d).fire)fireSheetSweep('wheel','page');
+  },{passive:true});
+  document.addEventListener('pointermove',function(e){
+    if(!anyInputOn()||e.pointerType!=='mouse'||e.buttons)return;
+    if(mousePos&&Math.hypot(e.clientX-mousePos.x,e.clientY-mousePos.y)
+        >=MF_ANY_INPUT_MOVE_PX){
+      mousePos={x:e.clientX,y:e.clientY};
+      var verdict=mfSheetSweepStart(startInfo(e.target),{view:view});
+      if(verdict.allowed)fireSheetSweep('pointer-move',verdict.reason);
+    }else if(!mousePos)mousePos={x:e.clientX,y:e.clientY};
+  },{passive:true});
   window.addEventListener('scroll',function(){
-    if(!sweepOn()||activeId===null||!st)return;
-    var dy=(window.scrollY||0)-startScrollY;
-    if(Math.abs(dy)<MF_SWEEP_PX)return;
-    var r=mfSweepStep(st,{type:'move',x:st.x,y:st.y+dy,t:Date.now()});
-    st=r.state;
-    if(r.fire){
-      startScrollY=window.scrollY||0;
-      fireSheetSweep('scroll',startReason);
+    var y=window.scrollY||0;
+    if(activeId!==null&&st&&(sweepOn()||anyInputOn())){
+      var dy=y-startScrollY;
+      if(Math.abs(dy)>=mfAnyInputThresholds(anyInputOn()).movePx){
+        var r=mfSweepStep(st,{type:'move',x:st.x,y:st.y+dy,t:Date.now()},
+          {anyInput:anyInputOn()});
+        st=r.state;
+        if(r.fire){startScrollY=y;fireSheetSweep('scroll',startReason);}
+      }
+    }else if(anyInputOn()&&y!==lastScrollY
+        &&Date.now()-lastGestureAt<=1000){
+      fireSheetSweep('scroll','page');
     }
+    lastScrollY=y;
   },{passive:true});
 })();
 
@@ -1695,7 +1803,7 @@ function mfOnMotion(e){
   if(!shakeOn())return;
   var a=e.accelerationIncludingGravity||e.acceleration;
   if(!a)return;
-  var r=mfShakeStep(mfShakeSt,a,Date.now());mfShakeSt=r.state;
+  var r=mfShakeStep(mfShakeSt,a,Date.now(),{anyInput:anyInputOn()});mfShakeSt=r.state;
   if(r.fire)fireSheetSweep('shake','motion');
 }
 async function mfEnableShake(){
@@ -1718,11 +1826,11 @@ function mfStartVoice(){
   var SR=window.SpeechRecognition||window.webkitSpeechRecognition;
   if(!SR){mfVoiceStatus='unsupported on this browser';setEasyStatus();return mfVoiceStatus;}
   if(mfRecog)return mfVoiceStatus;
-  mfRecog=new SR();mfRecog.lang='en-US';mfRecog.continuous=true;mfRecog.interimResults=false;
+  mfRecog=new SR();mfRecog.lang='en-US';mfRecog.continuous=true;mfRecog.interimResults=anyInputOn();
   mfRecog.onresult=function(e){
     for(var i=e.resultIndex;i<e.results.length;i++){
-      if(!e.results[i].isFinal)continue;
-      var word=mfVoiceWordMatch(e.results[i][0].transcript);
+      if(!e.results[i].isFinal&&!anyInputOn())continue;
+      var word=mfVoiceWordMatch(e.results[i][0].transcript,anyInputOn());
       if(word&&voiceOn())fireSheetSweep('voice:'+word,'mic');
     }
   };
@@ -1857,7 +1965,7 @@ async function openCurrent(){
     ?queue.items.slice(queue.idx+1)
       .filter(function(x){return x.status==='todo';}).slice(0,MF_CHAIN_MAX)
     :[];
-  location.href=itemUrl(cur,setup.main,returnUrl(),setup.inlinePacks,setup.swipeDeck,{sellMode:setup.sellMode,sellCfg:setup.sellCfg,sellTs:setup.sellTs,autoFlip:setup.autoFlip,autoFlipTs:setup.autoFlipTs,ultraLight:setup.ultraLight,ultraLightTs:setup.ultraLightTs,sweep:setup.sweep,sweepTs:setup.sweepTs,tapAnywhere:setup.tapAnywhere,tapAnywhereTs:setup.tapAnywhereTs,shake:setup.shake,shakeTs:setup.shakeTs,voice:setup.voice,voiceTs:setup.voiceTs,skipQueue:setup.skipQueue,skipTs:setup.skipTs,chain:chain,tapSession:tapStats.session.id,tapSessionTs:tapStats.session.startedAt,tapResetTs:tapStats.resetTs,bank:bankStats});
+  location.href=itemUrl(cur,setup.main,returnUrl(),setup.inlinePacks,setup.swipeDeck,{sellMode:setup.sellMode,sellCfg:setup.sellCfg,sellTs:setup.sellTs,autoFlip:setup.autoFlip,autoFlipTs:setup.autoFlipTs,ultraLight:setup.ultraLight,ultraLightTs:setup.ultraLightTs,sweep:setup.sweep,sweepTs:setup.sweepTs,tapAnywhere:setup.tapAnywhere,tapAnywhereTs:setup.tapAnywhereTs,shake:setup.shake,shakeTs:setup.shakeTs,voice:setup.voice,voiceTs:setup.voiceTs,anyInput:setup.anyInput,anyInputTs:setup.anyInputTs,skipQueue:setup.skipQueue,skipTs:setup.skipTs,chain:chain,tapSession:tapStats.session.id,tapSessionTs:tapStats.session.startedAt,tapResetTs:tapStats.resetTs,bank:bankStats});
 }
 
 /* return flow: userscript links back with ?done=<itemid> */
@@ -1925,6 +2033,8 @@ $('shake').addEventListener('change',function(){readSetup();
   log('Shake to trigger '+(setup.shake?'ON':'OFF')+' — saved for all puppets.');});
 $('voice').addEventListener('change',function(){readSetup();
   log('Voice trigger '+(setup.voice?'ON':'OFF')+' — saved for all puppets.');});
+$('anyInput').addEventListener('change',function(){readSetup();
+  log('Any input triggers '+(setup.anyInput?'ON':'OFF')+' — saved for all puppets.');});
 $('enableShake').onclick=function(){readSetup();mfEnableShake();};
 $('enableVoice').onclick=function(){readSetup();mfEnableVoice();};
 $('skipQueue').addEventListener('change',function(){readSetup();
@@ -1947,7 +2057,7 @@ $('clear').onclick=function(){
   if(!confirm('Delete setup, queue and stats from this phone?'))return;
   pauseBuildNow(); /* cancel any pending build */
   Object.values(LS).forEach(function(k){localStorage.removeItem(k);});
-  setup={main:'',shared:'',puppets:'',inlinePacks:true,swipeDeck:true,sellMode:false,sellCfg:mfDefaultSellCfg(),sellTs:0,autoFlip:true,autoFlipTs:0,ultraLight:false,ultraLightTs:0,sweep:true,sweepTs:0,tapAnywhere:true,tapAnywhereTs:0,shake:true,shakeTs:0,voice:true,voiceTs:0,skipQueue:true,skipTs:0};queue=null;stats={issues:0,packs:0,startedAt:null,sold:0,gifted:0,sellTotal:0,lastPack:null};tapStats=mfNormalizeTapStats(null);bankStats=mfNormalizeBankState(null);
+  setup={main:'',shared:'',puppets:'',inlinePacks:true,swipeDeck:true,sellMode:false,sellCfg:mfDefaultSellCfg(),sellTs:0,autoFlip:true,autoFlipTs:0,ultraLight:false,ultraLightTs:0,sweep:true,sweepTs:0,tapAnywhere:true,tapAnywhereTs:0,shake:true,shakeTs:0,voice:true,voiceTs:0,anyInput:true,anyInputTs:0,skipQueue:true,skipTs:0};queue=null;stats={issues:0,packs:0,startedAt:null,sold:0,gifted:0,sellTotal:0,lastPack:null};tapStats=mfNormalizeTapStats(null);bankStats=mfNormalizeBankState(null);
   view='setup';fillSetup();$('log').textContent='Cleared.';render();
 };
 $('editSetup').onclick=function(){pauseBuildNow();view='setup';fillSetup();render();};

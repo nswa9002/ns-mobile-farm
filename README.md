@@ -105,6 +105,23 @@ swipe up on it.
    sheet/userscript never record or send audio themselves. The
    sheet status line and **i** diagnostics record the last trigger
    source (sweep / tap-anywhere / shake / voice:word).
+   **Any input triggers** (default on, `mfAnyInput`, toggles in sheet
+   Setup and ⚙, newest change wins) lowers every threshold to the
+   smallest human input: 2px touch/pointer movement (continued motion
+   refires, no alternating direction needed), scroll of any amount
+   right after a human gesture, tap anywhere, any key press, mouse
+   wheel, mouse movement, a small phone motion (~3 m/s² change, still
+   needs Enable shake), or any recognized spoken word/sound (still
+   needs Enable voice). **Warning: accidental triggers are likely** —
+   brushing the screen, shifting the phone, or background speech can
+   fire the bar. Protections are unchanged: captcha, settings/Setup,
+   inputs and the actual link/button itself (issue options included)
+   are excluded, locked/transient/spent states ignore inputs, and the
+   shared 350ms cooldown means one input fires at most one action.
+   Programmatic scrolling (e.g. scroll-into-view on page load) never
+   fires. Turning it off restores the previous thresholds (48px
+   sweep, firm shake, “next/go/yes” only). The sheet status line and
+   **i** diagnostics show the any-input mode and last trigger.
 4. Set your own main nation before sharing/forking: requests identify
    the tool as `MobileFarm__usedBy_<main nation>` with a `userclick`
    timestamp, per the NationStates script rules. If you redistribute a
