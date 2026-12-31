@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NS Mobile Farm
 // @namespace    ns-mobile-farm
-// @version      3.41.0
+// @version      3.42.0
 // @description  Touch companion for the Mobile Farm tap-through sheet: ONE huge fixed right-side button (tap, swipe up, or any swipe/scroll motion anywhere on the page) drives everything in inline mode — Next, log in, answer, open pack, back to queue. Pack opening feels like a power-pack app: burst, cards dealt one at a time, highest value first, auto-flipped face-up as shown (toggleable, rarity glow); KEEP or SELL never locked — values read from the card before flipping — sell at the standing bid price only when bid >= MV (bid below MV never sells — gift rules or skip; manual Sell disabled) — the Sell button itself becomes Confirm — + localid, disabled with no MV/bid. Optional inline-sell mode: big bar two-tap sells and one-tap gifts pack cards by per-rarity thresholds (gift when value is over 1.00 by default, legendaries always gift, gift beats sell; bid below MV never sells), results pass back to queue. Captcha ("Paperwork Inspection") pages lock the big bar until you solve the captcha yourself, then the bar becomes Proceed and clicks the page's own Proceed control — never solved or bypassed for you. Tap stats count every action tap by type per session and overall (sheet panel + diagnostics). The big bar does NOT lock on tap or on page arrival/navigation; it locks only once a request has actually been dispatched (fetch sent, form submit fired, page ajax clicked) and unlocks immediately when that response returns or errors, with a 15s watchdog auto-release if a dispatched request never returns (captcha lock exempt); per-action spent flags prevent double-taps/double submits without a grey lockout. Skip-queue-between-puppets (default on): after a stop finishes the bar goes straight to the next puppet in the chain, Back to queue stays as the small escape; gift is API c=giftcard prepare+execute in one tap, no page form. Only acts on URLs carrying mobilefarm=1. Never auto-clicks a restricted action — every login/answer/open/sell is your gesture (card flips are display-only; auto-flip removes the page's "flipped" class (flipped+ready = back showing; ready alone = face showing) in the DOM, display-only, no clicks or requests).
 // @match        https://www.nationstates.net/*
 // @grant        GM_getValue
@@ -1545,6 +1545,8 @@ function mfTapGesture(start, end) {
    is a discrete gesture like a tap (rules audit). Any-input mode no
    longer lowers shake to a tiny motion; sensitivity governs. */
 const MF_SHAKE_STOP_MS = 300;
+const MF_SHAKE_SENS_DEFAULT = 8;
+const MF_SHAKE_STOP_LEVEL = 1.5;
 const MF_SHAKE_SENSITIVITIES = {
   low:    { fire: 12, stop: 1.5 },
   medium: { fire: 8,  stop: 1.5 },
@@ -1552,12 +1554,18 @@ const MF_SHAKE_SENSITIVITIES = {
 };
 const MF_SHAKE_THRESHOLD = 18; /* legacy export: medium ~ mag 17.8 */
 function mfNormalizeShakeSens(v) {
-  return ['low','medium','high'].includes(v) ? v : 'medium';
+  if (v === 'low') return 12;
+  if (v === 'medium') return 8;
+  if (v === 'high') return 5;
+  if (v == null || v === '') return MF_SHAKE_SENS_DEFAULT;
+  const n = Number(v);
+  if (!isFinite(n)) return MF_SHAKE_SENS_DEFAULT;
+  return Math.min(30, Math.max(1, Math.round(n * 10) / 10));
 }
 function mfResolveShakeSensSync(param, paramTs, stored, storedTs) {
   const pTs = Number(paramTs) || 0, sTs = Number(storedTs) || 0;
-  if (['low','medium','high'].includes(param) && pTs >= sTs)
-    return { value: param, ts: pTs, source: 'sheet' };
+  if (param != null && param !== '' && (isFinite(Number(param)) || ['low','medium','high'].includes(param)) && pTs >= sTs)
+    return { value: mfNormalizeShakeSens(param), ts: pTs, source: 'sheet' };
   return { value: mfNormalizeShakeSens(stored), ts: sTs, source: 'stored' };
 }
 /* Shake lockout: how long the phone must stay stopped after a shake
@@ -1575,8 +1583,7 @@ function mfResolveShakeLockoutSync(param, paramTs, stored, storedTs) {
   return { value: mfNormalizeShakeLockout(stored), ts: sTs, source: 'stored' };
 }
 function mfShakeStep(state, sample, t, opts) {
-  const sens = MF_SHAKE_SENSITIVITIES[
-    mfNormalizeShakeSens(opts && opts.sensitivity)];
+  const sens = { fire: mfNormalizeShakeSens(opts && opts.sensitivity), stop: MF_SHAKE_STOP_LEVEL };
   const lockoutMs = mfNormalizeShakeLockout(opts && opts.lockoutMs);
   const st = Object.assign({ phase: 'ready', stopSince: null,
     lastFireAt: -Infinity, prev: null }, state || {});
@@ -1675,7 +1682,7 @@ function mfAnyInputEvent(kind, detail) {
    gesture (tap anywhere or a deliberate 48px alternating sweep);
    any-input tiny motion, key, wheel, mouse-move and momentum
    scroll fire ONLY non-restricted navigation states. */
-const MF_VERSION = '3.41.0';
+const MF_VERSION = '3.42.0';
 function mfScriptId(main) {
   const m = mfCanonNationName(main) || 'unknown';
   return 'MobileFarm_' + MF_VERSION.replace(/\./g, '_')
@@ -3469,7 +3476,7 @@ function main() {
           + ' dpr ' + window.devicePixelRatio
           + '\nviewport meta: ' + (meta ? meta.getAttribute('content') : '(missing)');
       } catch (e) { /* diagnostics only */ }
-      const text = 'Mobile Farm v3.41.0\nbranch: ' + mfBranch
+      const text = 'Mobile Farm v3.42.0\nbranch: ' + mfBranch
         + '\npage: ' + location.pathname
         + '\nitem: ' + (itemId || '(none)')
         + '\nreturn: ' + ret
@@ -5428,11 +5435,8 @@ function main() {
       '<label class="mf-check"><input type="checkbox" id="mf-set-sweep"> Sweep to trigger — any swipe/scroll fires the current big bar</label>' +
       '<label class="mf-check"><input type="checkbox" id="mf-set-tapany"> Tap anywhere — tap blank page fires the big bar</label>' +
       '<label class="mf-check"><input type="checkbox" id="mf-set-shake"> Shake to trigger — one motion, then phone must stop (lockout below); works on issues too</label>' +
-      '<label>Shake sensitivity<select id="mf-set-shakesens">' +
-      '<option value="low">Low — firm shake</option>' +
-      '<option value="medium">Medium</option>' +
-      '<option value="high">High — gentle motion</option>' +
-      '</select></label>' +
+      '<label>Shake sensitivity (m/s², 1-30; lower = gentler, default 8)' +
+      '<input id="mf-set-shakesens" type="number" min="1" max="30" step="0.5" inputmode="decimal"></label>' +
       '<label>Shake lockout (ms stopped before next shake, 0-2000)' +
       '<input id="mf-set-shakelock" type="number" min="0" max="2000" step="50" inputmode="numeric"></label>' +
       '<button type="button" id="mf-enable-shake" class="mf-btn">Enable shake (motion permission)</button>' +

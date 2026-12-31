@@ -384,6 +384,13 @@ stay paused while settings are open (editing safety); the
 sensitivity setting itself lives in Setup / ⚙.
 
 
+## v3.42.0 — numeric shake sensitivity
+
+Shake sensitivity is now a number: motion intensity threshold in
+m/s², **default 8**, range 1–30 (lower = gentler motion fires),
+in sheet Setup + ⚙, global newest-change-wins sync. Old
+Low/Medium/High values migrate to 12 / 8 / 5.
+
 ## v3.41.0 — shake lockout setting + shake answers issues
 
 Shake lockout (ms the phone must stay stopped after a shake before the

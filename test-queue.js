@@ -49,7 +49,7 @@ assert(!pu.includes('open_loot_box'), 'pack URL has no open_loot_box');
 assert(!pu.includes('template-overall'), 'pack URL has no template-overall');
 assert(pu.includes('mfkind=pack'), 'pack URL carries mfkind=pack');
 assert(pu.includes('mobilefarm=1') && pu.includes('mfitem=' + apiItems[2].id));
-assert(pu.includes('script=MobileFarm_3_41_0__by_main_nation__usedBy_main_nation__contact_github.com%2Fnswa9002%2Fns-mobile-farm'));
+assert(pu.includes('script=MobileFarm_3_42_0__by_main_nation__usedBy_main_nation__contact_github.com%2Fnswa9002%2Fns-mobile-farm'));
 
 /* links-only queue: issues page then deck page per puppet, grouped by nation */
 const items = H.buildQueueItems(puppets);
@@ -65,7 +65,7 @@ assert.deepStrictEqual(H.buildQueueItems([]), []);
 const u = H.itemUrl(items[0], 'main_nation', 'https://example.com/farm/');
 assert(u.startsWith('https://www.nationstates.net/nation=puppet_one/page=dilemmas/template-overall=none/?'));
 assert(u.includes('mobilefarm=1') && u.includes('mfitem=' + items[0].id));
-assert(u.includes('script=MobileFarm_3_41_0__by_main_nation__usedBy_main_nation__contact_github.com%2Fnswa9002%2Fns-mobile-farm'));
+assert(u.includes('script=MobileFarm_3_42_0__by_main_nation__usedBy_main_nation__contact_github.com%2Fnswa9002%2Fns-mobile-farm'));
 assert(/userclick=\d+/.test(u));
 const du = H.itemUrl(items[1], 'main_nation', 'https://example.com/farm/');
 assert(du.startsWith('https://www.nationstates.net/page=deck/nation=puppet_one/?'));
@@ -383,7 +383,7 @@ for (const frag of ['initPackProcessing', 'mfFaceDownControl', 'mf-pack-panel',
   'mfAssembleSellFields', 'Junk', 'Sell @ ']) {
   assert(user.includes(frag), 'pack processing wiring: ' + frag);
 }
-assert(user.includes('@version      3.41.0'), 'userscript version bumped');
+assert(user.includes('@version      3.42.0'), 'userscript version bumped');
 
 /* bid badge labeling: NO automatic auction fetches (10/min rule).
    .deckcard-card-buyers is the pack-reveal badge community scripts read. */
@@ -483,7 +483,7 @@ console.log('test-queue.js: bid-badge assertions passed');
 console.log('test-queue.js: pack-processing assertions passed');
 
 /* ---- inline pack opening: toggle + literal real-button click ---- */
-assert(user.includes('@version      3.41.0'), 'userscript version bumped');
+assert(user.includes('@version      3.42.0'), 'userscript version bumped');
 /* no fetch-based opening left: no constructed open URL, no form copying,
    no retry ladder */
 for (const gone of ['mfInlineOpenUrl', 'mfPlainDeckUrl', 'mfExtractOpenPackAction',
@@ -1462,7 +1462,7 @@ console.log('test-queue.js: compact settings assertions passed');
   assert.strictEqual(nq.get('mfDoneChain'), 'i1');
   assert.deepStrictEqual(U7.mfDecodeResults(nq.get('mfResults')),
     { sold: 1, gifted: 2, kept: 0, junked: 0, placed: 0, skipped: 0, soldTotal: 0.5 });
-  assert(nq.get('script').includes('MobileFarm_3_41_0__by_main_nation'));
+  assert(nq.get('script').includes('MobileFarm_3_42_0__by_main_nation'));
   /* pack chain stop = plain deck (bare only ultra), login is its own tap there */
   const packUrl = U7.mfBuildChainItemUrl(dec[1],
     { main: 'main_nation', returnUrl: 'https://example.com/farm/' });
@@ -1602,8 +1602,8 @@ console.log('test-queue.js: compact settings assertions passed');
 /* ---- tap stats session + overall (v3.20.0) ---- */
 {
   const U10 = require(path.join(__dirname, 'ns-mobile-farm.user.js'));
-  assert(user.includes('@version      3.41.0'), 'userscript version bumped');
-  assert(html.includes('sheet v3.41.0'), 'sheet version bumped');
+  assert(user.includes('@version      3.42.0'), 'userscript version bumped');
+  assert(html.includes('sheet v3.42.0'), 'sheet version bumped');
   assert.deepStrictEqual(H.MF_TAP_ACTIONS, U10.MF_TAP_ACTIONS);
   assert.deepStrictEqual(H.MF_TAP_ACTIONS,
     ['login','answer','openPack','sellFetch','sellConfirm','gift','junk',
@@ -1818,7 +1818,7 @@ console.log('test-queue.js: compact settings assertions passed');
 /* ---- dark mode + minimal pack view (v3.26.0) ---- */
 {
   for (const frag of ['--bg:#0e1626','--card:#16233c','--ink:#f2e9d0','--gold-soft:#c9a227',
-    'color-scheme:dark',"font-family:Georgia,'Times New Roman',serif",'sheet v3.41.0'])
+    'color-scheme:dark',"font-family:Georgia,'Times New Roman',serif",'sheet v3.42.0'])
     assert(html.includes(frag), 'sheet dark theme: ' + frag);
   for (const frag of ['background:#24365e;color:#f2e9d0','border:2px solid #c9a227!important',
     "font-family:Georgia,'Times New Roman',serif",'height:120px!important',
@@ -1894,8 +1894,8 @@ console.log('test-queue.js: compact settings assertions passed');
   assert(!ret2.includes('mfBank='), 'stale mfBank stripped from return');
   assert.strictEqual((ret2.match(/mfTaps=/g) || []).length, 1,
     'exactly one mfTaps on return');
-  assert(user.includes('@version      3.41.0'), 'userscript version bumped');
-  assert(html.includes('sheet v3.41.0'), 'sheet version bumped');
+  assert(user.includes('@version      3.42.0'), 'userscript version bumped');
+  assert(html.includes('sheet v3.42.0'), 'sheet version bumped');
   console.log('test-queue.js: bank removal + robustness assertions passed');
 }
 
@@ -2057,8 +2057,8 @@ console.log('test-queue.js: compact settings assertions passed');
     'old whole-form/card exclusion gone');
   for (const frag of ['id="sweep"','mfSweep=','Sweep to trigger'])
     assert(html.includes(frag), 'sheet sweep wiring: ' + frag);
-  assert(user.includes('@version      3.41.0'), 'userscript version bumped');
-  assert(html.includes('sheet v3.41.0'), 'sheet version bumped');
+  assert(user.includes('@version      3.42.0'), 'userscript version bumped');
+  assert(html.includes('sheet v3.42.0'), 'sheet version bumped');
   console.log('test-queue.js: sweep-to-trigger assertions passed');
 }
 
@@ -2138,8 +2138,8 @@ console.log('test-queue.js: compact settings assertions passed');
     'mfSheetSweepAction','fireSheetSweep','sweepStatus','Last trigger: ',
     'touchmove',"'scroll'",'ignored start: '])
     assert(html.includes(frag), 'sheet queue sweep wiring: ' + frag);
-  assert(html.includes('sheet v3.41.0'), 'sheet version bumped');
-  assert(user.includes('@version      3.41.0'), 'userscript version bumped');
+  assert(html.includes('sheet v3.42.0'), 'sheet version bumped');
+  assert(user.includes('@version      3.42.0'), 'userscript version bumped');
   console.log('test-queue.js: sheet queue sweep assertions passed');
 }
 
@@ -2221,42 +2221,47 @@ console.log('test-queue.js: compact settings assertions passed');
     r = M.mfSweepStep(null,{type:'down',x:0,y:0,t:0});
     r = M.mfSweepStep(r.state,{type:'move',x:2,y:0,t:100});
     assert.strictEqual(r.reason, 'too-short', 'off: 2px does not fire');
-    /* shake sensitivity + single-motion/stop (v3.41.0) */
-    let sh = M.mfShakeStep(null,{x:0,y:0,z:9.8},0,{sensitivity:'high'});
+    /* shake sensitivity + single-motion/stop (v3.42.0) */
+    let sh = M.mfShakeStep(null,{x:0,y:0,z:9.8},0,{sensitivity:5});
     assert.strictEqual(sh.fire, false, 'resting: no fire');
-    sh = M.mfShakeStep(sh.state,{x:5,y:0,z:9.8},100,{sensitivity:'high'});
+    sh = M.mfShakeStep(sh.state,{x:5,y:0,z:9.8},100,{sensitivity:5});
     assert.strictEqual(sh.fire, true, 'high sensitivity: gentle motion fires');
-    sh = M.mfShakeStep(sh.state,{x:9,y:0,z:9.8},200,{sensitivity:'high'});
+    sh = M.mfShakeStep(sh.state,{x:9,y:0,z:9.8},200,{sensitivity:5});
     assert.strictEqual(sh.fire, false, 'continued motion: no second fire');
     assert.strictEqual(sh.reason, 'wait-stop', 'must stop before next shake');
-    sh = M.mfShakeStep(sh.state,{x:0,y:0,z:9.8},300,{sensitivity:'high'});
+    sh = M.mfShakeStep(sh.state,{x:0,y:0,z:9.8},300,{sensitivity:5});
     assert.strictEqual(sh.reason, 'wait-stop', 'deceleration spike is still motion');
-    sh = M.mfShakeStep(sh.state,{x:0,y:0,z:9.8},400,{sensitivity:'high'});
+    sh = M.mfShakeStep(sh.state,{x:0,y:0,z:9.8},400,{sensitivity:5});
     assert.strictEqual(sh.reason, 'stopping', 'stopped, counting stop time');
-    sh = M.mfShakeStep(sh.state,{x:0,y:0,z:9.8},600,{sensitivity:'high'});
+    sh = M.mfShakeStep(sh.state,{x:0,y:0,z:9.8},600,{sensitivity:5});
     assert.strictEqual(sh.reason, 'stopping', 'stop under 300ms: not rearmed');
-    sh = M.mfShakeStep(sh.state,{x:5,y:0,z:9.8},650,{sensitivity:'high'});
+    sh = M.mfShakeStep(sh.state,{x:5,y:0,z:9.8},650,{sensitivity:5});
     assert.strictEqual(sh.fire, false, 'moving again before stop completes: no fire');
-    sh = M.mfShakeStep(sh.state,{x:0,y:0,z:9.8},800,{sensitivity:'high'});
-    sh = M.mfShakeStep(sh.state,{x:0,y:0,z:9.8},900,{sensitivity:'high'});
-    sh = M.mfShakeStep(sh.state,{x:0,y:0,z:9.8},1250,{sensitivity:'high'});
+    sh = M.mfShakeStep(sh.state,{x:0,y:0,z:9.8},800,{sensitivity:5});
+    sh = M.mfShakeStep(sh.state,{x:0,y:0,z:9.8},900,{sensitivity:5});
+    sh = M.mfShakeStep(sh.state,{x:0,y:0,z:9.8},1250,{sensitivity:5});
     assert.strictEqual(sh.reason, 'rearmed', 'stopped 300ms+: rearmed');
-    sh = M.mfShakeStep(sh.state,{x:5,y:0,z:9.8},1400,{sensitivity:'high'});
+    sh = M.mfShakeStep(sh.state,{x:5,y:0,z:9.8},1400,{sensitivity:5});
     assert.strictEqual(sh.fire, true, 'next distinct motion fires again');
     /* sensitivity levels: same gentle motion, medium/low ignore it */
-    sh = M.mfShakeStep(null,{x:0,y:0,z:9.8},0,{sensitivity:'medium'});
-    sh = M.mfShakeStep(sh.state,{x:5,y:0,z:9.8},100,{sensitivity:'medium'});
+    sh = M.mfShakeStep(null,{x:0,y:0,z:9.8},0,{sensitivity:8});
+    sh = M.mfShakeStep(sh.state,{x:5,y:0,z:9.8},100,{sensitivity:8});
     assert.strictEqual(sh.fire, false, 'medium: gentle motion below threshold');
-    sh = M.mfShakeStep(null,{x:14,y:14,z:10},0,{sensitivity:'low'});
+    sh = M.mfShakeStep(null,{x:14,y:14,z:10},0,{sensitivity:12});
     assert.strictEqual(sh.fire, true, 'low: firm shake fires');
-    assert.strictEqual(M.mfNormalizeShakeSens('bogus'), 'medium',
-      'bad sensitivity defaults medium');
-    assert.strictEqual(M.mfResolveShakeSensSync('high',100,'low',50).value,
-      'high', 'newer sheet sensitivity wins');
+    assert.strictEqual(M.mfNormalizeShakeSens('bogus'), 8,
+      'bad sensitivity defaults 8');
+    assert.strictEqual(M.mfNormalizeShakeSens('low'), 12, 'legacy low migrates to 12');
+    assert.strictEqual(M.mfNormalizeShakeSens('medium'), 8, 'legacy medium migrates to 8');
+    assert.strictEqual(M.mfNormalizeShakeSens('high'), 5, 'legacy high migrates to 5');
+    assert.strictEqual(M.mfNormalizeShakeSens(0), 1, 'sensitivity clamps low');
+    assert.strictEqual(M.mfNormalizeShakeSens(99), 30, 'sensitivity clamps high');
+    assert.strictEqual(M.mfResolveShakeSensSync('6.5',100,'low',50).value,
+      6.5, 'newer sheet sensitivity wins');
     assert.strictEqual(M.mfResolveShakeSensSync('high',50,'low',100).value,
-      'low', 'newer gear sensitivity wins');
+      12, 'newer gear sensitivity wins (legacy migrated)');
     assert.strictEqual(M.mfResolveShakeSensSync('',999,'low',0).value,
-      'low', 'empty sensitivity param never clobbers');
+      12, 'empty sensitivity param never clobbers');
     /* key/wheel with exclusions */
     assert.strictEqual(M.mfAnyInputEvent('key',
       {anyInput:true,key:'a'}).fire, true, 'any-input: key fires');
@@ -2294,8 +2299,8 @@ console.log('test-queue.js: compact settings assertions passed');
     'mf-set-voice','enableVoice','id="voice"'])
     assert(!user.includes(frag) && !html.includes(frag),
       'voice/sound trigger removed: ' + frag);
-  assert(user.includes('@version      3.41.0'), 'userscript version bumped');
-  assert(html.includes('sheet v3.41.0'), 'sheet version bumped');
+  assert(user.includes('@version      3.42.0'), 'userscript version bumped');
+  assert(html.includes('sheet v3.42.0'), 'sheet version bumped');
   for (const frag of ['Dual-stream tracking','capture:true',
     'Click fallback','motion: tap overlay to enable','#sweepStatus{position:fixed'])
     assert(html.includes(frag), 'sheet queue any-input robust: ' + frag);
@@ -2325,8 +2330,8 @@ console.log('test-queue.js: compact settings assertions passed');
   /* every trigger path checks the gate */
   const gateChecks = (html.match(/triggerGate\(\)\.allowed/g) || []).length;
   assert(gateChecks >= 10, 'gear: gate checked on all paths (' + gateChecks + ')');
-  assert(html.includes('sheet v3.41.0'), 'sheet version bumped');
-  assert(user.includes('@version      3.41.0'), 'userscript version bumped');
+  assert(html.includes('sheet v3.42.0'), 'sheet version bumped');
+  assert(user.includes('@version      3.42.0'), 'userscript version bumped');
   console.log('test-queue.js: floating gear assertions passed');
 }
 
@@ -2347,8 +2352,8 @@ console.log('test-queue.js: compact settings assertions passed');
   for(const frag of ['motion: tap overlay to enable','mfEnableShake(false)','mfEnableShake(true)'])
     {assert(html.includes(frag),'sheet motion wiring: '+frag);
      assert(user.includes(frag),'userscript motion wiring: '+frag);}
-  assert(html.includes('sheet v3.41.0'),'sheet version bumped');
-  assert(user.includes('@version      3.41.0'),'userscript version bumped');
+  assert(html.includes('sheet v3.42.0'),'sheet version bumped');
+  assert(user.includes('@version      3.42.0'),'userscript version bumped');
   console.log('test-queue.js: motion auto-arm assertions passed');
 }
 
@@ -2380,7 +2385,7 @@ console.log('test-queue.js: compact settings assertions passed');
   console.log('test-queue.js: motion overlay assertions passed');
 }
 
-/* ---- v3.41.0 revert: v3.36 metadata + document-end boot ---- */
+/* ---- v3.42.0 revert: v3.36 metadata + document-end boot ---- */
 {
   assert(user.includes('@match        https://www.nationstates.net/*'), 'single www match restored');
   assert.strictEqual((user.match(/\/\/ @match/g) || []).length, 1, 'exactly one @match line');
@@ -2391,14 +2396,14 @@ console.log('test-queue.js: compact settings assertions passed');
     assert(!user.includes(frag), 'v3.37 wiring removed: ' + frag);
   assert(user.includes("location.search"), 'query params only');
   assert(!user.includes('mfBank='), 'bank carry-back param stays removed');
-  console.log('test-queue.js: v3.41.0 revert assertions passed');
+  console.log('test-queue.js: v3.42.0 revert assertions passed');
 }
 
-/* ---- v3.41.0 rules-audit fixes ---- */
+/* ---- v3.42.0 rules-audit fixes ---- */
 {
-  assert.strictEqual(U.MF_VERSION, '3.41.0', 'version constant');
+  assert.strictEqual(U.MF_VERSION, '3.42.0', 'version constant');
   assert.strictEqual(U.mfScriptId('9005'),
-    'MobileFarm_3_41_0__by_9005__usedBy_9005__contact_github.com/nswa9002/ns-mobile-farm',
+    'MobileFarm_3_42_0__by_9005__usedBy_9005__contact_github.com/nswa9002/ns-mobile-farm',
     'ID has version + contact + user');
   assert.strictEqual(U.mfActionClass('▶ Answer (highlighted)'), 'answer');
   for (const l of ['Open pack','Sell X @ 1.00','✓ Confirm sell @ 1.00',
@@ -2434,11 +2439,11 @@ console.log('test-queue.js: compact settings assertions passed');
       'mfStampIdentified(form.action, main)', 'answer-tap-or-shake-only',
       'restricted-discrete-only'])
     assert(user.includes(frag), 'audit fix wiring: ' + frag);
-  assert(html.includes('MobileFarm_3_41_0__by_'), 'sheet ID version+contact');
-  console.log('test-queue.js: v3.41.0 rules-audit assertions passed');
+  assert(html.includes('MobileFarm_3_42_0__by_'), 'sheet ID version+contact');
+  console.log('test-queue.js: v3.42.0 rules-audit assertions passed');
 }
 
-/* ---- v3.41.0 TDZ fix + shake sensitivity wiring ---- */
+/* ---- v3.42.0 TDZ fix + shake sensitivity wiring ---- */
 {
   const decl = user.indexOf('let mfDisabledPageControls');
   const routing = user.indexOf('installEasyInputs();');
@@ -2454,10 +2459,10 @@ console.log('test-queue.js: compact settings assertions passed');
     assert(user.includes(frag), 'userscript sensitivity wiring: ' + frag);
   for (const frag of ['mfShakeSens=', 'id="shakeSens"', 'shakeSens'])
     assert(html.includes(frag), 'sheet sensitivity wiring: ' + frag);
-  console.log('test-queue.js: v3.41.0 TDZ + shake sensitivity assertions passed');
+  console.log('test-queue.js: v3.42.0 TDZ + shake sensitivity assertions passed');
 }
 
-/* ---- v3.41.0 shake lockout setting + shake answers issues ---- */
+/* ---- v3.42.0 shake lockout setting + shake answers issues ---- */
 {
   for (const M of [U, H]) {
     assert.strictEqual(M.mfNormalizeShakeLockout(undefined), 300, 'lockout default 300');
@@ -2486,5 +2491,5 @@ console.log('test-queue.js: compact settings assertions passed');
     assert(user.includes(frag), 'userscript lockout wiring: ' + frag);
   for (const frag of ['mfShakeLock=', 'id="shakeLockout"', 'shakeLockout'])
     assert(html.includes(frag), 'sheet lockout wiring: ' + frag);
-  console.log('test-queue.js: v3.41.0 shake lockout assertions passed');
+  console.log('test-queue.js: v3.42.0 shake lockout assertions passed');
 }
