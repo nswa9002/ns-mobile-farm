@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NS Mobile Farm
 // @namespace    ns-mobile-farm
-// @version      3.38.0
+// @version      3.39.0
 // @description  Touch companion for the Mobile Farm tap-through sheet: ONE huge fixed right-side button (tap, swipe up, or any swipe/scroll motion anywhere on the page) drives everything in inline mode — Next, log in, answer, open pack, back to queue. Pack opening feels like a power-pack app: burst, cards dealt one at a time, highest value first, auto-flipped face-up as shown (toggleable, rarity glow); KEEP or SELL never locked — values read from the card before flipping — sell at the standing bid price only when bid >= MV (bid below MV never sells — gift rules or skip; manual Sell disabled) — the Sell button itself becomes Confirm — + localid, disabled with no MV/bid. Optional inline-sell mode: big bar two-tap sells and one-tap gifts pack cards by per-rarity thresholds (gift when value is over 1.00 by default, legendaries always gift, gift beats sell; bid below MV never sells), results pass back to queue. Captcha ("Paperwork Inspection") pages lock the big bar until you solve the captcha yourself, then the bar becomes Proceed and clicks the page's own Proceed control — never solved or bypassed for you. Tap stats count every action tap by type per session and overall (sheet panel + diagnostics). The big bar does NOT lock on tap or on page arrival/navigation; it locks only once a request has actually been dispatched (fetch sent, form submit fired, page ajax clicked) and unlocks immediately when that response returns or errors, with a 15s watchdog auto-release if a dispatched request never returns (captcha lock exempt); per-action spent flags prevent double-taps/double submits without a grey lockout. Skip-queue-between-puppets (default on): after a stop finishes the bar goes straight to the next puppet in the chain, Back to queue stays as the small escape; gift is API c=giftcard prepare+execute in one tap, no page form. Only acts on URLs carrying mobilefarm=1. Never auto-clicks a restricted action — every login/answer/open/sell is your gesture (card flips are display-only; auto-flip removes the page's "flipped" class (flipped+ready = back showing; ready alone = face showing) in the DOM, display-only, no clicks or requests).
 // @match        https://www.nationstates.net/*
 // @grant        GM_getValue
@@ -1274,8 +1274,7 @@ function mfBuildChainItemUrl(item, opts) {
   if (done) u += '&mfDoneChain=' + encodeURIComponent(done);
   if (o.results) u += '&mfResults='
     + encodeURIComponent(mfEncodeResults(o.results));
-  u += '&script=' + encodeURIComponent('MobileFarm__usedBy_'
-    + (mfCanonNationName(o.main) || 'unknown'))
+  u += '&script=' + encodeURIComponent(mfScriptId(o.main))
     + '&userclick=' + Date.now();
   return u;
 }
@@ -1615,6 +1614,54 @@ function mfAnyInputEvent(kind, detail) {
     ? { fire: true, reason: 'wheel' } : no('no-wheel');
   return no('unknown-kind');
 }
+/* Rules-audit fixes (v3.39.0, pure; unit-tested).
+   Identification: tool + version + author contact (repo) + user.
+   Trigger classes: answering an issue is tap-on-bar only; restricted
+   card actions (open pack / sell / gift / junk) need a fresh discrete
+   gesture (tap anywhere or a deliberate 48px alternating sweep);
+   any-input tiny motion, shake, key, wheel, mouse-move and momentum
+   scroll fire ONLY non-restricted navigation states. */
+const MF_VERSION = '3.39.0';
+function mfScriptId(main) {
+  const m = mfCanonNationName(main) || 'unknown';
+  return 'MobileFarm_' + MF_VERSION.replace(/\./g, '_')
+    + '__by_' + m + '__usedBy_' + m
+    + '__contact_github.com/nswa9002/ns-mobile-farm';
+}
+function mfActionClass(label, current) {
+  if (current === 'login') return 'navigation';
+  if (current === 'pack') return 'restricted';
+  const l = String(label || '');
+  if (/answer/i.test(l)) return 'answer';
+  if (/open (next )?pack|confirm sell|\bsell\b|\bgift\b|\bjunk\b/i.test(l))
+    return 'restricted';
+  return 'navigation';
+}
+function mfRulesTriggerGate(via, actionClass) {
+  if (actionClass === 'answer')
+    return { allowed: false, reason: 'answer-tap-only' };
+  if (actionClass === 'restricted') {
+    const discrete = ['tap-anywhere', 'sweep', 'bar-sweep', 'swipe-up']
+      .includes(via);
+    return discrete ? { allowed: true, reason: 'discrete-gesture' }
+      : { allowed: false, reason: 'restricted-discrete-only' };
+  }
+  return { allowed: true, reason: 'navigation' };
+}
+/* Stamp script=/userclick= at tap/submit time, replacing any stale
+   pair a built link/form already carries. */
+function mfStampIdentified(href, main, now) {
+  try {
+    const url = new URL(href, 'https://www.nationstates.net/');
+    url.searchParams.set('script', mfScriptId(main));
+    url.searchParams.set('userclick', String(now || Date.now()));
+    return url.toString();
+  } catch (e) {
+    const sep = String(href).includes('?') ? '&' : '?';
+    return href + sep + 'script=' + encodeURIComponent(mfScriptId(main))
+      + '&userclick=' + (now || Date.now());
+  }
+}
 /* Append template=none (bare NationStates template) to a URL, once.
    Path-style template-overall=none is added by link builders; this
    query form rides links/forms/fetches we construct or carry. */
@@ -1680,6 +1727,7 @@ if (typeof module !== 'undefined' && module.exports) {
     MF_TRIGGER_COOLDOWN_MS, mfTriggerCooldownOk, mfTapGesture,
     MF_SHAKE_THRESHOLD, mfShakeStep, mfMotionArmDecision, mfMotionOverlayDecision,
     MF_ANY_INPUT_MOVE_PX, MF_ANY_INPUT_SHAKE_DELTA,
+    MF_VERSION, mfScriptId, mfActionClass, mfRulesTriggerGate, mfStampIdentified,
     mfAnyInputThresholds, mfAnyInputEvent,
     MF_CHAIN_MAX, mfEncodeChain, mfDecodeChain, mfEncodeDoneChain,
     mfDecodeDoneChain, mfNextStopLabel, mfBuildChainItemUrl, mfResolveSkipSync,
@@ -2194,7 +2242,7 @@ function main() {
       + (mfResultsPrior
         ? '&mfResults=' + encodeURIComponent(mfEncodeResults(mfResultsPrior)) : '')
       + '&mfmain=' + encodeURIComponent(mainNation || '')
-      + '&script=MobileFarm__usedBy_' + encodeURIComponent(loadCreds().main || 'unknown')
+      + '&script=' + encodeURIComponent(mfScriptId(loadCreds().main))
       + '&userclick=' + Date.now();
   }
 
@@ -2454,7 +2502,7 @@ function main() {
       ...(mfResultsPrior ? { mfResults: mfEncodeResults(mfResultsPrior) } : {}),
       mfmain: mainNation || '',
       mfkind: mfkind || 'pack',
-      script: 'MobileFarm__usedBy_' + (loadCreds().main || 'unknown'),
+      script: mfScriptId(loadCreds().main),
       userclick: String(Date.now()),
     };
   }
@@ -2571,6 +2619,11 @@ function main() {
      deliberate swipe-up on release still works. The following click
      is suppressed so a gesture never fires twice. */
   const MF_SWIPE_MIN_PX = 48;
+  function mfCurrentActionClass() {
+    if (mfCurrentBar === 'login') return 'navigation';
+    if (mfCurrentBar === 'pack') return mfActionClass(packLabel, 'pack');
+    return mfActionClass(primaryLabel, 'primary');
+  }
   function isSwipeUp(dx, dy, ms) {
     return dy <= -MF_SWIPE_MIN_PX && Math.abs(dy) >= Math.abs(dx) * 0.8 && ms <= 1200;
   }
@@ -2593,8 +2646,11 @@ function main() {
       /* Bar never moves: swipe is detected, button stays fixed. */
       btn.classList.add('mf-swiping');
       if ((!sweep && !anyInput) || btn.disabled || mfBarLocked) return;
+      const cls = mfCurrentActionClass();
+      if (cls === 'answer') return; /* dilemma: tap on bar only */
       const r = mfSweepStep(sweepSt, { type: 'move', x: e.clientX,
-        y: e.clientY, t: Date.now() }, { anyInput });
+        y: e.clientY, t: Date.now() },
+        { anyInput: anyInput && cls === 'navigation' });
       sweepSt = r.state;
       if (r.fire) {
         suppressClickUntil = Date.now() + 600;
@@ -2609,7 +2665,9 @@ function main() {
       reset();
       sweepSt = mfSweepStep(sweepSt, { type: 'up', x: e.clientX,
         y: e.clientY, t: Date.now() }).state;
-      if (!sweep && !btn.disabled && !mfBarLocked && isSwipeUp(dx, dy, ms)) {
+      if (!sweep && !btn.disabled && !mfBarLocked
+          && mfCurrentActionClass() !== 'answer'
+          && isSwipeUp(dx, dy, ms)) {
         suppressClickUntil = Date.now() + 600;
         e.preventDefault();
         fire(); /* no lock on the gesture; dispatch locks */
@@ -2674,6 +2732,11 @@ function main() {
       };
     };
     const fireTrigger = (via) => {
+      const gate = mfRulesTriggerGate(via, mfCurrentActionClass());
+      if (!gate.allowed) {
+        mfLastTrigger = 'ignored: ' + gate.reason + ' (via ' + via + ')';
+        mfLastSweep = mfLastTrigger; return;
+      }
       if (!mfTriggerCooldownOk(mfLastTriggerAt, Date.now())) {
         mfLastTrigger = 'ignored: cooldown (via ' + via + ')';
         mfLastSweep = mfLastTrigger; return;
@@ -2745,15 +2808,17 @@ function main() {
         return;
       /* Once the finger is clearly sweeping, keep the page from
          scrolling away under it (the action is the point). */
-      if (Math.hypot(x - startX, y - startY) > (anyInput ? 2 : 12)
+      const effAny = anyInput
+        && mfCurrentActionClass() === 'navigation';
+      if (Math.hypot(x - startX, y - startY) > (effAny ? 2 : 12)
           && e && e.cancelable) e.preventDefault();
       const r = mfSweepStep(st, { type: 'move', x, y, t: Date.now() },
-        { anyInput });
+        { anyInput: effAny });
       st = r.state;
       if (r.fire) {
         if (e && e.cancelable) e.preventDefault();
         startX = x; startY = y; startScrollY = window.scrollY || 0;
-        fireTrigger(src);
+        fireTrigger('sweep');
       } else if (r.reason === 'same-direction'
           || r.reason === 'cooldown') {
         mfLastSweep = 'ignored: ' + r.reason
@@ -3028,15 +3093,18 @@ function main() {
       const y = window.scrollY || 0;
       if (activeId !== null && st && (sweep || anyInput)) {
         const dy = y - startScrollY;
-        if (Math.abs(dy) >= mfAnyInputThresholds(anyInput).movePx) {
+        const effAny = anyInput
+          && mfCurrentActionClass() === 'navigation';
+        if (Math.abs(dy) >= mfAnyInputThresholds(effAny).movePx) {
           const r = mfSweepStep(st, { type: 'move',
-            x: st.x, y: st.y + dy, t: Date.now() }, { anyInput });
+            x: st.x, y: st.y + dy, t: Date.now() },
+            { anyInput: effAny });
           st = r.state;
-          if (r.fire) { startScrollY = y; fireTrigger('scroll'); }
+          if (r.fire) { startScrollY = y; fireTrigger('sweep'); }
         }
       } else if (anyInput && y !== lastScrollY
           && Date.now() - lastGestureAt <= 1000) {
-        startReason = 'page'; fireTrigger('scroll');
+        startReason = 'page'; fireTrigger('scroll-any');
       }
       lastScrollY = y;
     }, { passive: true });
@@ -3098,7 +3166,33 @@ function main() {
       showNextOrBack();
     }
   }
+  let mfDisabledPageControls = [];
+  function mfDisablePageRestricted() {
+    if (mfDisabledPageControls.length) return;
+    try {
+      document.querySelectorAll(
+        'form button, form input[type="submit"],'
+        + ' form input[type="button"], .deckcard-junk-button,'
+        + ' .lootboxbutton, .mf-card-btn,'
+        + ' button.button.big.icon.approve').forEach(el => {
+        if (el.disabled) return;
+        if (el.closest('#mf-settings, #mf-diag-panel,'
+            + ' #mf-motion-overlay, .mf-gear')) return;
+        if (['mf-primary', 'mf-pack', 'mf-escape', 'mf-diag',
+             'mf-manual'].includes(el.id)) return;
+        el.disabled = true;
+        mfDisabledPageControls.push(el);
+      });
+    } catch (e) { /* bar lock still applies */ }
+  }
+  function mfRestorePageRestricted() {
+    mfDisabledPageControls.forEach(el => {
+      try { el.disabled = false; } catch (e) {}
+    });
+    mfDisabledPageControls = [];
+  }
   function mfLockBar(label, opts) {
+    mfDisablePageRestricted();
     if (!mfBarLocked && primaryActionable && primaryLabel && primaryFn) {
       mfLastActionable = { label: primaryLabel, cls: primaryCls,
         fn: primaryFn, opts: null };
@@ -3121,6 +3215,7 @@ function main() {
     });
   }
   function mfUnlockBar() {
+    mfRestorePageRestricted();
     mfBarLocked = false;
     mfClearLockWatchdog();
     [primaryBtn, packBtn].forEach(btn => {
@@ -3140,11 +3235,10 @@ function main() {
     });
   }
   /* Request lock: call mfBeginRequestLock immediately before a
-     fetch is sent (after any spacing wait / validation) and
+     fetch is sent (immediately on the tap, no fixed delay) and
      mfEndRequestLock as soon as its response body has returned or
      it errors. Depth-counted so sequential/nested requests unlock
-     only when the last one returns; between prepare and execute
-     the bar is unlocked, exactly as asked. */
+     only when the last one returns; prepare and execute are sequential API steps of one tap. */
   function mfBeginRequestLock() {
     mfRequestDepth++;
     if (!mfRequestLockActive) {
@@ -3193,6 +3287,7 @@ function main() {
     mfBarLocked = locked;
     if (locked) mfArmLockWatchdog(!!(opts && opts.noWatchdog));
     else {
+      mfRestorePageRestricted();
       mfClearLockWatchdog();
       if (primaryActionable) {
         mfLastActionable = { label, cls: primaryCls, fn, opts: null };
@@ -3292,7 +3387,7 @@ function main() {
           + ' dpr ' + window.devicePixelRatio
           + '\nviewport meta: ' + (meta ? meta.getAttribute('content') : '(missing)');
       } catch (e) { /* diagnostics only */ }
-      const text = 'Mobile Farm v3.38.0\nbranch: ' + mfBranch
+      const text = 'Mobile Farm v3.39.0\nbranch: ' + mfBranch
         + '\npage: ' + location.pathname
         + '\nitem: ' + (itemId || '(none)')
         + '\nreturn: ' + ret
@@ -3407,6 +3502,23 @@ function main() {
     if (el.tagName === 'FORM' && el.action) el.action = add(el.action);
     const form = el.closest && el.closest('form');
     if (form && form.action && !form.action.includes('mobilefarm')) form.action = add(form.action);
+    /* Identification stamped at tap/submit time, never build time. */
+    const stampTarget = el.tagName === 'A' ? el
+      : (el.tagName === 'FORM' ? el : form);
+    if (stampTarget && !stampTarget.dataset.mfStampWired) {
+      stampTarget.dataset.mfStampWired = '1';
+      const stamp = () => {
+        const main = loadCreds().main || mainNation || '';
+        if (stampTarget.tagName === 'A')
+          stampTarget.href = mfStampIdentified(stampTarget.href, main);
+        else
+          stampTarget.action = mfStampIdentified(
+            stampTarget.action || location.href, main);
+      };
+      stampTarget.addEventListener(
+        stampTarget.tagName === 'A' ? 'click' : 'submit',
+        stamp, true);
+    }
     /* Ultra-light through form submits: hidden template=none field on
        forms WE carry/submit (query params can be dropped by POST). */
     const targetForm = el.tagName === 'FORM' ? el : form;
@@ -3648,9 +3760,12 @@ function main() {
      next ready immediately. Sequential
      throughout (simultaneity rule). Grid fallback: same Keep/Sell. */
 
+  /* Manual request: dispatch IMMEDIATELY on the tap (no fixed
+     spacing delay — a delayed manual request is automatic under
+     the rules). Lock bar + page restricted controls from dispatch
+     until the response body has fully returned, then unlock so
+     the next press can fire. */
   async function mfSpacedFetch(url, opts) {
-    const wait = Math.max(0, 700 - (Date.now() - mfLastFetchAt));
-    if (wait) await mfSleep(wait); /* spacing wait: not dispatched, no lock */
     mfLastFetchAt = Date.now();
     const noLock = !!(opts && opts.mfNoLock);
     if (opts) { opts = Object.assign({}, opts); delete opts.mfNoLock; }
@@ -3667,7 +3782,7 @@ function main() {
   function mfIdentified(href) {
     if (ultraLight) href = mfApplyTemplateNone(href);
     return mfWithMarkers(href, {
-      script: 'MobileFarm__usedBy_' + (loadCreds().main || 'unknown'),
+      script: mfScriptId(loadCreds().main),
       userclick: String(Date.now()),
     });
   }
@@ -4412,14 +4527,11 @@ function main() {
   }
   async function mfApiPost(params, headers) {
     const apiUrl = 'https://www.nationstates.net/cgi-bin/api.cgi?script='
-      + 'MobileFarm__usedBy_' + encodeURIComponent(
-        mfCanonNationName(loadCreds().main) || 'unknown')
+      + encodeURIComponent(mfScriptId(loadCreds().main))
       + '&userclick=' + Date.now()
       + '&' + new URLSearchParams(params).toString();
-    const wait = Math.max(0, 700 - (Date.now() - mfLastFetchAt));
-    if (wait) await mfSleep(wait); /* spacing wait: not dispatched, no lock */
     mfLastFetchAt = Date.now();
-    mfBeginRequestLock(); /* API request sent now */
+    mfBeginRequestLock(); /* API request sent now, no fixed delay */
     try {
       const res = await fetch(apiUrl, { method: 'POST', credentials: 'same-origin',
         headers: Object.assign({ 'Content-Type': 'application/x-www-form-urlencoded' }, headers),
@@ -4556,7 +4668,7 @@ function main() {
             && b.id !== 'mf-primary' && b.id !== 'mf-pack'
             && b.offsetParent !== null
             && /^(confirm|junk|yes|ok)\b/i.test((b.textContent || b.value || '').trim()));
-        if (dlgBtn) { dlgBtn.click(); continue; }
+        if (dlgBtn) { dlgBtn.disabled = false; dlgBtn.click(); continue; }
         if (!document.contains(card.container)
           || !document.contains(junkBtn) || junkBtn.disabled
           || (card.container.className || '') !== before.cls
@@ -5090,8 +5202,8 @@ function main() {
     form.method = 'POST';
     const sep = url.search ? '&' : '?';
     const main = creds.main || 'unknown';
-    form.action = url.href + sep + 'script=MobileFarm__usedBy_'
-      + encodeURIComponent(main) + '&userclick=' + Date.now()
+    form.action = url.href + sep + 'script='
+      + encodeURIComponent(mfScriptId(main)) + '&userclick=' + Date.now()
       + (ultraLight ? '&template=none' : '');
     form.innerHTML =
       (ultraLight ? '<input type="hidden" name="template" value="none">' : '') +
@@ -5123,6 +5235,7 @@ function main() {
        the tap before it. Spent flag stops a double submit. */
     form.addEventListener('submit', (e) => {
       if (form.dataset.mfLoginSpent) { e.preventDefault(); return; }
+      form.action = mfStampIdentified(form.action, main);
       form.dataset.mfLoginSpent = '1';
       mfTap('login', nation);
       mfBarLocked = true;
@@ -5230,7 +5343,7 @@ function main() {
       '<label class="mf-check"><input type="checkbox" id="mf-set-tapany"> Tap anywhere — tap blank page fires the big bar</label>' +
       '<label class="mf-check"><input type="checkbox" id="mf-set-shake"> Shake to trigger</label>' +
       '<button type="button" id="mf-enable-shake" class="mf-btn">Enable shake (motion permission)</button>' +
-      '<label class="mf-check"><input type="checkbox" id="mf-set-anyinput"> Any input triggers — smallest motion/key/scroll fires (accidental triggers likely)</label>' +
+      '<label class="mf-check"><input type="checkbox" id="mf-set-anyinput"> Any input triggers — smallest motion/key/scroll fires navigation only; restricted = discrete tap/sweep, answer = tap bar only</label>' +
       '<p class="mf-note" id="mf-easy-status"></p>' +
       '<label class="mf-check"><input type="checkbox" id="mf-set-skipqueue"> Skip queue between puppets — bar goes straight to next</label>' +
       '<p class="mf-note">Same password in sheet + here. Stored on this phone only. ' +

@@ -132,8 +132,8 @@ swipe up on it.
    triggers resume after a 500ms grace so the closing tap itself
    can't fire. The gear tap never triggers.
 4. Set your own main nation before sharing/forking: requests identify
-   the tool as `MobileFarm__usedBy_<main nation>` with a `userclick`
-   timestamp, per the NationStates script rules. If you redistribute a
+   the tool as `MobileFarm_<version>__by_<main>__usedBy_<main>__contact_<repo>`
+   with a `userclick` timestamp stamped at tap/submit time, per the NationStates script rules. If you redistribute a
    modified version, update the identification to name yourself as the
    author with a way to contact you.
 
@@ -351,3 +351,16 @@ and immediate boot at document-end, query-string params only.
 v3.36.0's bank-info removal, boot/error bar, and deck
 nation-fallback stay. Re-paste the userscript fresh (delete the old
 entry first if the app cached v3.37 metadata).
+
+## v3.39.0 — NS rules-audit fixes
+
+Discrete gestures only for restricted card actions (open pack / sell /
+gift / junk): tap anywhere or a deliberate 48px alternating sweep.
+Any-input tiny motion, shake, key, wheel, mouse-move and momentum
+scroll fire only non-restricted navigation. Answering an issue is
+tap-on-the-bar only (options stay tappable). `script=`/`userclick=`
+are stamped at tap/submit time, with version + repo contact in the
+ID. No fixed post-tap delay: sell fetch/ask dispatch immediately and
+lock the bar plus the page's own restricted controls until the
+response fully returns, then unlock for the next press. See
+RULES-AUDIT.md.
