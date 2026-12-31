@@ -89,38 +89,32 @@ swipe up on it.
    status line under the queue records the outcome. The
    **i** diagnostics record the last sweep: fired state or ignored
    reason. Tap still works.
-   **Tap anywhere, shake, and voice** (all default on, same global
-   newest-wins sync: `mfTapAny` / `mfShake` / `mfVoice`, toggles in
-   sheet Setup and ⚙) fire the same current big bar in every state,
-   sharing the 350ms cooldown and respecting locks/captcha/spent
-   flags. Tap anywhere is a short near-stationary tap on a
-   non-interactive surface (same exclusions as sweep). Shake uses
-   DeviceMotion and voice listens for “next” / “go” / “yes” via
-   SpeechRecognition; both need a one-time **Enable shake** /
-   **Enable voice** permission tap per site (sheet Setup and ⚙),
-   after which they arm automatically on later pages. iOS Safari
-   speech-recognition support is spotty — unsupported/denied shows
-   in Setup/⚙ status and the **i** diagnostics, and tap/sweep still
-   work. Audio goes only to the browser's own speech service; the
-   sheet/userscript never record or send audio themselves. The
-   sheet status line and **i** diagnostics record the last trigger
-   source (sweep / tap-anywhere / shake / voice:word).
+   **Tap anywhere and shake** (both default on, same global
+   newest-wins sync: `mfTapAny` / `mfShake`, toggles in sheet Setup
+   and ⚙) fire the same current big bar in every state, sharing the
+   350ms cooldown and respecting locks/captcha/spent flags. Tap
+   anywhere is a short near-stationary tap on a non-interactive
+   surface (same exclusions as sweep). Shake uses DeviceMotion and
+   needs a one-time **Enable shake** permission tap per site (sheet
+   Setup and ⚙), after which it arms automatically on later pages.
+   The sheet status line and **i** diagnostics record the last
+   trigger source (sweep / tap-anywhere / shake / key / wheel /
+   scroll / pointer-move).
    **Any input triggers** (default on, `mfAnyInput`, toggles in sheet
    Setup and ⚙, newest change wins) lowers every threshold to the
    smallest human input: 2px touch/pointer movement (continued motion
    refires, no alternating direction needed), scroll of any amount
    right after a human gesture, tap anywhere, any key press, mouse
-   wheel, mouse movement, a small phone motion (~3 m/s² change, still
-   needs Enable shake), or any recognized spoken word/sound (still
-   needs Enable voice). **Warning: accidental triggers are likely** —
-   brushing the screen, shifting the phone, or background speech can
-   fire the bar. Protections are unchanged: captcha, settings/Setup,
+   wheel, mouse movement, or a small phone motion (~3 m/s² change,
+   still needs Enable shake). **Warning: accidental triggers are
+   likely** — brushing the screen or shifting the phone can fire
+   the bar. Protections are unchanged: captcha, settings/Setup,
    inputs and the actual link/button itself (issue options included)
    are excluded, locked/transient/spent states ignore inputs, and the
    shared 350ms cooldown means one input fires at most one action.
    Programmatic scrolling (e.g. scroll-into-view on page load) never
    fires. Turning it off restores the previous thresholds (48px
-   sweep, firm shake, “next/go/yes” only). The sheet status line and
+   sweep, firm shake only). The sheet status line and
    **i** diagnostics show the any-input mode and last trigger.
 4. Set your own main nation before sharing/forking: requests identify
    the tool as `MobileFarm__usedBy_<main nation>` with a `userclick`

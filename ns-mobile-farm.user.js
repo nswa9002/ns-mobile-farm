@@ -1414,8 +1414,6 @@ function mfBuildChainItemUrl(item, opts) {
     + '&mfTapAnyTs=' + (o.tapAnywhereTs || 0)
     + '&mfShake=' + (o.shake === false ? '0' : '1')
     + '&mfShakeTs=' + (o.shakeTs || 0)
-    + '&mfVoice=' + (o.voice === false ? '0' : '1')
-    + '&mfVoiceTs=' + (o.voiceTs || 0)
     + '&mfAnyInput=' + (o.anyInput === false ? '0' : '1')
     + '&mfAnyInputTs=' + (o.anyInputTs || 0)
     + (o.ultraLight ? '&template=none' : '')
@@ -1564,8 +1562,7 @@ const MF_SWEEP_PX = 48, MF_SWEEP_COOLDOWN_MS = 350;
 const MF_ANY_INPUT_MOVE_PX = 2, MF_ANY_INPUT_SHAKE_DELTA = 3;
 function mfAnyInputThresholds(anyInput) {
   return { movePx: anyInput ? MF_ANY_INPUT_MOVE_PX : MF_SWEEP_PX,
-    shakeDelta: anyInput ? MF_ANY_INPUT_SHAKE_DELTA : null,
-    voiceAny: !!anyInput };
+    shakeDelta: anyInput ? MF_ANY_INPUT_SHAKE_DELTA : null };
 }
 function mfSweepStep(state, ev, opts) {
   const anyInput = !!(opts && opts.anyInput);
@@ -1668,8 +1665,8 @@ function mfSweepAction(s) {
     label: st.primary.label || '' };
 }
 
-/* Easy inputs (tap anywhere / shake / voice "next"): same global
-   newest-wins sync as sweep, default ON (shake/voice also need the
+/* Easy inputs (tap anywhere / shake / any-input): same global
+   newest-wins sync as sweep, default ON (shake also needs the
    one-time Enable permission tap). Pure helpers unit-tested. */
 function mfResolveEasyInputSync(param, paramTs, stored, storedTs) {
   const pTs = Number(paramTs) || 0, sTs = Number(storedTs) || 0;
@@ -1722,17 +1719,6 @@ function mfShakeStep(state, sample, t, opts) {
   st.lastFireAt = t;
   return { state: st, fire: true, reason: 'shake', mag };
 }
-/* Voice: normally only next/go/yes; any-input mode accepts any
-   recognized word/sound token. Empty/punctuation never fires. */
-function mfVoiceWordMatch(transcript, anyInput) {
-  const text = String(transcript || '').toLowerCase();
-  if (anyInput) {
-    const any = text.match(/[a-z0-9][a-z0-9']*/);
-    return any ? any[0] : null;
-  }
-  const m = text.match(/\b(next|go|yes)\b/);
-  return m ? m[1] : null;
-}
 /* Key press / mouse wheel in any-input mode (pure; unit-tested).
    Same exclusions as every trigger: settings, diagnostics, captcha,
    inputs, and the actual link/button itself (native behavior). */
@@ -1767,7 +1753,7 @@ function mfApplyTemplateNone(href) {
 function mfStripSyncParams(href) {
   try {
     const u = new URL(href);
-    for (const k of ['mfInline', 'mfSwipe', 'mfSellMode', 'mfSellCfg', 'mfSellTs', 'mfAutoFlip', 'mfAutoFlipTs', 'mfUltraLight', 'mfUltraLightTs', 'mfSweep', 'mfSweepTs', 'mfTapAny', 'mfTapAnyTs', 'mfShake', 'mfShakeTs', 'mfVoice', 'mfVoiceTs', 'mfAnyInput', 'mfAnyInputTs', 'mfSkipQueue', 'mfSkipTs', 'mfmain', 'mfTaps', 'mfTapSession', 'mfTapSessionTs', 'mfTapReset', 'mfBank']) {
+    for (const k of ['mfInline', 'mfSwipe', 'mfSellMode', 'mfSellCfg', 'mfSellTs', 'mfAutoFlip', 'mfAutoFlipTs', 'mfUltraLight', 'mfUltraLightTs', 'mfSweep', 'mfSweepTs', 'mfTapAny', 'mfTapAnyTs', 'mfShake', 'mfShakeTs', 'mfAnyInput', 'mfAnyInputTs', 'mfSkipQueue', 'mfSkipTs', 'mfmain', 'mfTaps', 'mfTapSession', 'mfTapSessionTs', 'mfTapReset', 'mfBank']) {
       u.searchParams.delete(k);
     }
     return u.toString();
@@ -1814,7 +1800,7 @@ if (typeof module !== 'undefined' && module.exports) {
     MF_SWEEP_PX, MF_SWEEP_COOLDOWN_MS, mfSweepStep,
     mfSweepStart, mfSweepAction, mfResolveEasyInputSync,
     MF_TRIGGER_COOLDOWN_MS, mfTriggerCooldownOk, mfTapGesture,
-    MF_SHAKE_THRESHOLD, mfShakeStep, mfVoiceWordMatch,
+    MF_SHAKE_THRESHOLD, mfShakeStep,
     MF_ANY_INPUT_MOVE_PX, MF_ANY_INPUT_SHAKE_DELTA,
     mfAnyInputThresholds, mfAnyInputEvent,
     MF_CHAIN_MAX, mfEncodeChain, mfDecodeChain, mfEncodeDoneChain,
@@ -1915,17 +1901,13 @@ function main() {
   const shakeSync = mfResolveEasyInputSync(params.get('mfShake'),
     params.get('mfShakeTs'), loadPrefs().shake, loadPrefs().shakeTs);
   const shake = shakeSync.value, shakeTs = shakeSync.ts;
-  const voiceSync = mfResolveEasyInputSync(params.get('mfVoice'),
-    params.get('mfVoiceTs'), loadPrefs().voice, loadPrefs().voiceTs);
-  const voice = voiceSync.value, voiceTs = voiceSync.ts;
   /* Any input triggers: default ON, global, newest wins. Lowers every
-     threshold (2px move, any scroll/key/wheel, small motion, any
-     spoken word); exclusions/locks/350ms cooldown unchanged. */
+     threshold (2px move, any scroll/key/wheel, small motion); exclusions/locks/350ms cooldown unchanged. */
   const anyInputSync = mfResolveEasyInputSync(params.get('mfAnyInput'),
     params.get('mfAnyInputTs'), loadPrefs().anyInput,
     loadPrefs().anyInputTs);
   const anyInput = anyInputSync.value, anyInputTs = anyInputSync.ts;
-  savePrefs({ tapAnywhere, tapAnywhereTs, shake, shakeTs, voice, voiceTs,
+  savePrefs({ tapAnywhere, tapAnywhereTs, shake, shakeTs,
     anyInput, anyInputTs });
   /* Skip queue between puppets: default ON, global, newest wins.
      The sheet sends the next stops in mfChain; finishing a stop
@@ -2076,7 +2058,7 @@ function main() {
   let mfCurrentBar = 'primary';
   let mfLastSweep = 'none yet';
   let mfLastTrigger = 'none yet', mfLastTriggerAt = -Infinity;
-  let mfShakeStatus = 'off', mfVoiceStatus = 'off';
+  let mfShakeStatus = 'off';
   /* Bar lockout: set ONLY once a request has actually been
      dispatched (mfBeginRequestLock around a sent fetch, a fired
      form submit, a clicked page-ajax control) and cleared the
@@ -2259,8 +2241,6 @@ function main() {
       + '&mfTapAnyTs=' + tapAnywhereTs
       + '&mfShake=' + (shake ? '1' : '0')
       + '&mfShakeTs=' + shakeTs
-      + '&mfVoice=' + (voice ? '1' : '0')
-      + '&mfVoiceTs=' + voiceTs
       + '&mfAnyInput=' + (anyInput ? '1' : '0')
       + '&mfAnyInputTs=' + anyInputTs
       + (ultraLight ? '&template=none' : '')
@@ -2528,7 +2508,6 @@ function main() {
       mfSweep: sweep ? '1' : '0', mfSweepTs: String(sweepTs),
       mfTapAny: tapAnywhere ? '1' : '0', mfTapAnyTs: String(tapAnywhereTs),
       mfShake: shake ? '1' : '0', mfShakeTs: String(shakeTs),
-      mfVoice: voice ? '1' : '0', mfVoiceTs: String(voiceTs),
       mfAnyInput: anyInput ? '1' : '0', mfAnyInputTs: String(anyInputTs),
       ...(ultraLight ? { template: 'none' } : {}),
       mfSkipQueue: skipQueue ? '1' : '0', mfSkipTs: String(skipTs),
@@ -2619,7 +2598,7 @@ function main() {
           returnUrl, inlinePacks, swipeDeck,
           sellMode, sellCfg, sellTs: sellModeTs,
           autoFlip, autoFlipTs, ultraLight, ultraLightTs, sweep, sweepTs, tapAnywhere, tapAnywhereTs, shake, shakeTs,
-          voice, voiceTs, anyInput, anyInputTs, skipQueue, skipTs, chain: remaining, doneChain, results,
+          anyInput, anyInputTs, skipQueue, skipTs, chain: remaining, doneChain, results,
           taps: tapState, bank: bankState, tapSession: tapState.session.id,
           tapSessionTs: tapState.session.startedAt,
           tapResetTs: tapState.resetTs,
@@ -2930,47 +2909,6 @@ function main() {
     };
     if (shake && safeLs('mf_shake_armed') === '1') window.mfEnableShake();
     else mfShakeStatus = shake ? 'needs Enable shake tap' : 'off';
-    /* Voice "next/go/yes": SpeechRecognition where available (iOS
-       Safari support is spotty). Audio goes to the browser's own
-       speech service only; we never record/send audio ourselves.
-       Restarts on end while enabled+armed; errors stop it. */
-    let recog = null, voiceWanted = false;
-    const startVoice = () => {
-      const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-      if (!SR) { mfVoiceStatus = 'unsupported on this browser'; return mfVoiceStatus; }
-      if (recog) return mfVoiceStatus;
-      recog = new SR();
-      recog.lang = 'en-US'; recog.continuous = true;
-      recog.interimResults = anyInput; /* any sound, sooner */
-      recog.onresult = (e) => {
-        for (let i = e.resultIndex; i < e.results.length; i++) {
-          if (!e.results[i].isFinal && !anyInput) continue;
-          const word = mfVoiceWordMatch(e.results[i][0].transcript,
-            anyInput);
-          if (word && voice) fireTrigger('voice:' + word);
-        }
-      };
-      recog.onerror = (e) => {
-        mfVoiceStatus = 'error: ' + (e && e.error || 'unknown');
-        if (e && (e.error === 'not-allowed' || e.error === 'service-not-allowed'))
-          voiceWanted = false;
-      };
-      recog.onend = () => {
-        recog = null;
-        if (voiceWanted && voice) setTimeout(startVoice, 300);
-        else mfVoiceStatus = voice ? 'stopped' : 'off';
-      };
-      try { recog.start(); mfVoiceStatus = 'listening'; }
-      catch (e) { mfVoiceStatus = 'error: ' + (e && e.message || e); recog = null; }
-      return mfVoiceStatus;
-    };
-    window.mfEnableVoice = () => {
-      voiceWanted = true;
-      try { localStorage.setItem('mf_voice_armed', '1'); } catch (e) {}
-      return startVoice();
-    };
-    if (voice && safeLs('mf_voice_armed') === '1') window.mfEnableVoice();
-    else mfVoiceStatus = voice ? 'needs Enable voice tap' : 'off';
     /* Any-input extras: key press, mouse wheel, mouse movement, and
        scroll of any amount — same exclusions/locks/cooldown via
        fireTrigger. Scroll only counts right after a human gesture
@@ -3313,7 +3251,6 @@ function main() {
         + '\nlast sweep: ' + mfLastSweep
         + '\neasy inputs: tap-anywhere ' + (tapAnywhere ? 'ON' : 'off')
         + ' shake ' + (shake ? 'ON' : 'off') + ' (' + mfShakeStatus + ')'
-        + ' voice ' + (voice ? 'ON' : 'off') + ' (' + mfVoiceStatus + ')'
         + '\nany-input mode: ' + (anyInput ? 'ON' : 'off')
         + ' (source ' + anyInputSync.source + ', ts ' + anyInputTs + ')'
         + '\nlast trigger: ' + mfLastTrigger
@@ -3389,8 +3326,6 @@ function main() {
       + '&mfTapAnyTs=' + tapAnywhereTs
       + '&mfShake=' + (shake ? '1' : '0')
       + '&mfShakeTs=' + shakeTs
-      + '&mfVoice=' + (voice ? '1' : '0')
-      + '&mfVoiceTs=' + voiceTs
       + '&mfAnyInput=' + (anyInput ? '1' : '0')
       + '&mfAnyInputTs=' + anyInputTs
       + (ultraLight ? '&template=none' : '')
@@ -5266,7 +5201,7 @@ function main() {
   function saveCreds(c) { return mfStoreBoth('mf_creds', c); }
 
   function loadPrefs() {
-    let p = { inlinePacks: true, swipeDeck: true, sellMode: false, sellCfg: null, autoFlip: true, autoFlipTs: 0, ultraLight: false, ultraLightTs: 0, sweep: true, sweepTs: 0, tapAnywhere: true, tapAnywhereTs: 0, shake: true, shakeTs: 0, voice: true, voiceTs: 0, anyInput: true, anyInputTs: 0, skipQueue: true, skipTs: 0 };
+    let p = { inlinePacks: true, swipeDeck: true, sellMode: false, sellCfg: null, autoFlip: true, autoFlipTs: 0, ultraLight: false, ultraLightTs: 0, sweep: true, sweepTs: 0, tapAnywhere: true, tapAnywhereTs: 0, shake: true, shakeTs: 0, anyInput: true, anyInputTs: 0, skipQueue: true, skipTs: 0 };
     const data = mfPickStored(gmGet('mf_prefs'), safeLs('mf_prefs'));
     if (data && typeof data === 'object') p = Object.assign(p, data);
     return p;
@@ -5302,9 +5237,7 @@ function main() {
       '<label class="mf-check"><input type="checkbox" id="mf-set-tapany"> Tap anywhere — tap blank page fires the big bar</label>' +
       '<label class="mf-check"><input type="checkbox" id="mf-set-shake"> Shake to trigger</label>' +
       '<button type="button" id="mf-enable-shake" class="mf-btn">Enable shake (motion permission)</button>' +
-      '<label class="mf-check"><input type="checkbox" id="mf-set-voice"> Voice — say “next” / “go” / “yes”</label>' +
-      '<label class="mf-check"><input type="checkbox" id="mf-set-anyinput"> Any input triggers — smallest motion/key/scroll/word fires (accidental triggers likely)</label>' +
-      '<button type="button" id="mf-enable-voice" class="mf-btn">Enable voice (mic permission)</button>' +
+      '<label class="mf-check"><input type="checkbox" id="mf-set-anyinput"> Any input triggers — smallest motion/key/scroll fires (accidental triggers likely)</label>' +
       '<p class="mf-note" id="mf-easy-status"></p>' +
       '<label class="mf-check"><input type="checkbox" id="mf-set-skipqueue"> Skip queue between puppets — bar goes straight to next</label>' +
       '<p class="mf-note">Same password in sheet + here. Stored on this phone only. ' +
@@ -5326,17 +5259,11 @@ function main() {
     overlay.querySelector('#mf-set-sweep').checked = sweep;
     overlay.querySelector('#mf-set-tapany').checked = tapAnywhere;
     overlay.querySelector('#mf-set-shake').checked = shake;
-    overlay.querySelector('#mf-set-voice').checked = voice;
     overlay.querySelector('#mf-set-anyinput').checked = anyInput;
     const easyStatus = overlay.querySelector('#mf-easy-status');
-    easyStatus.textContent = 'Shake: ' + mfShakeStatus + ' · Voice: ' + mfVoiceStatus;
+    easyStatus.textContent = 'Shake: ' + mfShakeStatus;
     overlay.querySelector('#mf-enable-shake').addEventListener('click', async () => {
-      easyStatus.textContent = 'Shake: ' + await window.mfEnableShake()
-        + ' · Voice: ' + mfVoiceStatus;
-    });
-    overlay.querySelector('#mf-enable-voice').addEventListener('click', () => {
-      easyStatus.textContent = 'Shake: ' + mfShakeStatus
-        + ' · Voice: ' + window.mfEnableVoice();
+      easyStatus.textContent = 'Shake: ' + await window.mfEnableShake();
     });
     overlay.querySelector('#mf-set-skipqueue').checked = skipQueue;
     overlay.querySelector('#mf-set-close').addEventListener('click', () => overlay.remove());
@@ -5354,7 +5281,6 @@ function main() {
         const sweepNext = overlay.querySelector('#mf-set-sweep').checked;
         const tapAnyNext = overlay.querySelector('#mf-set-tapany').checked;
         const shakeNext = overlay.querySelector('#mf-set-shake').checked;
-        const voiceNext = overlay.querySelector('#mf-set-voice').checked;
         const anyInputNext = overlay.querySelector('#mf-set-anyinput').checked;
         const skipNext = overlay.querySelector('#mf-set-skipqueue').checked;
         const okPrefs = savePrefs({ inlinePacks: overlay.querySelector('#mf-set-inline').checked,
@@ -5371,8 +5297,6 @@ function main() {
           tapAnywhereTs: tapAnyNext !== tapAnywhere ? Date.now() : tapAnywhereTs,
           shake: shakeNext,
           shakeTs: shakeNext !== shake ? Date.now() : shakeTs,
-          voice: voiceNext,
-          voiceTs: voiceNext !== voice ? Date.now() : voiceTs,
           anyInput: anyInputNext,
           anyInputTs: anyInputNext !== anyInput ? Date.now() : anyInputTs,
           skipQueue: skipNext,

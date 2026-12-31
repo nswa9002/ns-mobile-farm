@@ -2162,7 +2162,7 @@ console.log('test-queue.js: compact settings assertions passed');
   console.log('test-queue.js: sheet queue sweep assertions passed');
 }
 
-/* ---- easy inputs: tap anywhere / shake / voice (v3.30.0) ---- */
+/* ---- easy inputs: tap anywhere / shake (v3.30.0) ---- */
 {
   for (const M of [U, H]) {
     assert.strictEqual(M.mfTapGesture({x:10,y:10,t:0},{x:14,y:12,t:150}).fire,
@@ -2181,12 +2181,6 @@ console.log('test-queue.js: compact settings assertions passed');
     assert.strictEqual(sh.fire, true, 'shake refires after cooldown');
     assert.strictEqual(M.mfShakeStep(null, {x:null,y:0,z:0}, 0).reason,
       'no-motion', 'missing motion sample ignored');
-    assert.strictEqual(M.mfVoiceWordMatch('Next please'), 'next', 'voice next');
-    assert.strictEqual(M.mfVoiceWordMatch('go'), 'go', 'voice go');
-    assert.strictEqual(M.mfVoiceWordMatch('yes!'), 'yes', 'voice yes');
-    assert.strictEqual(M.mfVoiceWordMatch('going nowhere'), null,
-      'voice whole-word only');
-    assert.strictEqual(M.mfVoiceWordMatch(''), null, 'voice empty ignored');
     assert.strictEqual(M.mfTriggerCooldownOk(1000, 1349), false,
       'shared trigger cooldown blocks');
     assert.strictEqual(M.mfTriggerCooldownOk(1000, 1350), true,
@@ -2208,14 +2202,14 @@ console.log('test-queue.js: compact settings assertions passed');
     false, 'tap anywhere: issue option excluded');
   assert.strictEqual(U.mfSweepStart({tag:'DIV',inCardRow:true},
     {manualPack:true}).allowed, false, 'tap anywhere: manual card excluded');
-  for (const frag of ['mfTapAny=','mfShake=','mfVoice=','mf-set-tapany',
-    'mf-set-shake','mf-set-voice','mf-enable-shake','mf-enable-voice',
-    'mfEnableShake','mfEnableVoice','devicemotion','SpeechRecognition',
+  for (const frag of ['mfTapAny=','mfShake=','mf-set-tapany',
+    'mf-set-shake','mf-enable-shake',
+    'mfEnableShake','devicemotion',
     'last trigger: ','easy inputs: '])
     assert(user.includes(frag), 'userscript easy-input wiring: ' + frag);
-  for (const frag of ['id="tapAnywhere"','id="shake"','id="voice"',
-    'id="enableShake"','id="enableVoice"','mfTapAny=','mfShake=','mfVoice=',
-    'devicemotion','SpeechRecognition','Last trigger: '])
+  for (const frag of ['id="tapAnywhere"','id="shake"',
+    'id="enableShake"','mfTapAny=','mfShake=',
+    'devicemotion','Last trigger: '])
     assert(html.includes(frag), 'sheet easy-input wiring: ' + frag);
   console.log('test-queue.js: easy-input assertions passed');
 }
@@ -2238,9 +2232,9 @@ console.log('test-queue.js: compact settings assertions passed');
       'any-input: same-direction refires after cooldown');
     /* thresholds helper */
     assert.deepStrictEqual(M.mfAnyInputThresholds(true),
-      {movePx:2, shakeDelta:3, voiceAny:true}, 'any-input thresholds on');
+      {movePx:2, shakeDelta:3}, 'any-input thresholds on');
     assert.deepStrictEqual(M.mfAnyInputThresholds(false),
-      {movePx:48, shakeDelta:null, voiceAny:false},
+      {movePx:48, shakeDelta:null},
       'any-input thresholds off = previous');
     /* off mode unchanged: 2px does not fire */
     r = M.mfSweepStep(null,{type:'down',x:0,y:0,t:0});
@@ -2258,17 +2252,6 @@ console.log('test-queue.js: compact settings assertions passed');
     /* off mode: small motion does not fire */
     sh = M.mfShakeStep(null,{x:5,y:0,z:9.8},0);
     assert.strictEqual(sh.fire, false, 'off: small motion below shake threshold');
-    /* voice: any word fires, empty/punctuation does not */
-    assert.strictEqual(M.mfVoiceWordMatch('banana', true), 'banana',
-      'any-input voice: any word fires');
-    assert.strictEqual(M.mfVoiceWordMatch('uh', true), 'uh',
-      'any-input voice: sound token fires');
-    assert.strictEqual(M.mfVoiceWordMatch('...', true), null,
-      'any-input voice: punctuation ignored');
-    assert.strictEqual(M.mfVoiceWordMatch('', true), null,
-      'any-input voice: empty ignored');
-    assert.strictEqual(M.mfVoiceWordMatch('banana'), null,
-      'off: non-command word ignored');
     /* key/wheel with exclusions */
     assert.strictEqual(M.mfAnyInputEvent('key',
       {anyInput:true,key:'a'}).fire, true, 'any-input: key fires');
@@ -2302,6 +2285,10 @@ console.log('test-queue.js: compact settings assertions passed');
     'mfAnyInputEvent','pointer-move',"'keydown'",'lastGestureAt',
     'any-input '])
     assert(html.includes(frag), 'sheet any-input wiring: ' + frag);
+  for (const frag of ['mfVoice','SpeechRecognition','mfEnableVoice',
+    'mf-set-voice','enableVoice','id="voice"'])
+    assert(!user.includes(frag) && !html.includes(frag),
+      'voice/sound trigger removed: ' + frag);
   assert(user.includes('@version      3.31.0'), 'userscript version bumped');
   assert(html.includes('sheet v3.31.0'), 'sheet version bumped');
   console.log('test-queue.js: any-input assertions passed');
