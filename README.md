@@ -340,14 +340,14 @@ pack-processing failures can't take the bar down, a deck URL that
 arrives without a `nation=` segment falls back to the logged-in
 nation, and diagnostics show init errors + URL length.
 
-## v3.37.0 — deck no-load: document-start injection
+## v3.38.0 — revert of v3.37.0 document-start change
 
-The deck page could arrive with no script at all (not even the boot
-bar). The userscript now injects at `document-start` (boot bar as
-soon as a root element exists, main flow at DOMContentLoaded),
-matches www/bare and http/https NationStates hosts with an
-`@include` fallback, runs in the content world (`@inject-into
-content`, `@noframes`), and activates on a `mobilefarm` marker
-anywhere in the href — query, NS path-style segments, or hash —
-with params parsed from all three. GM storage access stays guarded
-so a throwing manager API can't kill startup.
+v3.37.0 (document-start injection, extra @match/@include lines,
+@inject-into content, href-wide activation parsing) stopped the
+script running on any page, so it was reverted wholesale: back to
+the v3.36.0 metadata exactly (single
+`@match https://www.nationstates.net/*`, `@run-at document-end`)
+and immediate boot at document-end, query-string params only.
+v3.36.0's bank-info removal, boot/error bar, and deck
+nation-fallback stay. Re-paste the userscript fresh (delete the old
+entry first if the app cached v3.37 metadata).
