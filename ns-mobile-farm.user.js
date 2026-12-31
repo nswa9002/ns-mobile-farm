@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NS Mobile Farm
 // @namespace    ns-mobile-farm
-// @version      3.33.0
+// @version      3.34.0
 // @description  Touch companion for the Mobile Farm tap-through sheet: ONE huge fixed right-side button (tap, swipe up, or any swipe/scroll motion anywhere on the page) drives everything in inline mode — Next, log in, answer, open pack, back to queue. Pack opening feels like a power-pack app: burst, cards dealt one at a time, highest value first, auto-flipped face-up as shown (toggleable, rarity glow); KEEP or SELL never locked — values read from the card before flipping — sell at the standing bid price only when bid >= MV (bid below MV never sells — gift rules or skip; manual Sell disabled) — the Sell button itself becomes Confirm — + localid, disabled with no MV/bid. Optional inline-sell mode: big bar two-tap sells and one-tap gifts pack cards by per-rarity thresholds (gift when value is over 1.00 by default, legendaries always gift, gift beats sell; bid below MV never sells), results pass back to queue. Captcha ("Paperwork Inspection") pages lock the big bar until you solve the captcha yourself, then the bar becomes Proceed and clicks the page's own Proceed control — never solved or bypassed for you. Bank + card count/deck capacity per puppet tracked automatically after each pack (zero extra taps). Tap stats count every action tap by type per session and overall (sheet panel + diagnostics). The big bar does NOT lock on tap or on page arrival/navigation; it locks only once a request has actually been dispatched (fetch sent, form submit fired, page ajax clicked) and unlocks immediately when that response returns or errors, with a 15s watchdog auto-release if a dispatched request never returns (captcha lock exempt); per-action spent flags prevent double-taps/double submits without a grey lockout. Skip-queue-between-puppets (default on): after a stop finishes the bar goes straight to the next puppet in the chain, Back to queue stays as the small escape; gift is API c=giftcard prepare+execute in one tap, no page form. Only acts on URLs carrying mobilefarm=1. Never auto-clicks a restricted action — every login/answer/open/sell is your gesture (card flips are display-only; auto-flip removes the page's "flipped" class (flipped+ready = back showing; ready alone = face showing) in the DOM, display-only, no clicks or requests).
 // @match        https://www.nationstates.net/*
 // @grant        GM_getValue
@@ -1719,6 +1719,20 @@ function mfShakeStep(state, sample, t, opts) {
   st.lastFireAt = t;
   return { state: st, fire: true, reason: 'shake', mag };
 }
+/* Motion permission (v3.34.0, pure; unit-tested): iOS Safari grants
+   DeviceMotion per session/origin from a user gesture only — no
+   permanent grant for websites. Auto-arm piggybacks the first tap,
+   ONLY while shake is ON; shake OFF never requests permission. */
+function mfMotionArmDecision(st) {
+  st = st || {};
+  if (!st.shakeOn) return { action: 'none', status: 'off' };
+  if (st.armed) return { action: 'none', status: 'listening' };
+  if (!st.supported) return { action: 'none', status: 'unsupported on this browser' };
+  if (!st.needsPermission) return { action: 'listen', status: 'listening' };
+  if (st.promptInFlight) return { action: 'none', status: 'motion: asking…' };
+  if (st.prompted) return { action: 'none', status: 'motion: tap Enable shake to retry' };
+  return { action: 'request', status: 'motion: tap once to arm' };
+}
 /* Key press / mouse wheel in any-input mode (pure; unit-tested).
    Same exclusions as every trigger: settings, diagnostics, captcha,
    inputs, and the actual link/button itself (native behavior). */
@@ -1800,7 +1814,7 @@ if (typeof module !== 'undefined' && module.exports) {
     MF_SWEEP_PX, MF_SWEEP_COOLDOWN_MS, mfSweepStep,
     mfSweepStart, mfSweepAction, mfResolveEasyInputSync,
     MF_TRIGGER_COOLDOWN_MS, mfTriggerCooldownOk, mfTapGesture,
-    MF_SHAKE_THRESHOLD, mfShakeStep,
+    MF_SHAKE_THRESHOLD, mfShakeStep, mfMotionArmDecision,
     MF_ANY_INPUT_MOVE_PX, MF_ANY_INPUT_SHAKE_DELTA,
     mfAnyInputThresholds, mfAnyInputEvent,
     MF_CHAIN_MAX, mfEncodeChain, mfDecodeChain, mfEncodeDoneChain,
@@ -2875,11 +2889,20 @@ function main() {
     document.addEventListener('touchend', touchEnd, { passive: true });
     document.addEventListener('touchcancel', touchEnd, { passive: true });
 
-    /* Shake: DeviceMotion. iOS needs the Enable-shake permission tap
-       (⚙ / sheet Setup); armed flag persists so later pages listen
-       without re-asking. Unsupported/denied = status only. */
-    let shakeSt = null;
+    /* Shake: DeviceMotion (v3.34.0). iOS Safari grants motion per
+       session/origin from a user gesture only — no permanent grant
+       for websites, and a home-screen app is not an option because
+       userscripts don't run there. With shake ON, the first tap
+       after returning to Safari auto re-arms (piggyback; tap still
+       fires the bar). Shake OFF never requests permission. Enable
+       shake in ⚙ remains fallback/retry. */
+    let shakeSt = null, motionArmed = false,
+      motionPromptInFlight = false, motionPrompted = false;
+    const motionNeedsPermission = () =>
+      typeof DeviceMotionEvent !== 'undefined'
+      && typeof DeviceMotionEvent.requestPermission === 'function';
     const onMotion = (e) => {
+      if (!motionArmed) { motionArmed = true; mfShakeStatus = 'listening'; }
       if (!shake) return;
       const a = e.accelerationIncludingGravity || e.acceleration;
       if (!a) return;
@@ -2887,28 +2910,47 @@ function main() {
       shakeSt = r.state;
       if (r.fire) fireTrigger('shake');
     };
-    window.mfEnableShake = async () => {
+    const listenMotion = () => {
+      if (!window.mfShakeListening) {
+        window.addEventListener('devicemotion', onMotion);
+        window.mfShakeListening = true;
+      }
+    };
+    window.mfEnableShake = async (manual) => {
+      const d = mfMotionArmDecision({ shakeOn: shake,
+        supported: typeof DeviceMotionEvent !== 'undefined',
+        needsPermission: motionNeedsPermission(), armed: motionArmed,
+        promptInFlight: motionPromptInFlight,
+        prompted: manual ? false : motionPrompted });
+      mfShakeStatus = d.status;
+      if (d.action === 'listen') {
+        listenMotion(); motionArmed = true;
+        try { localStorage.setItem('mf_shake_armed', '1'); } catch (e) {}
+        mfShakeStatus = 'listening'; return mfShakeStatus;
+      }
+      if (d.action !== 'request') return mfShakeStatus;
+      motionPromptInFlight = true; motionPrompted = true;
       try {
-        if (typeof DeviceMotionEvent === 'undefined') {
-          mfShakeStatus = 'unsupported on this browser'; return mfShakeStatus;
-        }
-        if (typeof DeviceMotionEvent.requestPermission === 'function') {
-          const res = await DeviceMotionEvent.requestPermission();
-          if (res !== 'granted') {
-            mfShakeStatus = 'permission ' + res; return mfShakeStatus;
-          }
+        const res = await DeviceMotionEvent.requestPermission();
+        if (res !== 'granted') {
+          mfShakeStatus = 'permission ' + res; return mfShakeStatus;
         }
         try { localStorage.setItem('mf_shake_armed', '1'); } catch (e) {}
-        if (!window.mfShakeListening) {
-          window.addEventListener('devicemotion', onMotion);
-          window.mfShakeListening = true;
-        }
-        mfShakeStatus = 'listening';
+        listenMotion(); motionArmed = true; mfShakeStatus = 'listening';
       } catch (e) { mfShakeStatus = 'error: ' + (e && e.message || e); }
+      finally { motionPromptInFlight = false; }
       return mfShakeStatus;
     };
-    if (shake && safeLs('mf_shake_armed') === '1') window.mfEnableShake();
-    else mfShakeStatus = shake ? 'needs Enable shake tap' : 'off';
+    ['pointerdown', 'touchstart', 'click', 'keydown'].forEach(ev =>
+      document.addEventListener(ev, () => {
+        if (shake && !motionArmed) window.mfEnableShake(false);
+      }, { capture: true, passive: true }));
+    if (shake) {
+      listenMotion();
+      mfShakeStatus = motionNeedsPermission()
+        ? 'motion: tap once to arm' : 'listening';
+      if (!motionNeedsPermission()) motionArmed = true;
+    } else mfShakeStatus = 'off';
     /* Any-input extras: key press, mouse wheel, mouse movement, and
        scroll of any amount — same exclusions/locks/cooldown via
        fireTrigger. Scroll only counts right after a human gesture
@@ -3234,7 +3276,7 @@ function main() {
           + ' dpr ' + window.devicePixelRatio
           + '\nviewport meta: ' + (meta ? meta.getAttribute('content') : '(missing)');
       } catch (e) { /* diagnostics only */ }
-      const text = 'Mobile Farm v3.33.0\nbranch: ' + mfBranch
+      const text = 'Mobile Farm v3.34.0\nbranch: ' + mfBranch
         + '\npage: ' + location.pathname
         + '\nitem: ' + (itemId || '(none)')
         + '\nreturn: ' + ret
@@ -5263,7 +5305,7 @@ function main() {
     const easyStatus = overlay.querySelector('#mf-easy-status');
     easyStatus.textContent = 'Shake: ' + mfShakeStatus;
     overlay.querySelector('#mf-enable-shake').addEventListener('click', async () => {
-      easyStatus.textContent = 'Shake: ' + await window.mfEnableShake();
+      easyStatus.textContent = 'Shake: ' + await window.mfEnableShake(true);
     });
     overlay.querySelector('#mf-set-skipqueue').checked = skipQueue;
     overlay.querySelector('#mf-set-close').addEventListener('click', () => overlay.remove());

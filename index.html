@@ -8,7 +8,7 @@
      extensions (the Userscripts app) do not run inside standalone
      home-screen web apps. -->
 <title>NS Mobile Farm</title>
-<!-- sheet v3.33.0 (NationStates dark theme) -->
+<!-- sheet v3.34.0 (NationStates dark theme) -->
 <style>
   /* NationStates dark theme: deep navy/charcoal, gold, cream text. Simple and flat. */
   :root{--bg:#0e1626;--card:#16233c;--ink:#f2e9d0;--mut:#b3a888;--navy:#f2e9d0;
@@ -243,7 +243,7 @@ Every issue, pack and login is your own gesture — nothing fires on its own.</d
   <p class="small">Needs a one-time motion permission: tap
   <button type="button" id="enableShake">Enable shake</button>
   <span id="shakeStatus"></span> here and/or in the userscript ⚙ on NationStates
-  (permission is per site). Sent as <code>mfShake</code>; newest change wins. Auto-saves.</p>
+  (iOS grants motion per Safari session — no permanent grant; with shake ON your first tap re-arms it automatically, shake OFF never asks). Sent as <code>mfShake</code>; newest change wins. Auto-saves.</p>
   <label style="display:flex;gap:10px;align-items:center;font-size:16px;color:var(--ink)">
     <input type="checkbox" id="anyInput" checked style="width:26px;height:26px">
     Any input triggers — smallest motion fires the current big bar</label>
@@ -601,6 +601,21 @@ function mfShakeStep(state,sample,t,opts){
     return{state:st,fire:false,reason:'cooldown',mag:mag};
   st.lastFireAt=t;
   return{state:st,fire:true,reason:'shake',mag:mag};
+}
+/* Motion permission (v3.34.0, pure; unit-tested): iOS Safari grants
+   DeviceMotion per session/origin from a user gesture only — there is
+   no permanent grant for websites, so leaving Safari means re-arming.
+   Auto-arm piggybacks the first tap/gesture, ONLY while shake is ON;
+   shake OFF never requests permission. */
+function mfMotionArmDecision(st){
+  st=st||{};
+  if(!st.shakeOn)return{action:'none',status:'off'};
+  if(st.armed)return{action:'none',status:'listening'};
+  if(!st.supported)return{action:'none',status:'unsupported on this browser'};
+  if(!st.needsPermission)return{action:'listen',status:'listening'};
+  if(st.promptInFlight)return{action:'none',status:'motion: asking…'};
+  if(st.prompted)return{action:'none',status:'motion: tap Enable shake to retry'};
+  return{action:'request',status:'motion: tap once to arm'};
 }
 /* Key press / mouse wheel in any-input mode (pure; unit-tested):
    settings/Setup, inputs and the actual control itself excluded. */
@@ -1228,7 +1243,7 @@ if(typeof module!=='undefined'&&module.exports){
     mfSheetSweepStart:mfSheetSweepStart,mfSheetSweepAction:mfSheetSweepAction,
     MF_TRIGGER_COOLDOWN_MS:MF_TRIGGER_COOLDOWN_MS,mfTriggerCooldownOk:mfTriggerCooldownOk,
     mfTapGesture:mfTapGesture,MF_SHAKE_THRESHOLD:MF_SHAKE_THRESHOLD,
-    mfShakeStep:mfShakeStep,
+    mfShakeStep:mfShakeStep,mfMotionArmDecision:mfMotionArmDecision,
     MF_ANY_INPUT_MOVE_PX:MF_ANY_INPUT_MOVE_PX,
     MF_ANY_INPUT_SHAKE_DELTA:MF_ANY_INPUT_SHAKE_DELTA,
     mfAnyInputThresholds:mfAnyInputThresholds,
@@ -1613,7 +1628,9 @@ function setSweepStatus(msg){
   mfLastSweep=msg;
   var el=$('sweepStatus');
   if(el)el.textContent='Last trigger: '+msg
-    +' · any-input '+(anyInputOn()?'ON':'off');
+    +' · any-input '+(anyInputOn()?'ON':'off')
+    +(typeof mfShakeStatus!=='undefined'&&shakeOn()
+      ?' · '+mfShakeStatus:'');
 }
 var mfLastTriggerAt=-Infinity;
 function tapAnyOn(){return setup.tapAnywhere!==false;}
@@ -1874,46 +1891,74 @@ attachSwipe($('primary'),function(){if(primaryAction)primaryAction();});
   },{passive:true});
 })();
 
-/* Shake on the sheet: Enable button (Setup) requests the one-time
-   motion permission; armed flag persists per site. */
-var mfShakeStatus='off',mfShakeListening=false;
+/* Shake on the sheet (v3.34.0): iOS Safari motion permission is
+   per session/origin and needs a user gesture — no permanent grant
+   exists for websites (home-screen app is not an option: userscripts
+   don't run there). So when shake is ON, the first tap/gesture after
+   returning to Safari auto re-arms motion (piggyback, no separate
+   Enable tap); the prompt, if Safari shows one, rides that tap and
+   the tap still fires the bar. Shake OFF never requests permission.
+   Enable shake button remains as fallback/retry. */
+var mfShakeStatus='off',mfShakeListening=false,mfMotionArmed=false,
+  mfMotionPromptInFlight=false,mfMotionPrompted=false;
 function setEasyStatus(){
   if($('shakeStatus'))$('shakeStatus').textContent='('+mfShakeStatus+')';
 }
+function mfMotionNeedsPermission(){
+  return typeof DeviceMotionEvent!=='undefined'
+    &&typeof DeviceMotionEvent.requestPermission==='function';
+}
 var mfShakeSt=null;
 function mfOnMotion(e){
+  /* First real event proves the grant is live this session. */
+  if(!mfMotionArmed){mfMotionArmed=true;mfShakeStatus='listening';setEasyStatus();}
   if(!shakeOn())return;
   var a=e.accelerationIncludingGravity||e.acceleration;
   if(!a)return;
   var r=mfShakeStep(mfShakeSt,a,Date.now(),{anyInput:anyInputOn()});mfShakeSt=r.state;
   if(r.fire&&triggerGate().allowed)fireSheetSweep('shake','motion');
 }
-async function mfEnableShake(){
-  try{
-    if(typeof DeviceMotionEvent==='undefined'){
-      mfShakeStatus='unsupported on this browser';setEasyStatus();return mfShakeStatus;
-    }
-    if(typeof DeviceMotionEvent.requestPermission==='function'){
-      var res=await DeviceMotionEvent.requestPermission();
-      if(res!=='granted'){mfShakeStatus='permission '+res;setEasyStatus();return mfShakeStatus;}
-    }
+function mfListenMotion(){
+  if(!mfShakeListening){window.addEventListener('devicemotion',mfOnMotion);mfShakeListening=true;}
+}
+async function mfEnableShake(manual){
+  var d=mfMotionArmDecision({shakeOn:shakeOn(),
+    supported:typeof DeviceMotionEvent!=='undefined',
+    needsPermission:mfMotionNeedsPermission(),armed:mfMotionArmed,
+    promptInFlight:mfMotionPromptInFlight,
+    prompted:manual?false:mfMotionPrompted});
+  mfShakeStatus=d.status;setEasyStatus();
+  if(d.action==='listen'){mfListenMotion();mfMotionArmed=true;
     try{localStorage.setItem('mf_shake_armed','1');}catch(e){}
-    if(!mfShakeListening){window.addEventListener('devicemotion',mfOnMotion);mfShakeListening=true;}
-    mfShakeStatus='listening';
+    mfShakeStatus='listening';setEasyStatus();return mfShakeStatus;}
+  if(d.action!=='request')return mfShakeStatus;
+  mfMotionPromptInFlight=true;mfMotionPrompted=true;
+  try{
+    var res=await DeviceMotionEvent.requestPermission();
+    if(res!=='granted'){mfShakeStatus='permission '+res;setEasyStatus();
+      return mfShakeStatus;}
+    try{localStorage.setItem('mf_shake_armed','1');}catch(e){}
+    mfListenMotion();mfMotionArmed=true;mfShakeStatus='listening';
   }catch(e){mfShakeStatus='error: '+(e&&e.message||e);}
+  finally{mfMotionPromptInFlight=false;}
   setEasyStatus();return mfShakeStatus;
 }
+/* Auto-arm on first gesture (capture, so it rides the same tap that
+   fires the bar; never blocks or swallows it). Only while shake ON. */
+['pointerdown','touchstart','click','keydown'].forEach(function(ev){
+  document.addEventListener(ev,function(){
+    if(shakeOn()&&!mfMotionArmed)mfEnableShake(false);
+  },{capture:true,passive:true});
+});
 try{
-  if(shakeOn()&&localStorage.getItem('mf_shake_armed')==='1'){
-    /* Already granted once: listen directly. requestPermission needs
-       a user gesture, so calling it on load (old code) could reject
-       and shake never armed on the queue page. */
-    if(!mfShakeListening){window.addEventListener('devicemotion',mfOnMotion);mfShakeListening=true;}
-    mfShakeStatus='listening';
-  }else mfShakeStatus=shakeOn()?'needs Enable shake tap':'off';
+  if(shakeOn()){
+    mfListenMotion(); /* if grant survived, events flow + mark armed */
+    mfShakeStatus=mfMotionNeedsPermission()
+      ?'motion: tap once to arm':'listening';
+    if(!mfMotionNeedsPermission())mfMotionArmed=true;
+  }else mfShakeStatus='off';
 }catch(e){}
 setEasyStatus();
-
 
 
 function render(){
@@ -2094,7 +2139,7 @@ $('shake').addEventListener('change',function(){readSetup();
   log('Shake to trigger '+(setup.shake?'ON':'OFF')+' — saved for all puppets.');});
 $('anyInput').addEventListener('change',function(){readSetup();
   log('Any input triggers '+(setup.anyInput?'ON':'OFF')+' — saved for all puppets.');});
-$('enableShake').onclick=function(){readSetup();mfEnableShake();};
+$('enableShake').onclick=function(){readSetup();mfEnableShake(true);};
 $('skipQueue').addEventListener('change',function(){readSetup();
   log('Skip queue between puppets '+(setup.skipQueue?'ON':'OFF')+' — saved.');render();});
 $('sellCfgBox').addEventListener('change',function(){readSetup();
