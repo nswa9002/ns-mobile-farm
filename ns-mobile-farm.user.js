@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         NS Mobile Farm
 // @namespace    ns-mobile-farm
-// @version      3.26.0
-// @description  Touch companion for the Mobile Farm tap-through sheet: ONE huge fixed right-side button (tap or swipe up) drives everything in inline mode — Next, log in, answer, open pack, back to queue. Pack opening feels like a power-pack app: burst, cards dealt one at a time, highest value first, auto-flipped face-up as shown (toggleable, rarity glow); KEEP or SELL never locked — values read from the card before flipping — sell at the standing bid price only when bid >= MV (bid below MV never sells — gift rules or skip; manual Sell disabled) — the Sell button itself becomes Confirm — + localid, disabled with no MV/bid. Optional inline-sell mode: big bar two-tap sells and one-tap gifts pack cards by per-rarity thresholds (gift when value is over 1.00 by default, legendaries always gift, gift beats sell; bid below MV never sells), results pass back to queue. Captcha ("Paperwork Inspection") pages lock the big bar until you solve the captcha yourself, then the bar becomes Proceed and clicks the page's own Proceed control — never solved or bypassed for you. Bank + card count/deck capacity per puppet tracked automatically after each pack (zero extra taps). Tap stats count every action tap by type per session and overall (sheet panel + diagnostics). The big bar does NOT lock on tap or on page arrival/navigation; it locks only once a request has actually been dispatched (fetch sent, form submit fired, page ajax clicked) and unlocks immediately when that response returns or errors, with a 15s watchdog auto-release if a dispatched request never returns (captcha lock exempt); per-action spent flags prevent double-taps/double submits without a grey lockout. Skip-queue-between-puppets (default on): after a stop finishes the bar goes straight to the next puppet in the chain, Back to queue stays as the small escape; gift is API c=giftcard prepare+execute in one tap, no page form. Only acts on URLs carrying mobilefarm=1. Never auto-clicks a restricted action — every login/answer/open/sell is your gesture (card flips are display-only; auto-flip removes the page's "flipped" class (flipped+ready = back showing; ready alone = face showing) in the DOM, display-only, no clicks or requests).
+// @version      3.27.0
+// @description  Touch companion for the Mobile Farm tap-through sheet: ONE huge fixed right-side button (tap, swipe up, or short finger sweep anywhere on the page) drives everything in inline mode — Next, log in, answer, open pack, back to queue. Pack opening feels like a power-pack app: burst, cards dealt one at a time, highest value first, auto-flipped face-up as shown (toggleable, rarity glow); KEEP or SELL never locked — values read from the card before flipping — sell at the standing bid price only when bid >= MV (bid below MV never sells — gift rules or skip; manual Sell disabled) — the Sell button itself becomes Confirm — + localid, disabled with no MV/bid. Optional inline-sell mode: big bar two-tap sells and one-tap gifts pack cards by per-rarity thresholds (gift when value is over 1.00 by default, legendaries always gift, gift beats sell; bid below MV never sells), results pass back to queue. Captcha ("Paperwork Inspection") pages lock the big bar until you solve the captcha yourself, then the bar becomes Proceed and clicks the page's own Proceed control — never solved or bypassed for you. Bank + card count/deck capacity per puppet tracked automatically after each pack (zero extra taps). Tap stats count every action tap by type per session and overall (sheet panel + diagnostics). The big bar does NOT lock on tap or on page arrival/navigation; it locks only once a request has actually been dispatched (fetch sent, form submit fired, page ajax clicked) and unlocks immediately when that response returns or errors, with a 15s watchdog auto-release if a dispatched request never returns (captcha lock exempt); per-action spent flags prevent double-taps/double submits without a grey lockout. Skip-queue-between-puppets (default on): after a stop finishes the bar goes straight to the next puppet in the chain, Back to queue stays as the small escape; gift is API c=giftcard prepare+execute in one tap, no page form. Only acts on URLs carrying mobilefarm=1. Never auto-clicks a restricted action — every login/answer/open/sell is your gesture (card flips are display-only; auto-flip removes the page's "flipped" class (flipped+ready = back showing; ready alone = face showing) in the DOM, display-only, no clicks or requests).
 // @match        https://www.nationstates.net/*
 // @grant        GM_getValue
 // @grant        GM_setValue
@@ -1408,6 +1408,8 @@ function mfBuildChainItemUrl(item, opts) {
     + '&mfAutoFlipTs=' + (o.autoFlipTs || 0)
     + '&mfUltraLight=' + (o.ultraLight ? '1' : '0')
     + '&mfUltraLightTs=' + (o.ultraLightTs || 0)
+    + '&mfSweep=' + (o.sweep === false ? '0' : '1')
+    + '&mfSweepTs=' + (o.sweepTs || 0)
     + (o.ultraLight ? '&template=none' : '')
     + '&mfSkipQueue=' + (o.skipQueue === false ? '0' : '1')
     + '&mfSkipTs=' + (o.skipTs || 0)
@@ -1530,6 +1532,56 @@ function mfResolveUltraLightSync(param, paramTs, stored, storedTs) {
     return { ultraLight: mfResolveInlinePref(param, null), ts: pTs, source: 'sheet' };
   return { ultraLight: stored === true, ts: sTs, source: 'stored' };
 }
+/* Sweep-to-trigger: same global newest-wins sync, default ON.
+   Sheet mfSweep + mfSweepTs vs a ⚙ save's sweepTs. */
+function mfResolveSweepSync(param, paramTs, stored, storedTs) {
+  const pTs = Number(paramTs) || 0, sTs = Number(storedTs) || 0;
+  const valid = ['0','1','true','false'].includes(param);
+  if (valid && pTs >= sTs)
+    return { sweep: mfResolveInlinePref(param, null), ts: pTs, source: 'sheet' };
+  return { sweep: stored !== false, ts: sTs, source: 'stored' };
+}
+/* Sweep gesture state machine (pure; unit-tested). Finger down,
+   then a SHORT FAST sweep (>=56px, >=0.12px/ms) in any direction
+   fires once — same as tapping the big bar. Without lifting,
+   sweeping back the opposite way fires again (alternating
+   direction required within one touch), with a 350ms cooldown
+   between fires. Slow movement is scroll intent: the segment
+   anchor just follows the finger and never fires. Lifting resets
+   direction, so the next touch may sweep any way. */
+const MF_SWEEP_PX = 56, MF_SWEEP_MIN_SPEED = 0.12, MF_SWEEP_COOLDOWN_MS = 350;
+function mfSweepStep(state, ev) {
+  const st = Object.assign({ active: false, x: 0, y: 0, t: 0,
+    dirX: 0, dirY: 0, lastFireAt: -Infinity }, state || {});
+  if (!ev) return { state: st, fire: false };
+  if (ev.type === 'down') {
+    return { state: { active: true, x: ev.x, y: ev.y, t: ev.t,
+      dirX: 0, dirY: 0, lastFireAt: st.lastFireAt }, fire: false };
+  }
+  if (ev.type === 'up' || ev.type === 'cancel') {
+    st.active = false; st.dirX = 0; st.dirY = 0;
+    return { state: st, fire: false };
+  }
+  if (ev.type !== 'move' || !st.active) return { state: st, fire: false };
+  const dx = ev.x - st.x, dy = ev.y - st.y;
+  const dist = Math.hypot(dx, dy), ms = Math.max(1, ev.t - st.t);
+  if (dist < MF_SWEEP_PX) return { state: st, fire: false };
+  const fast = dist / ms >= MF_SWEEP_MIN_SPEED;
+  const dirX = dx / dist, dirY = dy / dist;
+  const alternating = !(st.dirX || st.dirY)
+    || (dirX * st.dirX + dirY * st.dirY) < 0;
+  const cooled = ev.t - st.lastFireAt >= MF_SWEEP_COOLDOWN_MS;
+  /* Re-anchor either way: fired, wrong direction, or slow scroll —
+     the next segment is measured from here. */
+  st.x = ev.x; st.y = ev.y; st.t = ev.t;
+  if (fast && alternating && cooled) {
+    st.dirX = dirX; st.dirY = dirY; st.lastFireAt = ev.t;
+    return { state: st, fire: true };
+  }
+  if (fast && !alternating) { /* keep sweeping same way: no refire */ }
+  else if (!fast) { st.dirX = 0; st.dirY = 0; /* scroll: forget dir */ }
+  return { state: st, fire: false };
+}
 /* Append template=none (bare NationStates template) to a URL, once.
    Path-style template-overall=none is added by link builders; this
    query form rides links/forms/fetches we construct or carry. */
@@ -1546,7 +1598,7 @@ function mfApplyTemplateNone(href) {
 function mfStripSyncParams(href) {
   try {
     const u = new URL(href);
-    for (const k of ['mfInline', 'mfSwipe', 'mfSellMode', 'mfSellCfg', 'mfSellTs', 'mfAutoFlip', 'mfAutoFlipTs', 'mfUltraLight', 'mfUltraLightTs', 'mfSkipQueue', 'mfSkipTs', 'mfmain', 'mfTaps', 'mfTapSession', 'mfTapSessionTs', 'mfTapReset', 'mfBank']) {
+    for (const k of ['mfInline', 'mfSwipe', 'mfSellMode', 'mfSellCfg', 'mfSellTs', 'mfAutoFlip', 'mfAutoFlipTs', 'mfUltraLight', 'mfUltraLightTs', 'mfSweep', 'mfSweepTs', 'mfSkipQueue', 'mfSkipTs', 'mfmain', 'mfTaps', 'mfTapSession', 'mfTapSessionTs', 'mfTapReset', 'mfBank']) {
       u.searchParams.delete(k);
     }
     return u.toString();
@@ -1589,7 +1641,8 @@ if (typeof module !== 'undefined' && module.exports) {
     mfInlineSellDecision, mfEncodeResults, mfDecodeResults,
     mfBuildReturnUrl, mfShouldActivate, MF_ACTIVE_WINDOW_MS,
     mfWrapStored, mfUnwrapStored, mfPickStored, mfStripSyncParams, mfResolveSellSync, mfResolveAutoFlipSync,
-    mfResolveUltraLightSync, mfApplyTemplateNone,
+    mfResolveUltraLightSync, mfResolveSweepSync, mfApplyTemplateNone,
+    MF_SWEEP_PX, MF_SWEEP_COOLDOWN_MS, mfSweepStep,
     MF_CHAIN_MAX, mfEncodeChain, mfDecodeChain, mfEncodeDoneChain,
     mfDecodeDoneChain, mfNextStopLabel, mfBuildChainItemUrl, mfResolveSkipSync,
     MF_TAP_ACTIONS, MF_TAP_LABELS, MF_TAP_IDLE_MS, mfNormalizeTapStats,
@@ -1675,6 +1728,13 @@ function main() {
   const ultraLight = ultraSync.ultraLight;
   const ultraLightTs = ultraSync.ts;
   savePrefs({ ultraLight, ultraLightTs });
+  /* Sweep-to-trigger: default ON, global, newest wins. Short fast
+     finger sweeps anywhere (non-interactive) fire the big bar. */
+  const sweepSync = mfResolveSweepSync(params.get('mfSweep'),
+    params.get('mfSweepTs'), loadPrefs().sweep, loadPrefs().sweepTs);
+  const sweep = sweepSync.sweep;
+  const sweepTs = sweepSync.ts;
+  savePrefs({ sweep, sweepTs });
   /* Skip queue between puppets: default ON, global, newest wins.
      The sheet sends the next stops in mfChain; finishing a stop
      makes the bar go straight to the next puppet (navigation only). */
@@ -1814,6 +1874,7 @@ function main() {
   const justOpenedPack = openPending || /open_loot_box/.test(location.href);
 
   injectStyles();
+  installSweepTrigger();
   disableOtherSubmitsLater();
 
   /* Fixed thumb buttons are single persistent elements whose label/action
@@ -1992,6 +2053,8 @@ function main() {
       + '&mfAutoFlipTs=' + autoFlipTs
       + '&mfUltraLight=' + (ultraLight ? '1' : '0')
       + '&mfUltraLightTs=' + ultraLightTs
+      + '&mfSweep=' + (sweep ? '1' : '0')
+      + '&mfSweepTs=' + sweepTs
       + (ultraLight ? '&template=none' : '')
       + '&mfSkipQueue=' + (skipQueue ? '1' : '0')
       + '&mfSkipTs=' + skipTs
@@ -2254,6 +2317,7 @@ function main() {
       mfSellCfg: mfEncodeSellCfg(sellCfg), mfSellTs: String(sellModeTs),
       mfAutoFlip: autoFlip ? '1' : '0', mfAutoFlipTs: String(autoFlipTs),
       mfUltraLight: ultraLight ? '1' : '0', mfUltraLightTs: String(ultraLightTs),
+      mfSweep: sweep ? '1' : '0', mfSweepTs: String(sweepTs),
       ...(ultraLight ? { template: 'none' } : {}),
       mfSkipQueue: skipQueue ? '1' : '0', mfSkipTs: String(skipTs),
       mfTapSession: tapState.session.id || '',
@@ -2342,7 +2406,7 @@ function main() {
           main: mainNation || loadCreds().main || '',
           returnUrl, inlinePacks, swipeDeck,
           sellMode, sellCfg, sellTs: sellModeTs,
-          autoFlip, autoFlipTs, ultraLight, ultraLightTs,
+          autoFlip, autoFlipTs, ultraLight, ultraLightTs, sweep, sweepTs,
           skipQueue, skipTs, chain: remaining, doneChain, results,
           taps: tapState, bank: bankState, tapSession: tapState.session.id,
           tapSessionTs: tapState.session.startedAt,
@@ -2421,6 +2485,82 @@ function main() {
          handleClick=false) locks in its submit handler. */
       if (handleClick) fire();
     });
+  }
+  /* Sweep-to-trigger: finger down on a non-interactive part of the
+     page + short fast sweep fires the big bar (same action as a
+     tap). Back-and-forth without lifting repeats it (alternating
+     direction, 350ms cooldown — mfSweepStep). Excluded starts:
+     captcha, settings/diagnostics, inputs, links/buttons/forms
+     (issue options included), our own UI, and the card itself
+     (tap-to-flip / card swipe keep that surface). Slow movement
+     is scroll and never fires; preventDefault only once a fast
+     sweep is recognized. Locked bar (request in flight / captcha
+     unsolved) and spent flags are respected exactly as for taps:
+     a sweep is one user gesture firing one action, nothing more. */
+  function installSweepTrigger() {
+    if (!sweep || installSweepTrigger.done) return;
+    installSweepTrigger.done = true;
+    let st = null, pointerId = null, startX = 0, startY = 0, startT = 0;
+    const excluded = (t) => !t || !t.closest || !!t.closest(
+      'a,button,input,textarea,select,label,form,iframe,'
+      + '.h-captcha,.g-recaptcha,[data-sitekey],'
+      + '#mf-settings,#mf-diag-panel,#mf-diag,#mf-gear,#mf-escape,'
+      + '#mf-primary,#mf-pack,.deckcard-container');
+    const fireSweep = () => {
+      if (mfBarLocked || document.getElementById('mf-settings')) return;
+      let btn = null;
+      if (mfLoginSubmit && document.contains(mfLoginSubmit)
+          && !mfLoginSubmit.disabled) {
+        btn = mfLoginSubmit;
+        const form = mfLoginSubmit.closest('form');
+        if (form && form.requestSubmit) form.requestSubmit(mfLoginSubmit);
+        else mfLoginSubmit.click();
+      } else if (packBtn && packFn && packBtn.style.display !== 'none'
+          && !packBtn.disabled) {
+        btn = packBtn; packFn();
+      } else if (primaryBtn && primaryFn && primaryActionable
+          && !primaryBtn.disabled) {
+        btn = primaryBtn; primaryFn();
+      }
+      if (btn) {
+        btn.classList.add('mf-sweep-flash');
+        setTimeout(() => btn.classList.remove('mf-sweep-flash'), 260);
+        if (!ultraLight && navigator.vibrate) navigator.vibrate(10);
+      }
+    };
+    document.addEventListener('pointerdown', (e) => {
+      if (pointerId !== null || e.pointerType === 'mouse') return;
+      if (excluded(e.target)) return;
+      pointerId = e.pointerId; startX = e.clientX; startY = e.clientY;
+      startT = Date.now();
+      st = mfSweepStep(st, { type: 'down', x: e.clientX, y: e.clientY,
+        t: startT }).state;
+    }, { passive: true });
+    document.addEventListener('pointermove', (e) => {
+      if (pointerId === null || e.pointerId !== pointerId || !st) return;
+      const now = Date.now();
+      const moved = Math.hypot(e.clientX - startX, e.clientY - startY);
+      /* Fast early movement = sweep intent: stop the page scrolling
+         under the finger. Slow = scroll; leave it alone. */
+      if (moved > 18 && moved / Math.max(1, now - startT) >= MF_SWEEP_MIN_SPEED
+          && e.cancelable) e.preventDefault();
+      const r = mfSweepStep(st, { type: 'move', x: e.clientX,
+        y: e.clientY, t: now });
+      st = r.state;
+      if (r.fire) {
+        if (e.cancelable) e.preventDefault();
+        startX = e.clientX; startY = e.clientY; startT = now;
+        fireSweep();
+      }
+    }, { passive: false });
+    const end = (e) => {
+      if (pointerId === null || e.pointerId !== pointerId) return;
+      pointerId = null;
+      st = mfSweepStep(st, { type: 'up', x: e.clientX, y: e.clientY,
+        t: Date.now() }).state;
+    };
+    document.addEventListener('pointerup', end, { passive: true });
+    document.addEventListener('pointercancel', end, { passive: true });
   }
   function mfClearLockWatchdog() {
     if (mfLockTimer) { clearTimeout(mfLockTimer); mfLockTimer = null; }
@@ -2673,7 +2813,7 @@ function main() {
           + ' dpr ' + window.devicePixelRatio
           + '\nviewport meta: ' + (meta ? meta.getAttribute('content') : '(missing)');
       } catch (e) { /* diagnostics only */ }
-      const text = 'Mobile Farm v3.26.0\nbranch: ' + mfBranch
+      const text = 'Mobile Farm v3.27.0\nbranch: ' + mfBranch
         + '\npage: ' + location.pathname
         + '\nitem: ' + (itemId || '(none)')
         + '\nreturn: ' + ret
@@ -2685,6 +2825,8 @@ function main() {
         + ' (source ' + autoFlipSync.source + ', ts ' + autoFlipTs + ')'
         + '\nultra-light: ' + (ultraLight ? 'ON' : 'off')
         + ' (source ' + ultraSync.source + ', ts ' + ultraLightTs + ')'
+        + '\nsweep-to-trigger: ' + (sweep ? 'ON' : 'off')
+        + ' (source ' + sweepSync.source + ', ts ' + sweepTs + ')'
         + '\nskip queue: ' + (skipQueue ? 'ON' : 'off')
         + ' (source ' + skipSync.source + ', ts ' + skipTs + ')'
         + ' chain ' + mfChainItems.length + ' done-chain '
@@ -2750,6 +2892,8 @@ function main() {
       + '&mfAutoFlipTs=' + autoFlipTs
       + '&mfUltraLight=' + (ultraLight ? '1' : '0')
       + '&mfUltraLightTs=' + ultraLightTs
+      + '&mfSweep=' + (sweep ? '1' : '0')
+      + '&mfSweepTs=' + sweepTs
       + (ultraLight ? '&template=none' : '')
       + '&mfSkipQueue=' + (skipQueue ? '1' : '0')
       + '&mfSkipTs=' + skipTs
@@ -4621,7 +4765,7 @@ function main() {
   function saveCreds(c) { return mfStoreBoth('mf_creds', c); }
 
   function loadPrefs() {
-    let p = { inlinePacks: true, swipeDeck: true, sellMode: false, sellCfg: null, autoFlip: true, autoFlipTs: 0, ultraLight: false, ultraLightTs: 0, skipQueue: true, skipTs: 0 };
+    let p = { inlinePacks: true, swipeDeck: true, sellMode: false, sellCfg: null, autoFlip: true, autoFlipTs: 0, ultraLight: false, ultraLightTs: 0, sweep: true, sweepTs: 0, skipQueue: true, skipTs: 0 };
     const data = mfPickStored(gmGet('mf_prefs'), safeLs('mf_prefs'));
     if (data && typeof data === 'object') p = Object.assign(p, data);
     return p;
@@ -4653,6 +4797,7 @@ function main() {
       '<label class="mf-check"><input type="checkbox" id="mf-set-sellmode"> Inline sell mode — all puppets (big bar sells/gifts)</label>' +
       '<label class="mf-check"><input type="checkbox" id="mf-set-autoflip"> Auto-flip cards as shown — all puppets</label>' +
       '<label class="mf-check"><input type="checkbox" id="mf-set-ultralight"> Template none / ultra-light — all puppets (no images)</label>' +
+      '<label class="mf-check"><input type="checkbox" id="mf-set-sweep"> Sweep to trigger — short finger sweep fires the big bar</label>' +
       '<label class="mf-check"><input type="checkbox" id="mf-set-skipqueue"> Skip queue between puppets — bar goes straight to next</label>' +
       '<p class="mf-note">Same password in sheet + here. Stored on this phone only. ' +
       'Thresholds: sheet Setup. Priority: inline-sell &gt; inline process &gt; open-and-move-on.</p>' +
@@ -4670,6 +4815,7 @@ function main() {
     overlay.querySelector('#mf-set-sellmode').checked = sellMode;
     overlay.querySelector('#mf-set-autoflip').checked = autoFlip;
     overlay.querySelector('#mf-set-ultralight').checked = ultraLight;
+    overlay.querySelector('#mf-set-sweep').checked = sweep;
     overlay.querySelector('#mf-set-skipqueue').checked = skipQueue;
     overlay.querySelector('#mf-set-close').addEventListener('click', () => overlay.remove());
     overlay.querySelector('#mf-set-x').addEventListener('click', () => overlay.remove());
@@ -4683,6 +4829,7 @@ function main() {
         });
         const autoFlipNext = overlay.querySelector('#mf-set-autoflip').checked;
         const ultraNext = overlay.querySelector('#mf-set-ultralight').checked;
+        const sweepNext = overlay.querySelector('#mf-set-sweep').checked;
         const skipNext = overlay.querySelector('#mf-set-skipqueue').checked;
         const okPrefs = savePrefs({ inlinePacks: overlay.querySelector('#mf-set-inline').checked,
           swipeDeck: overlay.querySelector('#mf-set-swipe').checked,
@@ -4692,6 +4839,8 @@ function main() {
           autoFlipTs: autoFlipNext !== autoFlip ? Date.now() : autoFlipTs,
           ultraLight: ultraNext,
           ultraLightTs: ultraNext !== ultraLight ? Date.now() : ultraLightTs,
+          sweep: sweepNext,
+          sweepTs: sweepNext !== sweep ? Date.now() : sweepTs,
           skipQueue: skipNext,
           skipTs: skipNext !== skipQueue ? Date.now() : skipTs });
         const okCreds = saveCreds({
@@ -4769,10 +4918,11 @@ function main() {
       #mf-pack{bottom:calc(144px + env(safe-area-inset-bottom))!important;
         background:#c9a227;color:#1a1405}
       .mf-inlinesell-tag{display:block;font-size:14px;font-weight:700;opacity:.85;margin-top:2px}
-      #mf-primary::after,#mf-pack::after{content:"tap or swipe ↑";display:block;margin-top:4px;
+      #mf-primary::after,#mf-pack::after{content:"tap, swipe ↑, or sweep anywhere";display:block;margin-top:4px;
         font-size:15px;font-weight:600;opacity:.75}
       #mf-primary:active,#mf-pack:active{filter:brightness(1.25)}
       #mf-primary.mf-swiping,#mf-pack.mf-swiping{filter:brightness(1.3)}
+      #mf-primary.mf-sweep-flash,#mf-pack.mf-sweep-flash{filter:brightness(1.6);box-shadow:0 0 0 4px #e3c565,0 2px 10px rgba(0,0,0,.5)}
       #mf-primary.mf-back{background:#2e4470;color:#f2e9d0}
       #mf-primary.mf-go{background:#24365e;color:#f2e9d0}
       #mf-primary.mf-packgold{background:#c9a227;color:#1a1405}

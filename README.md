@@ -64,6 +64,18 @@ swipe up on it.
    puppets** (default on) is the same kind of global setting: queue
    links carry the next few stops, so finishing a stop makes the bar
    go straight to the next puppet instead of back to the sheet.
+   **Sweep to trigger** (default on) is the same kind of global
+   setting: put your finger down anywhere non-interactive on a
+   NationStates page and make a short fast sweep (≥56px, any
+   direction) — it fires the big bar exactly like tapping it, with a
+   flash on the bar. Sweep back the other way without lifting to
+   fire again (alternating direction, 350ms cooldown), so a gentle
+   back-and-forth walks the whole flow without tapping. Slow
+   movement still scrolls and never fires. Sweeps starting on the
+   captcha, settings, links/buttons/inputs (issue options included)
+   or the card itself are ignored, and a locked bar (request in
+   flight, captcha unsolved) ignores sweeps just like taps. Tap and
+   swipe-up on the bar still work.
 4. Set your own main nation before sharing/forking: requests identify
    the tool as `MobileFarm__usedBy_<main nation>` with a `userclick`
    timestamp, per the NationStates script rules. If you redistribute a

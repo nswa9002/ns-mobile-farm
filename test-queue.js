@@ -159,7 +159,7 @@ assert.strictEqual(H.isSwipeUp(80, -50, 300), false, 'sideways drag is not a swi
 assert.strictEqual(H.isSwipeUp(0, 60, 300), false, 'swipe down does not fire');
 assert.strictEqual(H.isSwipeUp(0, -80, 2000), false, 'slow drag does not fire');
 for (const frag of ['attachSwipe', 'MF_SWIPE_MIN_PX = 48', 'suppressClickUntil',
-  'tap or swipe']) {
+  'swipe']) {
   assert(html.includes(frag) || html.includes(frag.replace(' = ', '=')), 'sheet swipe: ' + frag);
   assert(user.includes(frag), 'userscript swipe: ' + frag);
 }
@@ -383,7 +383,7 @@ for (const frag of ['initPackProcessing', 'mfFaceDownControl', 'mf-pack-panel',
   'mfAssembleSellFields', 'Junk', 'Sell @ ']) {
   assert(user.includes(frag), 'pack processing wiring: ' + frag);
 }
-assert(user.includes('@version      3.26.0'), 'userscript version bumped');
+assert(user.includes('@version      3.27.0'), 'userscript version bumped');
 
 /* bid badge labeling: NO automatic auction fetches (10/min rule).
    .deckcard-card-buyers is the pack-reveal badge community scripts read. */
@@ -483,7 +483,7 @@ console.log('test-queue.js: bid-badge assertions passed');
 console.log('test-queue.js: pack-processing assertions passed');
 
 /* ---- inline pack opening: toggle + literal real-button click ---- */
-assert(user.includes('@version      3.26.0'), 'userscript version bumped');
+assert(user.includes('@version      3.27.0'), 'userscript version bumped');
 /* no fetch-based opening left: no constructed open URL, no form copying,
    no retry ladder */
 for (const gone of ['mfInlineOpenUrl', 'mfPlainDeckUrl', 'mfExtractOpenPackAction',
@@ -1602,8 +1602,8 @@ console.log('test-queue.js: compact settings assertions passed');
 /* ---- tap stats session + overall (v3.20.0) ---- */
 {
   const U10 = require(path.join(__dirname, 'ns-mobile-farm.user.js'));
-  assert(user.includes('@version      3.26.0'), 'userscript version bumped');
-  assert(html.includes('sheet v3.26.0'), 'sheet version bumped');
+  assert(user.includes('@version      3.27.0'), 'userscript version bumped');
+  assert(html.includes('sheet v3.27.0'), 'sheet version bumped');
   assert.deepStrictEqual(H.MF_TAP_ACTIONS, U10.MF_TAP_ACTIONS);
   assert.deepStrictEqual(H.MF_TAP_ACTIONS,
     ['login','answer','openPack','sellFetch','sellConfirm','gift','junk',
@@ -1816,7 +1816,7 @@ console.log('test-queue.js: compact settings assertions passed');
 /* ---- dark mode + minimal pack view (v3.26.0) ---- */
 {
   for (const frag of ['--bg:#0e1626','--card:#16233c','--ink:#f2e9d0','--gold-soft:#c9a227',
-    'color-scheme:dark',"font-family:Georgia,'Times New Roman',serif",'sheet v3.26.0'])
+    'color-scheme:dark',"font-family:Georgia,'Times New Roman',serif",'sheet v3.27.0'])
     assert(html.includes(frag), 'sheet dark theme: ' + frag);
   for (const frag of ['background:#24365e;color:#f2e9d0','border:2px solid #c9a227!important',
     "font-family:Georgia,'Times New Roman',serif",'height:120px!important',
@@ -1913,8 +1913,8 @@ console.log('test-queue.js: compact settings assertions passed');
   for (const frag of ['bankStatsQueue', 'bankStatsSetup', 'mfBankTotals',
     "q.get('mfBank')", 'bank:bankStats', 'Bank + deck capacity'])
     assert(html.includes(frag), 'sheet bank wiring: ' + frag);
-  assert(user.includes('@version      3.26.0'), 'userscript version bumped');
-  assert(html.includes('sheet v3.26.0'), 'sheet version bumped');
+  assert(user.includes('@version      3.27.0'), 'userscript version bumped');
+  assert(html.includes('sheet v3.27.0'), 'sheet version bumped');
   console.log('test-queue.js: bank + deck capacity assertions passed');
 }
 
@@ -1937,4 +1937,53 @@ console.log('test-queue.js: compact settings assertions passed');
   assert(!html.includes("btn.style.transform='translateY('"),
     'swipe does not move sheet bar');
   console.log('test-queue.js: v3.26 revert + fixed-bar assertions passed');
+}
+
+/* ---- sweep-to-trigger (v3.27.0) ---- */
+{
+  const down = (x,y,t,st) => U.mfSweepStep(st,{type:'down',x,y,t});
+  const move = (x,y,t,st) => U.mfSweepStep(st,{type:'move',x,y,t});
+  const up = (x,y,t,st) => U.mfSweepStep(st,{type:'up',x,y,t});
+  /* short fast sweep fires */
+  let r = down(100,100,0); r = move(170,100,200,r.state);
+  assert.strictEqual(r.fire, true, 'fast 70px sweep fires');
+  /* same direction again without lifting: no refire */
+  r = move(240,100,700,r.state);
+  assert.strictEqual(r.fire, false, 'same-direction sweep does not refire');
+  /* sweep back after cooldown fires again */
+  r = move(170,100,1100,r.state);
+  assert.strictEqual(r.fire, true, 'alternating sweep refires');
+  /* cooldown blocks an instant reversal */
+  r = move(240,100,1200,r.state);
+  assert.strictEqual(r.fire, false, 'cooldown blocks instant reversal');
+  r = move(310,100,1600,r.state);
+  assert.strictEqual(r.fire, true, 'reversal after cooldown fires');
+  /* slow movement = scroll, never fires */
+  r = down(100,100,0); r = move(200,100,2000,r.state);
+  assert.strictEqual(r.fire, false, 'slow scroll never fires');
+  r = move(300,100,4000,r.state);
+  assert.strictEqual(r.fire, false, 'continued slow scroll never fires');
+  /* too short */
+  r = down(100,100,0); r = move(130,100,100,r.state);
+  assert.strictEqual(r.fire, false, 'short movement does not fire');
+  /* lift resets direction: same direction next touch fires */
+  r = down(100,100,0); r = move(170,100,200,r.state);
+  assert.strictEqual(r.fire, true, 'first touch fires');
+  r = up(170,100,300,r.state);
+  r = down(100,100,1000,r.state); r = move(170,100,1200,r.state);
+  assert.strictEqual(r.fire, true, 'same direction after lift fires');
+  /* sync: default ON, newest wins */
+  assert.strictEqual(U.mfResolveSweepSync(null,0,undefined,0).sweep, true, 'sweep default ON');
+  assert.strictEqual(U.mfResolveSweepSync('0',100,true,50).sweep, false, 'newer sheet off wins');
+  assert.strictEqual(U.mfResolveSweepSync('1',50,false,100).sweep, false, 'newer gear off wins');
+  assert.strictEqual(U.mfResolveSweepSync('',999,true,0).sweep, true, 'empty param never clobbers');
+  /* wiring */
+  for (const frag of ['installSweepTrigger','mfSweepStep','mf-sweep-flash',
+    'mfSweep=','mf-set-sweep','sweep-to-trigger: '])
+    assert(user.includes(frag), 'userscript sweep wiring: ' + frag);
+  for (const frag of ['id="sweep"','mfSweep=','Sweep to trigger'])
+    assert(html.includes(frag), 'sheet sweep wiring: ' + frag);
+  assert(user.includes('@version      3.27.0'), 'userscript version bumped');
+  assert(html.includes('sheet v3.27.0'), 'sheet version bumped');
+  console.log('test-queue.js: sweep-to-trigger assertions passed');
 }
