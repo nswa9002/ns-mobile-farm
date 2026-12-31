@@ -415,3 +415,14 @@ the last errors and the branch reason (including why pack processing
 didn't start on a deck page). The most recent error also rides the
 Back-to-queue return URL as `mfErr` and shows as a dismissible
 banner on the queue page.
+
+## v3.44.0 — foreign page errors filtered
+
+The global error capture also catches NationStates' own page JS
+(e.g. `n.location.toUpperCase` on the deck page — not our code).
+Errors are now classified by stack/filename: Mobile Farm errors
+(mf* frames, our file, or our own catch sites) keep the red dot,
+error bar, diagnostics and `mfErr` return banner; foreign page
+errors are logged separately (`mf_page_errors`, shown in diagnostics
+as page errors) and never turn the dot red, replace the bar, or ride
+back to the sheet. The deck bar renders regardless of page rejections.

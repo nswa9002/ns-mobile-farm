@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NS Mobile Farm
 // @namespace    ns-mobile-farm
-// @version      3.43.0
+// @version      3.44.0
 // @description  Touch companion for the Mobile Farm tap-through sheet: ONE huge fixed right-side button (tap, swipe up, or any swipe/scroll motion anywhere on the page) drives everything in inline mode — Next, log in, answer, open pack, back to queue. Pack opening feels like a power-pack app: burst, cards dealt one at a time, highest value first, auto-flipped face-up as shown (toggleable, rarity glow); KEEP or SELL never locked — values read from the card before flipping — sell at the standing bid price only when bid >= MV (bid below MV never sells — gift rules or skip; manual Sell disabled) — the Sell button itself becomes Confirm — + localid, disabled with no MV/bid. Optional inline-sell mode: big bar two-tap sells and one-tap gifts pack cards by per-rarity thresholds (gift when value is over 1.00 by default, legendaries always gift, gift beats sell; bid below MV never sells), results pass back to queue. Captcha ("Paperwork Inspection") pages lock the big bar until you solve the captcha yourself, then the bar becomes Proceed and clicks the page's own Proceed control — never solved or bypassed for you. Tap stats count every action tap by type per session and overall (sheet panel + diagnostics). The big bar does NOT lock on tap or on page arrival/navigation; it locks only once a request has actually been dispatched (fetch sent, form submit fired, page ajax clicked) and unlocks immediately when that response returns or errors, with a 15s watchdog auto-release if a dispatched request never returns (captcha lock exempt); per-action spent flags prevent double-taps/double submits without a grey lockout. Skip-queue-between-puppets (default on): after a stop finishes the bar goes straight to the next puppet in the chain, Back to queue stays as the small escape; gift is API c=giftcard prepare+execute in one tap, no page form. Only acts on URLs carrying mobilefarm=1. Never auto-clicks a restricted action — every login/answer/open/sell is your gesture (card flips are display-only; auto-flip removes the page's "flipped" class (flipped+ready = back showing; ready alone = face showing) in the DOM, display-only, no clicks or requests).
 // @match        https://www.nationstates.net/*
 // @grant        GM_getValue
@@ -9,12 +9,17 @@
 // @run-at       document-end
 // ==/UserScript==
 
-/* Error visibility (v3.43.0): capture errors from the first line, so a
+/* Error visibility (v3.44.0): capture errors from the first line, so a
    page that shows a regular pack with no bar still leaves a record.
    Only while a Mobile Farm session is active (sheet link or recent
-   active window) — normal browsing is untouched. Records persist in
-   localStorage (mf_errors, last 10) and surface in the i diagnostics,
-   the error bar, and back on the sheet via the mfErr return param. */
+   active window) — normal browsing is untouched. Global handlers also
+   catch the SITE's own page JS (e.g. n.location.toUpperCase on the
+   deck page — not our code), so every global error is classified by
+   stack/filename: ours (mf* frames / our file / our catch sites)
+   persist in mf_errors and surface in the i diagnostics, the error
+   bar, and back on the sheet via mfErr; foreign page errors persist
+   separately in mf_page_errors for diagnostics only and never turn
+   the dot red or replace the bar. */
 (function mfInstallErrorCapture() {
   try {
     if (typeof window === 'undefined' || window.__mfErrCapture) return;
@@ -26,28 +31,45 @@
         return at > 0 && Date.now() - at <= 2 * 60 * 60 * 1000;
       } catch (e) { return false; }
     };
-    var record = function (where, msg, stack) {
+    /* Ours vs the page's: our own catch sites are always ours; a
+       global error is ours only if its stack/filename names our code
+       (mf* frames, __mf hooks, our file). No stack at all (the deck
+       n.location.toUpperCase rejection) counts as the page's. Keep
+       this regex in sync with mfClassifyErrorSource below. */
+    var oursRe = /\bmf[A-Z]|__mf|ns-mobile-farm|MobileFarm|showPrimary|showPack|showEscape|installEasyInputs|loadCreds/;
+    var classify = function (where, stack, filename) {
+      if (where !== 'window.onerror' && where !== 'unhandledrejection')
+        return 'ours';
+      return oursRe.test(String(stack || '') + ' ' + String(filename || ''))
+        ? 'ours' : 'page';
+    };
+    var record = function (where, msg, stack, filename) {
       try {
         if (!active()) return;
+        var src = classify(where, stack, filename);
+        var key = src === 'ours' ? 'mf_errors' : 'mf_page_errors';
         var list = [];
-        try { list = JSON.parse(localStorage.getItem('mf_errors') || '[]'); } catch (e) {}
+        try { list = JSON.parse(localStorage.getItem(key) || '[]'); } catch (e) {}
         if (!Array.isArray(list)) list = [];
-        var rec = { t: Date.now(), v: '3.43.0', where: String(where || 'error').slice(0, 40),
+        var rec = { t: Date.now(), v: '3.44.0', src: src,
+          where: String(where || 'error').slice(0, 40),
           msg: String(msg || 'unknown error').slice(0, 300),
           stack: String(stack || '').split('\n').slice(0, 4).join('\n').slice(0, 500),
-          path: String(location.pathname || '').slice(0, 120), branch: '' };
+          path: String(location.pathname || '').slice(0, 120),
+          branch: String(window.__mfBranchReason || '').slice(0, 40) };
         var last = list[list.length - 1];
         if (last && last.msg === rec.msg && last.where === rec.where)
           { last.t = rec.t; last.n = (last.n || 1) + 1; }
         else list.push(rec);
-        localStorage.setItem('mf_errors', JSON.stringify(list.slice(-10)));
-        if (typeof window.__mfOnError === 'function') window.__mfOnError(rec);
+        localStorage.setItem(key, JSON.stringify(list.slice(-10)));
+        if (src === 'ours' && typeof window.__mfOnError === 'function')
+          window.__mfOnError(rec);
       } catch (e) { /* never throw from the error handler */ }
     };
     window.__mfRecordError = record;
     window.addEventListener('error', function (ev) {
       record('window.onerror', ev && ev.message,
-        ev && ev.error && ev.error.stack);
+        ev && ev.error && ev.error.stack, ev && ev.filename);
     });
     window.addEventListener('unhandledrejection', function (ev) {
       var reason = ev && ev.reason;
@@ -1342,7 +1364,7 @@ function mfResolveSkipSync(param, paramTs, stored, storedTs) {
 }
 
 
-/* Error records (v3.43.0, pure; unit-tested): trimmed, capped, and a
+/* Error records (v3.44.0, pure; unit-tested): trimmed, capped, and a
    short mfErr encoding so the last error rides the return URL back
    to the sheet (different origin — localStorage can't cross). */
 function mfTrimErrorText(s, max) {
@@ -1350,11 +1372,27 @@ function mfTrimErrorText(s, max) {
   const cap = Math.max(1, Number(max) || 300);
   return str.length > cap ? str.slice(0, cap - 1) + '…' : str;
 }
+/* Ours vs foreign page error (pure; keep regex in sync with the
+   early capture at the top of the file). Our catch sites are ours;
+   a global error is ours only when stack/filename names our code.
+   No stack (e.g. the deck page's n.location.toUpperCase rejection)
+   is the page's, never a Mobile Farm error. */
+function mfClassifyErrorSource(o) {
+  o = o || {};
+  if (o.src === 'ours' || o.src === 'page') return o.src;
+  const where = String(o.where || '');
+  if (where !== 'window.onerror' && where !== 'unhandledrejection')
+    return 'ours';
+  const hay = String(o.stack || '') + ' ' + String(o.filename || '');
+  return /\bmf[A-Z]|__mf|ns-mobile-farm|MobileFarm|showPrimary|showPack|showEscape|installEasyInputs|loadCreds/
+    .test(hay) ? 'ours' : 'page';
+}
 function mfMakeErrorRecord(o) {
   o = o || {};
   return {
     t: Number(o.t) || Date.now(),
     v: mfTrimErrorText(o.v || MF_VERSION, 20),
+    src: mfClassifyErrorSource(o),
     where: mfTrimErrorText(o.where || 'error', 40),
     msg: mfTrimErrorText(o.msg || 'unknown error', 300),
     stack: String(o.stack || '').split('\n').slice(0, 4).join('\n').slice(0, 500),
@@ -1368,7 +1406,8 @@ function mfPushErrorRecord(list, rec, max) {
   const out = (Array.isArray(list) ? list : []).map(r => mfMakeErrorRecord(r));
   const clean = mfMakeErrorRecord(rec);
   const last = out[out.length - 1];
-  if (last && last.msg === clean.msg && last.where === clean.where) {
+  if (last && last.msg === clean.msg && last.where === clean.where
+      && last.src === clean.src) {
     last.t = clean.t; last.n += clean.n;
     if (clean.branch) last.branch = clean.branch;
   } else out.push(clean);
@@ -1377,7 +1416,8 @@ function mfPushErrorRecord(list, rec, max) {
 function mfEncodeErrParam(rec) {
   if (!rec) return '';
   const r = mfMakeErrorRecord(rec);
-  const payload = JSON.stringify({ t: r.t, v: r.v, where: r.where,
+  if (r.src === 'page') return ''; /* foreign errors never ride back */
+  const payload = JSON.stringify({ t: r.t, v: r.v, src: r.src, where: r.where,
     msg: mfTrimErrorText(r.msg, 160), path: r.path, branch: r.branch });
   try {
     return btoa(unescape(encodeURIComponent(payload)))
@@ -1395,11 +1435,16 @@ function mfDecodeErrParam(str) {
 }
 function mfRecentError(list, now, maxAgeMs) {
   const arr = Array.isArray(list) ? list : [];
-  const last = arr[arr.length - 1];
-  if (!last) return null;
-  const age = (Number(now) || Date.now()) - (Number(last.t) || 0);
-  return age >= 0 && age <= (Number(maxAgeMs) || 2 * 60 * 60 * 1000)
-    ? mfMakeErrorRecord(last) : null;
+  /* Most recent OURS only — a foreign page error after ours must not
+     mask it, and a page error alone never counts. */
+  for (let i = arr.length - 1; i >= 0; i--) {
+    const rec = mfMakeErrorRecord(arr[i]);
+    if (rec.src === 'page') continue;
+    const age = (Number(now) || Date.now()) - rec.t;
+    return age >= 0 && age <= (Number(maxAgeMs) || 2 * 60 * 60 * 1000)
+      ? rec : null;
+  }
+  return null;
 }
 
 /* Build the Back-to-queue URL. Strips any stale done/mfResults already
@@ -1794,7 +1839,7 @@ function mfAnyInputEvent(kind, detail) {
    gesture (tap anywhere or a deliberate 48px alternating sweep);
    any-input tiny motion, key, wheel, mouse-move and momentum
    scroll fire ONLY non-restricted navigation states. */
-const MF_VERSION = '3.43.0';
+const MF_VERSION = '3.44.0';
 function mfScriptId(main) {
   const m = mfCanonNationName(main) || 'unknown';
   return 'MobileFarm_' + MF_VERSION.replace(/\./g, '_')
@@ -1913,7 +1958,8 @@ if (typeof module !== 'undefined' && module.exports) {
     mfTapTotal, mfTapRatios, mfNewTapSession, mfResetTapStats, mfCountTap,
     mfEncodeTapStats, mfDecodeTapStats, mfMergeTapStats,
     MF_LOCK_WATCHDOG_MS, mfLockWatchdogDue,
-    mfTrimErrorText, mfMakeErrorRecord, mfPushErrorRecord,
+    mfTrimErrorText, mfClassifyErrorSource, mfMakeErrorRecord,
+    mfPushErrorRecord,
     mfEncodeErrParam, mfDecodeErrParam, mfRecentError,
   };
 }
@@ -1931,12 +1977,13 @@ try { mfActiveAt = Math.max(mfActiveAt,
    Plain inline styles, no dependencies on the rest of main(). */
 let mfInitErrors = [];
 let mfBranchReason = 'not routed yet';
-function mfLoadErrors() {
+function mfLoadErrors(key) {
   try {
-    const list = JSON.parse(localStorage.getItem('mf_errors') || '[]');
+    const list = JSON.parse(localStorage.getItem(key || 'mf_errors') || '[]');
     return Array.isArray(list) ? list.map(r => mfMakeErrorRecord(r)) : [];
   } catch (e) { return []; }
 }
+function mfLoadPageErrors() { return mfLoadErrors('mf_page_errors'); }
 function mfRecordError(where, e) {
   try {
     const rec = mfMakeErrorRecord({ where,
@@ -1952,16 +1999,17 @@ function mfNoteInitError(where, e) {
   mfRecordError(where, e);
 }
 function mfErrorDiagnosticsText() {
-  const errs = mfLoadErrors();
+  const fmt = (errs) => errs.length
+    ? errs.slice(-5).map(r => '- [' + new Date(r.t).toISOString() + '] '
+        + r.where + ': ' + r.msg + (r.n > 1 ? ' (x' + r.n + ')' : '')
+        + (r.branch ? ' [branch ' + r.branch + ']' : '')
+        + (r.stack ? '\n  ' + r.stack.split('\n').join('\n  ') : ''))
+        .join('\n')
+    : '(none recorded)';
   return 'Mobile Farm v' + MF_VERSION + ' errors\nbranch: ' + mfBranchReason
     + '\npage: ' + location.pathname
-    + '\nlast errors:\n' + (errs.length
-      ? errs.slice(-5).map(r => '- [' + new Date(r.t).toISOString() + '] '
-          + r.where + ': ' + r.msg + (r.n > 1 ? ' (x' + r.n + ')' : '')
-          + (r.branch ? ' [branch ' + r.branch + ']' : '')
-          + (r.stack ? '\n  ' + r.stack.split('\n').join('\n  ') : ''))
-          .join('\n')
-      : '(none recorded)');
+    + '\nlast Mobile Farm errors:\n' + fmt(mfLoadErrors())
+    + '\nlast page errors (not Mobile Farm):\n' + fmt(mfLoadPageErrors());
 }
 function mfShowBootDot(isError) {
   try {
@@ -2032,6 +2080,7 @@ try {
     try { localStorage.setItem('mf_active_at', String(Date.now())); } catch (e) {}
     mfShowBootBar('Mobile Farm loading…');
     try { window.__mfOnError = (rec) => {
+      if (rec && rec.src === 'page') return; /* foreign: never red/bar */
       mfShowBootDot(true);
       if (!document.getElementById('mf-primary')
           && !document.getElementById('mf-login'))
@@ -2039,6 +2088,7 @@ try {
     }; } catch (e) {}
     try {
       main();
+      try { window.__mfBranchReason = mfBranchReason; } catch (e) {}
       if (document.getElementById('mf-primary')
           || document.getElementById('mf-login')) mfClearBootBar();
       else mfShowBootBar('Mobile Farm loaded but no button rendered — '
@@ -3669,7 +3719,7 @@ function main() {
           + ' dpr ' + window.devicePixelRatio
           + '\nviewport meta: ' + (meta ? meta.getAttribute('content') : '(missing)');
       } catch (e) { /* diagnostics only */ }
-      const text = 'Mobile Farm v3.43.0\nbranch: ' + mfBranch
+      const text = 'Mobile Farm v3.44.0\nbranch: ' + mfBranch
         + '\nbranch reason: ' + mfBranchReason
         + '\npage: ' + location.pathname
         + '\nitem: ' + (itemId || '(none)')
@@ -3714,11 +3764,17 @@ function main() {
         + MF_TAP_ACTIONS.map(a => a + ' ' + tapState.session.counts[a]
             + '/' + tapState.overall.counts[a]).join(', ')
         + '\ninit errors: ' + (mfInitErrors.length ? mfInitErrors.join(' | ') : 'none')
-        + '\nlast errors: ' + (mfLoadErrors().length
+        + '\nlast Mobile Farm errors: ' + (mfLoadErrors().length
             ? mfLoadErrors().slice(-5).map(r => '['
                 + new Date(r.t).toISOString() + '] ' + r.where + ': ' + r.msg
                 + (r.n > 1 ? ' (x' + r.n + ')' : '')
                 + (r.branch ? ' [branch ' + r.branch + ']' : '')).join(' | ')
+            : 'none recorded')
+        + '\nlast page errors (not Mobile Farm): '
+        + (mfLoadPageErrors().length
+            ? mfLoadPageErrors().slice(-5).map(r => '['
+                + new Date(r.t).toISOString() + '] ' + r.where + ': ' + r.msg
+                + (r.n > 1 ? ' (x' + r.n + ')' : '')).join(' | ')
             : 'none recorded')
         + '\nurl length: ' + location.href.length
         + '\npack cards: ' + mfPackCards.length

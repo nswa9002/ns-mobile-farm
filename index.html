@@ -8,7 +8,7 @@
      extensions (the Userscripts app) do not run inside standalone
      home-screen web apps. -->
 <title>NS Mobile Farm</title>
-<!-- sheet v3.43.0 (NationStates dark theme) -->
+<!-- sheet v3.44.0 (NationStates dark theme) -->
 <style>
   /* NationStates dark theme: deep navy/charcoal, gold, cream text. Simple and flat. */
   :root{--bg:#0e1626;--card:#16233c;--ink:#f2e9d0;--mut:#b3a888;--navy:#f2e9d0;
@@ -420,7 +420,7 @@ function parseIssuesPacks(xml){
   var pm=String(xml||'').match(/<PACKS>(\d+)<\/PACKS>/);
   return {issues:issues,packs:pm?parseInt(pm[1],10):0};
 }
-function scriptId(main){var m=canonNation(main)||'unknown';return 'MobileFarm_3_43_0__by_'+m+'__usedBy_'+m+'__contact_github.com/nswa9002/ns-mobile-farm';}
+function scriptId(main){var m=canonNation(main)||'unknown';return 'MobileFarm_3_44_0__by_'+m+'__usedBy_'+m+'__contact_github.com/nswa9002/ns-mobile-farm';}
 function itemUrl(item, main, returnUrl, inlinePacks, swipeDeck, opts){
   var base, n=encodeURIComponent(item.nation);
   if(item.type==='issue')
@@ -876,7 +876,7 @@ function mfDecodeResults(str){
   return out;}
 
 
-/* Last userscript error (v3.43.0): rides back in mfErr (base64url JSON,
+/* Last userscript error (v3.44.0): rides back in mfErr (base64url JSON,
    trimmed) because the userscript's localStorage is on another origin. */
 function mfDecodeErrParam(str){
   if(!str||typeof str!=='string'||str.length>2000)return null;
@@ -885,6 +885,9 @@ function mfDecodeErrParam(str){
     var p=JSON.parse(decodeURIComponent(escape(atob(b64))));
     if(!p||!p.msg)return null;
     return {t:Number(p.t)||0,v:String(p.v||'').slice(0,20),
+      src:(p.src==='page'||p.src==='ours')?p.src:
+        ((p.where==='window.onerror'||p.where==='unhandledrejection')
+          ?'page':'ours'),
       where:String(p.where||'error').slice(0,40),
       msg:String(p.msg).slice(0,300),path:String(p.path||'').slice(0,120),
       branch:String(p.branch||'').slice(0,40)};
@@ -2049,7 +2052,7 @@ function showScriptError(){
   var el=$('scriptError');if(!el)return;
   var rec=null;
   try{rec=JSON.parse(localStorage.getItem('mf_last_script_error')||'null');}catch(e){}
-  if(!mfScriptErrorRecent(rec,Date.now())){
+  if(!rec||rec.src==='page'||!mfScriptErrorRecent(rec,Date.now())){
     el.classList.add('hidden');el.textContent='';return;}
   el.classList.remove('hidden');el.textContent='';
   var span=document.createElement('span');
@@ -2105,8 +2108,8 @@ function showScriptError(){
   }
   if(q.get('mfErr')){
     var errRec=mfDecodeErrParam(q.get('mfErr'));
-    if(errRec){try{localStorage.setItem('mf_last_script_error',
-      JSON.stringify(errRec));}catch(e){}}
+    if(errRec&&errRec.src!=='page'){try{localStorage.setItem(
+      'mf_last_script_error',JSON.stringify(errRec));}catch(e){}}
   }
   if(doneId||doneChain||q.get('mfResults')||q.get('mfTaps')||q.get('mfErr'))
     history.replaceState(null,'',returnUrl());
