@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NS Mobile Farm
 // @namespace    ns-mobile-farm
-// @version      3.39.0
+// @version      3.40.0
 // @description  Touch companion for the Mobile Farm tap-through sheet: ONE huge fixed right-side button (tap, swipe up, or any swipe/scroll motion anywhere on the page) drives everything in inline mode — Next, log in, answer, open pack, back to queue. Pack opening feels like a power-pack app: burst, cards dealt one at a time, highest value first, auto-flipped face-up as shown (toggleable, rarity glow); KEEP or SELL never locked — values read from the card before flipping — sell at the standing bid price only when bid >= MV (bid below MV never sells — gift rules or skip; manual Sell disabled) — the Sell button itself becomes Confirm — + localid, disabled with no MV/bid. Optional inline-sell mode: big bar two-tap sells and one-tap gifts pack cards by per-rarity thresholds (gift when value is over 1.00 by default, legendaries always gift, gift beats sell; bid below MV never sells), results pass back to queue. Captcha ("Paperwork Inspection") pages lock the big bar until you solve the captcha yourself, then the bar becomes Proceed and clicks the page's own Proceed control — never solved or bypassed for you. Tap stats count every action tap by type per session and overall (sheet panel + diagnostics). The big bar does NOT lock on tap or on page arrival/navigation; it locks only once a request has actually been dispatched (fetch sent, form submit fired, page ajax clicked) and unlocks immediately when that response returns or errors, with a 15s watchdog auto-release if a dispatched request never returns (captcha lock exempt); per-action spent flags prevent double-taps/double submits without a grey lockout. Skip-queue-between-puppets (default on): after a stop finishes the bar goes straight to the next puppet in the chain, Back to queue stays as the small escape; gift is API c=giftcard prepare+execute in one tap, no page form. Only acts on URLs carrying mobilefarm=1. Never auto-clicks a restricted action — every login/answer/open/sell is your gesture (card flips are display-only; auto-flip removes the page's "flipped" class (flipped+ready = back showing; ready alone = face showing) in the DOM, display-only, no clicks or requests).
 // @match        https://www.nationstates.net/*
 // @grant        GM_getValue
@@ -1257,6 +1257,8 @@ function mfBuildChainItemUrl(item, opts) {
     + '&mfTapAnyTs=' + (o.tapAnywhereTs || 0)
     + '&mfShake=' + (o.shake === false ? '0' : '1')
     + '&mfShakeTs=' + (o.shakeTs || 0)
+    + '&mfShakeSens=' + mfNormalizeShakeSens(o.shakeSens)
+    + '&mfShakeSensTs=' + (o.shakeSensTs || 0)
     + '&mfAnyInput=' + (o.anyInput === false ? '0' : '1')
     + '&mfAnyInputTs=' + (o.anyInputTs || 0)
     + (o.ultraLight ? '&template=none' : '')
@@ -1399,8 +1401,10 @@ const MF_SWEEP_PX = 48, MF_SWEEP_COOLDOWN_MS = 350;
    refires after the same 350ms cooldown). */
 const MF_ANY_INPUT_MOVE_PX = 2, MF_ANY_INPUT_SHAKE_DELTA = 3;
 function mfAnyInputThresholds(anyInput) {
+  /* Shake is NOT lowered by any-input (v3.40.0): sensitivity +
+     single-motion/stop rule govern it in every mode. */
   return { movePx: anyInput ? MF_ANY_INPUT_MOVE_PX : MF_SWEEP_PX,
-    shakeDelta: anyInput ? MF_ANY_INPUT_SHAKE_DELTA : null };
+    shakeDelta: null };
 }
 function mfSweepStep(state, ev, opts) {
   const anyInput = !!(opts && opts.anyInput);
@@ -1530,34 +1534,66 @@ function mfTapGesture(start, end) {
   if (ms > 600) return { fire: false, reason: 'held' };
   return { fire: true, reason: 'tap' };
 }
-const MF_SHAKE_THRESHOLD = 18; /* m/s^2 magnitude incl. gravity ~9.8 */
-/* Any-input mode lowers shake to a small motion: a >=3 m/s^2 change
-   from the previous sample (or that far off resting gravity). */
+/* Shake = ONE distinct motion = ONE action (v3.40.0). Sensitivity
+   sets how hard the motion must be (intensity = m/s^2 away from
+   resting gravity, or sample-to-sample change, whichever is bigger).
+   After firing, the phone must come to a near-stop (intensity below
+   the stop level) and STAY stopped for MF_SHAKE_STOP_MS before the
+   next shake can fire — continuous shaking never refires, so a shake
+   is a discrete gesture like a tap (rules audit). Any-input mode no
+   longer lowers shake to a tiny motion; sensitivity governs. */
+const MF_SHAKE_STOP_MS = 300;
+const MF_SHAKE_SENSITIVITIES = {
+  low:    { fire: 12, stop: 1.5 },
+  medium: { fire: 8,  stop: 1.5 },
+  high:   { fire: 5,  stop: 1.5 },
+};
+const MF_SHAKE_THRESHOLD = 18; /* legacy export: medium ~ mag 17.8 */
+function mfNormalizeShakeSens(v) {
+  return ['low','medium','high'].includes(v) ? v : 'medium';
+}
+function mfResolveShakeSensSync(param, paramTs, stored, storedTs) {
+  const pTs = Number(paramTs) || 0, sTs = Number(storedTs) || 0;
+  if (['low','medium','high'].includes(param) && pTs >= sTs)
+    return { value: param, ts: pTs, source: 'sheet' };
+  return { value: mfNormalizeShakeSens(stored), ts: sTs, source: 'stored' };
+}
 function mfShakeStep(state, sample, t, opts) {
-  const st = Object.assign({ lastFireAt: -Infinity, prev: null },
-    state || {});
+  const sens = MF_SHAKE_SENSITIVITIES[
+    mfNormalizeShakeSens(opts && opts.sensitivity)];
+  const st = Object.assign({ phase: 'ready', stopSince: null,
+    lastFireAt: -Infinity, prev: null }, state || {});
   const a = sample || {};
   if ([a.x, a.y, a.z].some(v => v == null || !isFinite(v)))
     return { state: st, fire: false, reason: 'no-motion' };
   const mag = Math.hypot(a.x, a.y, a.z);
   const prev = st.prev;
+  const delta = prev
+    ? Math.hypot(a.x - prev.x, a.y - prev.y, a.z - prev.z) : 0;
   st.prev = { x: a.x, y: a.y, z: a.z };
-  let enough;
-  if (opts && opts.anyInput) {
-    const delta = prev
-      ? Math.hypot(a.x - prev.x, a.y - prev.y, a.z - prev.z) : 0;
-    enough = delta >= MF_ANY_INPUT_SHAKE_DELTA
-      || Math.abs(mag - 9.81) >= MF_ANY_INPUT_SHAKE_DELTA;
-    if (!enough)
-      return { state: st, fire: false, reason: 'below-threshold',
-        mag, delta };
-  } else if (mag < MF_SHAKE_THRESHOLD) {
-    return { state: st, fire: false, reason: 'below-threshold', mag };
+  const intensity = Math.max(Math.abs(mag - 9.81), delta);
+  if (st.phase === 'wait-stop') {
+    if (intensity < sens.stop) {
+      if (st.stopSince == null) st.stopSince = t;
+      if (t - st.stopSince >= MF_SHAKE_STOP_MS) {
+        st.phase = 'ready'; st.stopSince = null;
+        return { state: st, fire: false, reason: 'rearmed', mag, intensity };
+      }
+      return { state: st, fire: false, reason: 'stopping', mag, intensity };
+    }
+    st.stopSince = null;
+    return { state: st, fire: false, reason: 'wait-stop', mag, intensity };
   }
+  if (intensity < sens.fire)
+    return { state: st, fire: false, reason: 'below-threshold',
+      mag, intensity };
+  /* One motion, one action: whatever happens next, this motion is
+     spent until the phone stops for MF_SHAKE_STOP_MS. */
+  st.phase = 'wait-stop'; st.stopSince = null;
   if (!mfTriggerCooldownOk(st.lastFireAt, t))
-    return { state: st, fire: false, reason: 'cooldown', mag };
+    return { state: st, fire: false, reason: 'cooldown', mag, intensity };
   st.lastFireAt = t;
-  return { state: st, fire: true, reason: 'shake', mag };
+  return { state: st, fire: true, reason: 'shake', mag, intensity };
 }
 /* Motion permission (v3.34.0, pure; unit-tested): iOS Safari grants
    DeviceMotion per session/origin from a user gesture only — no
@@ -1614,14 +1650,14 @@ function mfAnyInputEvent(kind, detail) {
     ? { fire: true, reason: 'wheel' } : no('no-wheel');
   return no('unknown-kind');
 }
-/* Rules-audit fixes (v3.39.0, pure; unit-tested).
+/* Rules-audit fixes (v3.40.0, pure; unit-tested).
    Identification: tool + version + author contact (repo) + user.
    Trigger classes: answering an issue is tap-on-bar only; restricted
    card actions (open pack / sell / gift / junk) need a fresh discrete
    gesture (tap anywhere or a deliberate 48px alternating sweep);
-   any-input tiny motion, shake, key, wheel, mouse-move and momentum
+   any-input tiny motion, key, wheel, mouse-move and momentum
    scroll fire ONLY non-restricted navigation states. */
-const MF_VERSION = '3.39.0';
+const MF_VERSION = '3.40.0';
 function mfScriptId(main) {
   const m = mfCanonNationName(main) || 'unknown';
   return 'MobileFarm_' + MF_VERSION.replace(/\./g, '_')
@@ -1641,8 +1677,8 @@ function mfRulesTriggerGate(via, actionClass) {
   if (actionClass === 'answer')
     return { allowed: false, reason: 'answer-tap-only' };
   if (actionClass === 'restricted') {
-    const discrete = ['tap-anywhere', 'sweep', 'bar-sweep', 'swipe-up']
-      .includes(via);
+    const discrete = ['tap-anywhere', 'sweep', 'bar-sweep', 'swipe-up',
+      'shake'].includes(via); /* shake = single motion + stop (v3.40.0) */
     return discrete ? { allowed: true, reason: 'discrete-gesture' }
       : { allowed: false, reason: 'restricted-discrete-only' };
   }
@@ -1678,7 +1714,7 @@ function mfApplyTemplateNone(href) {
 function mfStripSyncParams(href) {
   try {
     const u = new URL(href);
-    for (const k of ['mfInline', 'mfSwipe', 'mfSellMode', 'mfSellCfg', 'mfSellTs', 'mfAutoFlip', 'mfAutoFlipTs', 'mfUltraLight', 'mfUltraLightTs', 'mfSweep', 'mfSweepTs', 'mfTapAny', 'mfTapAnyTs', 'mfShake', 'mfShakeTs', 'mfAnyInput', 'mfAnyInputTs', 'mfSkipQueue', 'mfSkipTs', 'mfmain', 'mfTaps', 'mfTapSession', 'mfTapSessionTs', 'mfTapReset', 'mfBank']) {
+    for (const k of ['mfInline', 'mfSwipe', 'mfSellMode', 'mfSellCfg', 'mfSellTs', 'mfAutoFlip', 'mfAutoFlipTs', 'mfUltraLight', 'mfUltraLightTs', 'mfSweep', 'mfSweepTs', 'mfTapAny', 'mfTapAnyTs', 'mfShake', 'mfShakeTs', 'mfShakeSens', 'mfShakeSensTs', 'mfAnyInput', 'mfAnyInputTs', 'mfSkipQueue', 'mfSkipTs', 'mfmain', 'mfTaps', 'mfTapSession', 'mfTapSessionTs', 'mfTapReset', 'mfBank']) {
       u.searchParams.delete(k);
     }
     return u.toString();
@@ -1725,7 +1761,9 @@ if (typeof module !== 'undefined' && module.exports) {
     MF_SWEEP_PX, MF_SWEEP_COOLDOWN_MS, mfSweepStep,
     mfSweepStart, mfSweepAction, mfResolveEasyInputSync,
     MF_TRIGGER_COOLDOWN_MS, mfTriggerCooldownOk, mfTapGesture,
-    MF_SHAKE_THRESHOLD, mfShakeStep, mfMotionArmDecision, mfMotionOverlayDecision,
+    MF_SHAKE_THRESHOLD, MF_SHAKE_STOP_MS, MF_SHAKE_SENSITIVITIES,
+    mfNormalizeShakeSens, mfResolveShakeSensSync, mfShakeStep,
+    mfMotionArmDecision, mfMotionOverlayDecision,
     MF_ANY_INPUT_MOVE_PX, MF_ANY_INPUT_SHAKE_DELTA,
     MF_VERSION, mfScriptId, mfActionClass, mfRulesTriggerGate, mfStampIdentified,
     mfAnyInputThresholds, mfAnyInputEvent,
@@ -1886,6 +1924,10 @@ function main() {
   const shakeSync = mfResolveEasyInputSync(params.get('mfShake'),
     params.get('mfShakeTs'), loadPrefs().shake, loadPrefs().shakeTs);
   const shake = shakeSync.value, shakeTs = shakeSync.ts;
+  const shakeSensSync = mfResolveShakeSensSync(params.get('mfShakeSens'),
+    params.get('mfShakeSensTs'), loadPrefs().shakeSens,
+    loadPrefs().shakeSensTs);
+  const shakeSens = shakeSensSync.value, shakeSensTs = shakeSensSync.ts;
   /* Any input triggers: default ON, global, newest wins. Lowers every
      threshold (2px move, any scroll/key/wheel, small motion); exclusions/locks/350ms cooldown unchanged. */
   const anyInputSync = mfResolveEasyInputSync(params.get('mfAnyInput'),
@@ -1893,7 +1935,7 @@ function main() {
     loadPrefs().anyInputTs);
   const anyInput = anyInputSync.value, anyInputTs = anyInputSync.ts;
   savePrefs({ tapAnywhere, tapAnywhereTs, shake, shakeTs,
-    anyInput, anyInputTs });
+    shakeSens, shakeSensTs, anyInput, anyInputTs });
   /* Skip queue between puppets: default ON, global, newest wins.
      The sheet sends the next stops in mfChain; finishing a stop
      makes the bar go straight to the next puppet (navigation only). */
@@ -2040,6 +2082,13 @@ function main() {
   let mfWatchdogFires = 0, mfLastActionable = null;
   let mfRequestDepth = 0, mfRequestLockActive = false;
   let mfLoginSubmit = null;
+  /* Declared HERE, before routing/installEasyInputs: branches return
+     early, so a let further down main() is still in its temporal dead
+     zone when a handler calls mfLockBar/mfUnlockBar (the v3.39.0
+     'Cannot access mfDisabledPageControls before initialization'
+     error on issue pages). Same for mfEscapeLockUntil. */
+  let mfDisabledPageControls = [];
+  let mfEscapeLockUntil = 0;
 
   try { injectStyles(); } catch (e) { mfNoteInitError('styles', e); }
   try { installEasyInputs(); } catch (e) { mfNoteInitError('easy-inputs', e); }
@@ -2227,6 +2276,8 @@ function main() {
       + '&mfTapAnyTs=' + tapAnywhereTs
       + '&mfShake=' + (shake ? '1' : '0')
       + '&mfShakeTs=' + shakeTs
+      + '&mfShakeSens=' + shakeSens
+      + '&mfShakeSensTs=' + shakeSensTs
       + '&mfAnyInput=' + (anyInput ? '1' : '0')
       + '&mfAnyInputTs=' + anyInputTs
       + (ultraLight ? '&template=none' : '')
@@ -2490,6 +2541,7 @@ function main() {
       mfSweep: sweep ? '1' : '0', mfSweepTs: String(sweepTs),
       mfTapAny: tapAnywhere ? '1' : '0', mfTapAnyTs: String(tapAnywhereTs),
       mfShake: shake ? '1' : '0', mfShakeTs: String(shakeTs),
+      mfShakeSens: shakeSens, mfShakeSensTs: String(shakeSensTs),
       mfAnyInput: anyInput ? '1' : '0', mfAnyInputTs: String(anyInputTs),
       ...(ultraLight ? { template: 'none' } : {}),
       mfSkipQueue: skipQueue ? '1' : '0', mfSkipTs: String(skipTs),
@@ -2578,6 +2630,7 @@ function main() {
           returnUrl, inlinePacks, swipeDeck,
           sellMode, sellCfg, sellTs: sellModeTs,
           autoFlip, autoFlipTs, ultraLight, ultraLightTs, sweep, sweepTs, tapAnywhere, tapAnywhereTs, shake, shakeTs,
+          shakeSens, shakeSensTs,
           anyInput, anyInputTs, skipQueue, skipTs, chain: remaining, doneChain, results,
           tapSession: tapState.session.id,
           tapSessionTs: tapState.session.startedAt,
@@ -2980,7 +3033,8 @@ function main() {
       if (!shake) return;
       const a = e.accelerationIncludingGravity || e.acceleration;
       if (!a) return;
-      const r = mfShakeStep(shakeSt, a, Date.now(), { anyInput });
+      const r = mfShakeStep(shakeSt, a, Date.now(),
+        { sensitivity: shakeSens });
       shakeSt = r.state;
       if (r.fire) fireTrigger('shake');
     };
@@ -3166,7 +3220,6 @@ function main() {
       showNextOrBack();
     }
   }
-  let mfDisabledPageControls = [];
   function mfDisablePageRestricted() {
     if (mfDisabledPageControls.length) return;
     try {
@@ -3387,7 +3440,7 @@ function main() {
           + ' dpr ' + window.devicePixelRatio
           + '\nviewport meta: ' + (meta ? meta.getAttribute('content') : '(missing)');
       } catch (e) { /* diagnostics only */ }
-      const text = 'Mobile Farm v3.39.0\nbranch: ' + mfBranch
+      const text = 'Mobile Farm v3.40.0\nbranch: ' + mfBranch
         + '\npage: ' + location.pathname
         + '\nitem: ' + (itemId || '(none)')
         + '\nreturn: ' + ret
@@ -3403,7 +3456,8 @@ function main() {
         + ' (source ' + sweepSync.source + ', ts ' + sweepTs + ')'
         + '\nlast sweep: ' + mfLastSweep
         + '\neasy inputs: tap-anywhere ' + (tapAnywhere ? 'ON' : 'off')
-        + ' shake ' + (shake ? 'ON' : 'off') + ' (' + mfShakeStatus
+        + ' shake ' + (shake ? 'ON/' + shakeSens : 'off')
+        + ' (' + mfShakeStatus
           + (mfMotionOverlayVisible ? ', overlay up' : '') + ')'
         + '\nany-input mode: ' + (anyInput ? 'ON' : 'off')
         + ' (source ' + anyInputSync.source + ', ts ' + anyInputTs + ')'
@@ -3481,6 +3535,8 @@ function main() {
       + '&mfTapAnyTs=' + tapAnywhereTs
       + '&mfShake=' + (shake ? '1' : '0')
       + '&mfShakeTs=' + shakeTs
+      + '&mfShakeSens=' + shakeSens
+      + '&mfShakeSensTs=' + shakeSensTs
       + '&mfAnyInput=' + (anyInput ? '1' : '0')
       + '&mfAnyInputTs=' + anyInputTs
       + (ultraLight ? '&template=none' : '')
@@ -4998,7 +5054,6 @@ function main() {
     showPrimary('⬅ Back to queue', 'mf-back', backButton(returnUrl, itemId).fn);
     mfUpdatePackTitle(st.cards, st.titleEl);
   }
-  let mfEscapeLockUntil = 0;
   function mfEscapeGuard() {
     const now = Date.now();
     if (now < mfEscapeLockUntil) return false;
@@ -5307,7 +5362,7 @@ function main() {
   function saveCreds(c) { return mfStoreBoth('mf_creds', c); }
 
   function loadPrefs() {
-    let p = { inlinePacks: true, swipeDeck: true, sellMode: false, sellCfg: null, autoFlip: true, autoFlipTs: 0, ultraLight: false, ultraLightTs: 0, sweep: true, sweepTs: 0, tapAnywhere: true, tapAnywhereTs: 0, shake: true, shakeTs: 0, anyInput: true, anyInputTs: 0, skipQueue: true, skipTs: 0 };
+    let p = { inlinePacks: true, swipeDeck: true, sellMode: false, sellCfg: null, autoFlip: true, autoFlipTs: 0, ultraLight: false, ultraLightTs: 0, sweep: true, sweepTs: 0, tapAnywhere: true, tapAnywhereTs: 0, shake: true, shakeTs: 0, shakeSens: 'medium', shakeSensTs: 0, anyInput: true, anyInputTs: 0, skipQueue: true, skipTs: 0 };
     const data = mfPickStored(gmGet('mf_prefs'), safeLs('mf_prefs'));
     if (data && typeof data === 'object') p = Object.assign(p, data);
     return p;
@@ -5341,7 +5396,12 @@ function main() {
       '<label class="mf-check"><input type="checkbox" id="mf-set-ultralight"> Template none / ultra-light — all puppets (no images)</label>' +
       '<label class="mf-check"><input type="checkbox" id="mf-set-sweep"> Sweep to trigger — any swipe/scroll fires the current big bar</label>' +
       '<label class="mf-check"><input type="checkbox" id="mf-set-tapany"> Tap anywhere — tap blank page fires the big bar</label>' +
-      '<label class="mf-check"><input type="checkbox" id="mf-set-shake"> Shake to trigger</label>' +
+      '<label class="mf-check"><input type="checkbox" id="mf-set-shake"> Shake to trigger — one motion, then phone must stop ~0.3s</label>' +
+      '<label>Shake sensitivity<select id="mf-set-shakesens">' +
+      '<option value="low">Low — firm shake</option>' +
+      '<option value="medium">Medium</option>' +
+      '<option value="high">High — gentle motion</option>' +
+      '</select></label>' +
       '<button type="button" id="mf-enable-shake" class="mf-btn">Enable shake (motion permission)</button>' +
       '<label class="mf-check"><input type="checkbox" id="mf-set-anyinput"> Any input triggers — smallest motion/key/scroll fires navigation only; restricted = discrete tap/sweep, answer = tap bar only</label>' +
       '<p class="mf-note" id="mf-easy-status"></p>' +
@@ -5365,6 +5425,7 @@ function main() {
     overlay.querySelector('#mf-set-sweep').checked = sweep;
     overlay.querySelector('#mf-set-tapany').checked = tapAnywhere;
     overlay.querySelector('#mf-set-shake').checked = shake;
+    overlay.querySelector('#mf-set-shakesens').value = shakeSens;
     overlay.querySelector('#mf-set-anyinput').checked = anyInput;
     const easyStatus = overlay.querySelector('#mf-easy-status');
     easyStatus.textContent = 'Shake: ' + mfShakeStatus;
@@ -5387,6 +5448,8 @@ function main() {
         const sweepNext = overlay.querySelector('#mf-set-sweep').checked;
         const tapAnyNext = overlay.querySelector('#mf-set-tapany').checked;
         const shakeNext = overlay.querySelector('#mf-set-shake').checked;
+        const shakeSensNext = mfNormalizeShakeSens(
+          overlay.querySelector('#mf-set-shakesens').value);
         const anyInputNext = overlay.querySelector('#mf-set-anyinput').checked;
         const skipNext = overlay.querySelector('#mf-set-skipqueue').checked;
         const okPrefs = savePrefs({ inlinePacks: overlay.querySelector('#mf-set-inline').checked,
@@ -5403,6 +5466,8 @@ function main() {
           tapAnywhereTs: tapAnyNext !== tapAnywhere ? Date.now() : tapAnywhereTs,
           shake: shakeNext,
           shakeTs: shakeNext !== shake ? Date.now() : shakeTs,
+          shakeSens: shakeSensNext,
+          shakeSensTs: shakeSensNext !== shakeSens ? Date.now() : shakeSensTs,
           anyInput: anyInputNext,
           anyInputTs: anyInputNext !== anyInput ? Date.now() : anyInputTs,
           skipQueue: skipNext,

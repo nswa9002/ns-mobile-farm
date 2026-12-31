@@ -364,3 +364,21 @@ ID. No fixed post-tap delay: sell fetch/ask dispatch immediately and
 lock the bar plus the page's own restricted controls until the
 response fully returns, then unlock for the next press. See
 RULES-AUDIT.md.
+
+## v3.40.0 — TDZ fix + shake sensitivity / single-motion rule
+
+Fixes "Cannot access 'mfDisabledPageControls' before initialization"
+on issue pages: the declaration (and `mfEscapeLockUntil`) moved
+before routing, since early-return branches left later `let`s in
+their temporal dead zone when handlers fired.
+
+Shake is now one distinct motion = one action. **Shake sensitivity**
+(Low / Medium / High, sheet Setup + ⚙, `mfShakeSens`, newest change
+wins) sets how hard the motion must be. After firing, the phone
+must come to a near-stop and stay stopped ~0.3s before the next
+shake can fire — continuous shaking never refires. That makes a
+shake a discrete gesture, so it works for restricted states too
+(open pack / sell / gift / junk); answering stays tap-on-bar only.
+Any-input mode no longer lowers shake to a tiny motion. Triggers
+stay paused while settings are open (editing safety); the
+sensitivity setting itself lives in Setup / ⚙.

@@ -184,3 +184,12 @@ unlock; (5) page's own restricted controls disabled while a request
 is in flight, restored after; (6) identification now carries
 version + repo contact + user. Source caveat above stands: verify
 against the live forum thread when possible.
+
+## Update — v3.40.0 (2026-12-31)
+
+Shake reworked to a discrete gesture: one distinct motion fires
+once, then the phone must come to a near-stop for ~300ms before it
+can fire again (sensitivity Low/Medium/High in Setup/⚙). On that
+basis shake is allowed for restricted states; issue answering
+remains tap-on-bar only. Any-input no longer lowers the shake
+threshold.
