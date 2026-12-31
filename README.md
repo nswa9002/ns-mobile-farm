@@ -228,26 +228,9 @@ swipe up on it.
    Building a queue starts a new session, as does 30 minutes without
    a tap; **Reset tap session** / **Reset overall tap stats** are in
    Setup. Counts live in the userscript's localStorage and ride back
-   to the sheet in the return/chain URLs (`mfTaps` snapshot, merged
+   to the sheet in the return URL only (`mfTaps` snapshot, merged
    by session id so revisiting a return link never double-counts).
-7. **Bank + deck capacity (zero extra taps):** after each pack is
-   processed (manual, inline-sell, or inline-off open), the userscript
-   automatically makes ONE identified API read (`q=cards+info`, the
-   cards INFO shard: `BANK` + `NUM_CARDS`) for that puppet, with the
-   deck page's own text as fallback — deck capacity is only shown on
-   the page, so the last known capacity is kept per puppet. No tap,
-   no confirm, no bar lock: if you tap Next before the read lands,
-   navigation wins and the next pack refreshes it. Per puppet it
-   tracks bank, session delta (building a queue rebases the delta to
-   last known bank), and card count vs capacity with % full and a
-   near-full warning at 90%+. The pack-complete bar/panel shows one
-   small line (`Bank 163.00 (+0.27 session) · 340 / 500 cards
-   (68%)`); the sheet queue shows every puppet plus the all-puppet
-   bank total and session delta. Snapshots ride back in `mfBank`
-   (merged per-puppet newest-wins, never double-counted). Note:
-   asks placed are not in bank until the market settles them, so a
-   sale shows up in a later read, not the pack it was placed in.
-8. **Bar lockout (request-only):** tapping or swiping the big bar
+7. **Bar lockout (request-only):** tapping or swiping the big bar
    does **not** lock it, and pages never arrive with a "Loading…"
    lock. The bar locks (greyed "Working…") only once a request
    has actually been dispatched — a fetch sent (sell fetch/submit,
@@ -343,3 +326,16 @@ Built to the NationStates script rules:
   reports the bar's measured size and viewport for bug reports.
 
 Pack cards carry a rarity glow (common subtle, uncommon green, rare blue, ultra-rare purple, epic orange/gold, legendary strong gold pulsing) in manual, inline-sell and grid views; ultra-light mode disables it.
+
+## v3.36.0 — deck-load robustness, bank info removed
+
+Bank/deck-capacity carried-back info was removed entirely (no
+`mfBank` param, no post-pack bank API read, no bank panels), and
+chain/deck/carry hops no longer carry the `mfTaps` snapshot (tap
+stats live in localStorage and ride back only on the final return
+to the sheet) — hop URLs are much shorter. The userscript now
+shows a boot bar the moment it loads (replaced by the real big
+bar, or an error bar with a Back-to-queue link if init throws),
+pack-processing failures can't take the bar down, a deck URL that
+arrives without a `nation=` segment falls back to the logged-in
+nation, and diagnostics show init errors + URL length.

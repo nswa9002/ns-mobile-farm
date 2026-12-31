@@ -383,7 +383,7 @@ for (const frag of ['initPackProcessing', 'mfFaceDownControl', 'mf-pack-panel',
   'mfAssembleSellFields', 'Junk', 'Sell @ ']) {
   assert(user.includes(frag), 'pack processing wiring: ' + frag);
 }
-assert(user.includes('@version      3.35.0'), 'userscript version bumped');
+assert(user.includes('@version      3.36.0'), 'userscript version bumped');
 
 /* bid badge labeling: NO automatic auction fetches (10/min rule).
    .deckcard-card-buyers is the pack-reveal badge community scripts read. */
@@ -483,7 +483,7 @@ console.log('test-queue.js: bid-badge assertions passed');
 console.log('test-queue.js: pack-processing assertions passed');
 
 /* ---- inline pack opening: toggle + literal real-button click ---- */
-assert(user.includes('@version      3.35.0'), 'userscript version bumped');
+assert(user.includes('@version      3.36.0'), 'userscript version bumped');
 /* no fetch-based opening left: no constructed open URL, no form copying,
    no retry ladder */
 for (const gone of ['mfInlineOpenUrl', 'mfPlainDeckUrl', 'mfExtractOpenPackAction',
@@ -717,7 +717,7 @@ for (const frag of ['mfIsTap(dx, dy, ms)',
   'Open packs inline & process']) {
   assert(user.includes(frag), 'wiring: ' + frag);
 }
-assert((user.match(/initPackProcessing\(\)/g) || []).length >= 2
+assert((user.match(/mfSafePackInit\(\)/g) || []).length >= 2
   && !user.includes('    initPackProcessing();\n    return;'),
   'processing gated on inline in both branches');
 console.log('test-queue.js: flip/inline-off assertions passed');
@@ -1119,7 +1119,7 @@ console.log('test-queue.js: inline-sell assertions passed');
   assert(again.applied && !again.wasTodo && queue3.idx === 2);
   assert.strictEqual(H.mfApplyReturn(null, 'i1').applied, false);
   /* wiring: session activation + escape on login/sell-fetch states */
-  for (const frag of ['mf_active_at', 'mfBuildReturnUrl(ret, item, results, doneChain, tapState, bankState)',
+  for (const frag of ['mf_active_at', 'mfBuildReturnUrl(ret, item, results, doneChain, tapState)',
     'showBackEscape()', "esc.href = href", 'mf-diag',
     "localStorage.setItem('mf_active_at'"]) {
     assert(user.includes(frag), 'back-to-queue wiring: ' + frag);
@@ -1602,8 +1602,8 @@ console.log('test-queue.js: compact settings assertions passed');
 /* ---- tap stats session + overall (v3.20.0) ---- */
 {
   const U10 = require(path.join(__dirname, 'ns-mobile-farm.user.js'));
-  assert(user.includes('@version      3.35.0'), 'userscript version bumped');
-  assert(html.includes('sheet v3.35.0'), 'sheet version bumped');
+  assert(user.includes('@version      3.36.0'), 'userscript version bumped');
+  assert(html.includes('sheet v3.36.0'), 'sheet version bumped');
   assert.deepStrictEqual(H.MF_TAP_ACTIONS, U10.MF_TAP_ACTIONS);
   assert.deepStrictEqual(H.MF_TAP_ACTIONS,
     ['login','answer','openPack','sellFetch','sellConfirm','gift','junk',
@@ -1688,7 +1688,9 @@ console.log('test-queue.js: compact settings assertions passed');
       taps: st2, tapSession: 'sess1', tapSessionTs: t0, tapResetTs: 0 });
   const cq2 = new URL(chainUrl).searchParams;
   assert.strictEqual(cq2.get('mfTapSession'), 'sess1');
-  assert.strictEqual(U10.mfDecodeTapStats(cq2.get('mfTaps')).session.id, 'sess1');
+  assert.strictEqual(cq2.get('mfTaps'), null, 'chain hop carries no mfTaps snapshot');
+  assert.strictEqual(cq2.get('mfBank'), null, 'chain hop carries no mfBank');
+  assert(chainUrl.length < 1200, 'chain URL stays short: ' + chainUrl.length);
   const sheetUrl = H.itemUrl({ id: 'i1', nation: 'puppet_one', type: 'pack' },
     'main_nation', 'https://example.com/farm/', true, true,
     { tapSession: 'sess9', tapSessionTs: t0, tapResetTs: t0 + 1 });
@@ -1816,7 +1818,7 @@ console.log('test-queue.js: compact settings assertions passed');
 /* ---- dark mode + minimal pack view (v3.26.0) ---- */
 {
   for (const frag of ['--bg:#0e1626','--card:#16233c','--ink:#f2e9d0','--gold-soft:#c9a227',
-    'color-scheme:dark',"font-family:Georgia,'Times New Roman',serif",'sheet v3.35.0'])
+    'color-scheme:dark',"font-family:Georgia,'Times New Roman',serif",'sheet v3.36.0'])
     assert(html.includes(frag), 'sheet dark theme: ' + frag);
   for (const frag of ['background:#24365e;color:#f2e9d0','border:2px solid #c9a227!important',
     "font-family:Georgia,'Times New Roman',serif",'height:120px!important',
@@ -1857,65 +1859,44 @@ console.log('test-queue.js: compact settings assertions passed');
 }
 
 
-/* ---- bank + deck capacity, zero extra taps (v3.26.0) ---- */
+/* ---- bank removed + deck-load robustness (v3.36.0) ---- */
 {
-  const info = U.mfParseDeckInfo('<CARDS><INFO><BANK>162.73</BANK>'
-    + '<DECK_VALUE>6751.89</DECK_VALUE><NUM_CARDS>336</NUM_CARDS>'
-    + '</INFO></CARDS>');
-  assert.deepStrictEqual(info, {bankCents:16273, numCards:336, capacity:null},
-    'API INFO bank + num_cards parse');
-  assert.strictEqual(U.mfParseDeckInfo('<NATION></NATION>'), null, 'no bank fields -> null');
-  const dom = U.mfParseDeckDom('Your deck: 1,240 / 1,500 cards. Bank: 12.34');
-  assert.deepStrictEqual(dom, {bankCents:1234, numCards:1240, capacity:1500},
-    'DOM bank + count/capacity parse');
-  assert.strictEqual(H.mfParseDeckDom('Deck Capacity: 500').capacity, 500,
-    'sheet DOM capacity parse');
-  let st = U.mfRecordBank(null, 'Puppet One', info, 1000, 's1');
-  assert.strictEqual(st.puppets.puppet_one.bank, 16273, 'bank recorded');
-  assert.strictEqual(st.puppets.puppet_one.base, 16273, 'first read is session base');
-  st = U.mfRecordBank(st, 'puppet_one',
-    {bankCents:16300, numCards:340, capacity:500}, 2000, 's1');
-  assert.strictEqual(st.puppets.puppet_one.prev, 16273, 'prev bank kept');
-  assert.strictEqual(U.mfBankLine(st.puppets.puppet_one),
-    'Bank 163.00 (+0.27 session) · 340 / 500 cards (68%)', 'bank line');
-  /* capacity persists when a later API read lacks it */
-  st = U.mfRecordBank(st, 'puppet_one',
-    {bankCents:16310, numCards:341, capacity:null}, 3000, 's1');
-  assert.strictEqual(st.puppets.puppet_one.capacity, 500, 'capacity persists');
-  /* new session rebases delta */
-  st = U.mfRecordBank(st, 'puppet_one',
-    {bankCents:16400, numCards:342, capacity:null}, 4000, 's2');
-  assert.strictEqual(st.puppets.puppet_one.base, 16310, 'new session base = last bank');
-  /* near-full warning */
-  assert(U.mfBankLine({bank:100, base:100, cards:460, capacity:500})
-    .includes('near full'), 'near-full warning at 92%');
-  assert(U.mfBankLine({bank:100, base:100, cards:500, capacity:500})
-    .includes('deck full'), 'deck full at 100%');
-  /* encode/decode + merge newest-wins, no double count */
-  const enc = U.mfEncodeBank(st);
-  const dec = H.mfDecodeBank(enc);
-  assert.strictEqual(dec.puppets.puppet_one.bank, 16400, 'mfBank round-trip');
-  let merged = H.mfMergeBankState(dec, dec);
-  assert.strictEqual(merged.puppets.puppet_one.bank, 16400, 'revisited snapshot no change');
-  const stale = U.mfRecordBank(null, 'puppet_one',
-    {bankCents:1, numCards:1, capacity:null}, 500, 's1');
-  merged = H.mfMergeBankState(merged, stale);
-  assert.strictEqual(merged.puppets.puppet_one.bank, 16400, 'stale snapshot ignored');
-  assert.strictEqual(merged.puppets.puppet_one.capacity, 500, 'merge keeps capacity');
-  const totals = U.mfBankTotals(st, ['puppet_one', 'missing']);
-  assert.strictEqual(totals.bankCents, 16400, 'totals bank');
-  assert.strictEqual(totals.deltaCents, 90, 'totals session delta');
-  /* wiring: automatic after pack, zero taps, pass-back everywhere */
-  for (const frag of ['q=cards+info', 'mfRefreshBank(); /* pack done',
-    'mfNoLock: true', 'mfBank=', "safeLs('mf_bank_stats')",
-    'mf-bank-tag', 'bank: '])
-    assert(user.includes(frag), 'userscript bank wiring: ' + frag);
-  for (const frag of ['bankStatsQueue', 'bankStatsSetup', 'mfBankTotals',
-    "q.get('mfBank')", 'bank:bankStats', 'Bank + deck capacity'])
-    assert(html.includes(frag), 'sheet bank wiring: ' + frag);
-  assert(user.includes('@version      3.35.0'), 'userscript version bumped');
-  assert(html.includes('sheet v3.35.0'), 'sheet version bumped');
-  console.log('test-queue.js: bank + deck capacity assertions passed');
+  /* Bank carried-back info is gone everywhere: no mfBank param, no
+     post-pack bank API read, no bank panels. */
+  for (const frag of ['mfBank=', 'mfEncodeBank', 'mfDecodeBank',
+      'mfRefreshBank', 'q=cards+info', 'mf-bank-tag', 'bankState'])
+    assert(!user.includes(frag), 'userscript bank removed: ' + frag);
+  for (const frag of ['mfBank=', 'mfEncodeBank', 'bankStatsQueue',
+      'bankStatsSetup', 'Bank + deck capacity', 'bank:bankStats'])
+    assert(!html.includes(frag), 'sheet bank removed: ' + frag);
+  /* Boot fallback: script loads => visible bar or error+back link. */
+  for (const frag of ['mfShowBootBar', 'mfClearBootBar', 'mfNoteInitError',
+      'Mobile Farm loading', 'mfSafePackInit', 'init errors: ',
+      'url length: '])
+    assert(user.includes(frag), 'boot fallback wiring: ' + frag);
+  /* Deck URL with no nation= segment falls back to logged-in nation. */
+  assert(user.includes("getAttribute('data-nname')"),
+    'deck nation fallback from page body');
+  /* Malformed/huge params never throw in decoders. */
+  const huge = 'A'.repeat(200000);
+  for (const bad of ['', '!!!', huge, '%', 'eyJ2IjoxLCJwIjpbWyJ4Il19'])
+    assert.strictEqual(U.mfDecodeChain(bad).length >= 0, true,
+      'chain decode survives junk');
+  assert.strictEqual(U.mfDecodeTapStats(huge), null, 'huge mfTaps -> null');
+  assert.strictEqual(U.mfDecodeTapStats('%%%'), null, 'junk mfTaps -> null');
+  assert.strictEqual(U.mfSafeDecode('%E0%A4%A'), '%E0%A4%A',
+    'malformed percent-encoding survives');
+  assert.strictEqual(U.mfSafeDecode('puppet%20one'), 'puppet one');
+  /* Return URL strips stale mfBank/mfTaps, adds fresh taps only. */
+  const ret2 = U.mfBuildReturnUrl(
+    'https://example.com/farm/?mfBank=stale&mfTaps=stale', 'i9', null, [],
+    U.mfNormalizeTapStats(null));
+  assert(!ret2.includes('mfBank='), 'stale mfBank stripped from return');
+  assert.strictEqual((ret2.match(/mfTaps=/g) || []).length, 1,
+    'exactly one mfTaps on return');
+  assert(user.includes('@version      3.36.0'), 'userscript version bumped');
+  assert(html.includes('sheet v3.36.0'), 'sheet version bumped');
+  console.log('test-queue.js: bank removal + robustness assertions passed');
 }
 
 /* ---- v3.26.0: v3.25 progress/no-zoom reverted, bar fixed ---- */
@@ -2076,8 +2057,8 @@ console.log('test-queue.js: compact settings assertions passed');
     'old whole-form/card exclusion gone');
   for (const frag of ['id="sweep"','mfSweep=','Sweep to trigger'])
     assert(html.includes(frag), 'sheet sweep wiring: ' + frag);
-  assert(user.includes('@version      3.35.0'), 'userscript version bumped');
-  assert(html.includes('sheet v3.35.0'), 'sheet version bumped');
+  assert(user.includes('@version      3.36.0'), 'userscript version bumped');
+  assert(html.includes('sheet v3.36.0'), 'sheet version bumped');
   console.log('test-queue.js: sweep-to-trigger assertions passed');
 }
 
@@ -2157,8 +2138,8 @@ console.log('test-queue.js: compact settings assertions passed');
     'mfSheetSweepAction','fireSheetSweep','sweepStatus','Last trigger: ',
     'touchmove',"'scroll'",'ignored start: '])
     assert(html.includes(frag), 'sheet queue sweep wiring: ' + frag);
-  assert(html.includes('sheet v3.35.0'), 'sheet version bumped');
-  assert(user.includes('@version      3.35.0'), 'userscript version bumped');
+  assert(html.includes('sheet v3.36.0'), 'sheet version bumped');
+  assert(user.includes('@version      3.36.0'), 'userscript version bumped');
   console.log('test-queue.js: sheet queue sweep assertions passed');
 }
 
@@ -2289,8 +2270,8 @@ console.log('test-queue.js: compact settings assertions passed');
     'mf-set-voice','enableVoice','id="voice"'])
     assert(!user.includes(frag) && !html.includes(frag),
       'voice/sound trigger removed: ' + frag);
-  assert(user.includes('@version      3.35.0'), 'userscript version bumped');
-  assert(html.includes('sheet v3.35.0'), 'sheet version bumped');
+  assert(user.includes('@version      3.36.0'), 'userscript version bumped');
+  assert(html.includes('sheet v3.36.0'), 'sheet version bumped');
   for (const frag of ['Dual-stream tracking','capture:true',
     'Click fallback','motion: tap overlay to enable','#sweepStatus{position:fixed'])
     assert(html.includes(frag), 'sheet queue any-input robust: ' + frag);
@@ -2320,8 +2301,8 @@ console.log('test-queue.js: compact settings assertions passed');
   /* every trigger path checks the gate */
   const gateChecks = (html.match(/triggerGate\(\)\.allowed/g) || []).length;
   assert(gateChecks >= 10, 'gear: gate checked on all paths (' + gateChecks + ')');
-  assert(html.includes('sheet v3.35.0'), 'sheet version bumped');
-  assert(user.includes('@version      3.35.0'), 'userscript version bumped');
+  assert(html.includes('sheet v3.36.0'), 'sheet version bumped');
+  assert(user.includes('@version      3.36.0'), 'userscript version bumped');
   console.log('test-queue.js: floating gear assertions passed');
 }
 
@@ -2342,12 +2323,12 @@ console.log('test-queue.js: compact settings assertions passed');
   for(const frag of ['motion: tap overlay to enable','mfEnableShake(false)','mfEnableShake(true)'])
     {assert(html.includes(frag),'sheet motion wiring: '+frag);
      assert(user.includes(frag),'userscript motion wiring: '+frag);}
-  assert(html.includes('sheet v3.35.0'),'sheet version bumped');
-  assert(user.includes('@version      3.35.0'),'userscript version bumped');
+  assert(html.includes('sheet v3.36.0'),'sheet version bumped');
+  assert(user.includes('@version      3.36.0'),'userscript version bumped');
   console.log('test-queue.js: motion auto-arm assertions passed');
 }
 
-/* ---- motion overlay (v3.35.0) ---- */
+/* ---- motion overlay (v3.36.0) ---- */
 {
   const base={shakeOn:true,supported:true,needsPermission:true,armed:false,
     dismissed:false,inCaptcha:false,inSettings:false,

@@ -8,7 +8,7 @@
      extensions (the Userscripts app) do not run inside standalone
      home-screen web apps. -->
 <title>NS Mobile Farm</title>
-<!-- sheet v3.35.0 (NationStates dark theme) -->
+<!-- sheet v3.36.0 (NationStates dark theme) -->
 <style>
   /* NationStates dark theme: deep navy/charcoal, gold, cream text. Simple and flat. */
   :root{--bg:#0e1626;--card:#16233c;--ink:#f2e9d0;--mut:#b3a888;--navy:#f2e9d0;
@@ -295,8 +295,6 @@ Every issue, pack and login is your own gesture — nothing fires on its own.</d
   this session and overall. Building a queue starts a new session; 30 minutes
   without a tap also rolls over to a new session. Overall is lifetime on this phone.</p>
   <div id="tapStatsSetup"></div>
-  <h2>Bank + deck capacity</h2>
-  <div id="bankStatsSetup"></div>
   <div class="row">
     <button id="resetTapSession">Reset tap session</button>
     <button id="resetTapOverall">Reset overall tap stats</button>
@@ -332,7 +330,6 @@ Every issue, pack and login is your own gesture — nothing fires on its own.</d
   <div id="buildNote" class="small warn"></div>
   <div class="stats" id="stats" style="margin:10px 0"></div>
   <div id="tapStatsQueue"></div>
-  <div id="bankStatsQueue"></div>
   <div id="lastPack" class="small"></div>
   <div id="pendingBox" class="hidden">
     <p class="warn">You left for the item below. If you finished it, the big bottom bar marks it
@@ -448,8 +445,6 @@ function itemUrl(item, main, returnUrl, inlinePacks, swipeDeck, opts){
     +((opts&&opts.tapSession)?'&mfTapSession='+encodeURIComponent(opts.tapSession)
       +'&mfTapSessionTs='+((opts.tapSessionTs)||0):'')
     +((opts&&opts.tapResetTs)?'&mfTapReset='+opts.tapResetTs:'')
-    +((opts&&opts.bank&&mfEncodeBank(opts.bank))
-      ?'&mfBank='+encodeURIComponent(mfEncodeBank(opts.bank)):'')
     +((opts&&opts.chain&&mfEncodeChain(opts.chain))
       ?'&mfChain='+encodeURIComponent(mfEncodeChain(opts.chain)):'')
     +'&script='+encodeURIComponent(scriptId(main))+'&userclick='+Date.now();
@@ -1023,167 +1018,6 @@ function mfMergeTapStats(local,snapshot){
 }
 
 
-/* ---- bank + deck capacity (mirrored in sheet + userscript) ----
-   Per puppet: bank balance, card count vs deck capacity, session
-   delta. Read automatically after a pack is processed (zero extra
-   taps): one identified API read (q=cards+info -> INFO BANK /
-   NUM_CARDS) with deck-page DOM text as fallback (capacity is only
-   on the page, so last known capacity persists). Snapshot passes
-   back in mfBank like mfTaps; merge is per-puppet newest-wins, so a
-   revisited return URL never double-counts. Asks placed but not yet
-   settled are NOT in bank until the market settles them. */
-function mfBankNum(v){var n=Math.floor(Number(v)||0);return n>0?n:0;}
-function mfBankCents(v){
-  if(v==null)return null;
-  var n=parseFloat(String(v).replace(/,/g,''));
-  return isFinite(n)?Math.round(n*100):null;}
-function mfParseDeckInfo(xml){
-  var s=String(xml||''), out={bankCents:null,numCards:null,capacity:null};
-  var m=s.match(/<BANK>([\d.,]+)<\/BANK>/i);
-  if(m)out.bankCents=mfBankCents(m[1]);
-  m=s.match(/<NUM_CARDS>([\d,]+)<\/NUM_CARDS>/i);
-  if(m)out.numCards=parseInt(m[1].replace(/,/g,''),10);
-  m=s.match(/<(?:DECK_)?CAPACITY>([\d,]+)<\/(?:DECK_)?CAPACITY>/i)
-    ||s.match(/<MAX_CARDS>([\d,]+)<\/MAX_CARDS>/i);
-  if(m)out.capacity=parseInt(m[1].replace(/,/g,''),10);
-  return (out.bankCents!=null||out.numCards!=null||out.capacity!=null)?out:null;}
-function mfParseDeckDom(text){
-  var s=String(text||'').replace(/\s+/g,' ');
-  var out={bankCents:null,numCards:null,capacity:null}, m;
-  m=s.match(/bank[^0-9]{0,24}([\d,]+\.\d{2})/i);
-  if(m)out.bankCents=mfBankCents(m[1]);
-  m=s.match(/([\d,]+)\s*(?:\/|of)\s*([\d,]+)\s*cards/i)
-    ||s.match(/cards[^0-9]{0,16}([\d,]+)\s*(?:\/|of)\s*([\d,]+)/i);
-  if(m){out.numCards=parseInt(m[1].replace(/,/g,''),10);
-    out.capacity=parseInt(m[2].replace(/,/g,''),10);}
-  if(out.capacity==null){
-    m=s.match(/deck (?:capacity|space)[^0-9]{0,24}([\d,]+)/i);
-    if(m)out.capacity=parseInt(m[1].replace(/,/g,''),10);}
-  if(out.numCards==null){
-    m=s.match(/([\d,]+)\s*cards?\b/i);
-    if(m)out.numCards=parseInt(m[1].replace(/,/g,''),10);}
-  return (out.bankCents!=null||out.numCards!=null||out.capacity!=null)?out:null;}
-function mfCanonBankNation(s){
-  return String(s||'').trim().toLowerCase().replace(/\s+/g,'_');}
-function mfNormalizeBankEntry(raw){
-  raw=(raw&&typeof raw==='object')?raw:{};
-  var bank=(raw.bank==null?null:Math.round(Number(raw.bank)||0));
-  return {bank:bank,
-    base:(raw.base==null?bank:Math.round(Number(raw.base)||0)),
-    prev:(raw.prev==null?null:Math.round(Number(raw.prev)||0)),
-    cards:(raw.cards==null?null:mfBankNum(raw.cards)),
-    capacity:(raw.capacity==null?null:mfBankNum(raw.capacity)),
-    ts:mfBankNum(raw.ts)};}
-function mfNormalizeBankState(raw){
-  raw=(raw&&typeof raw==='object')?raw:{};
-  var puppets={}, src=(raw.puppets&&typeof raw.puppets==='object')?raw.puppets:{};
-  Object.keys(src).slice(0,300).forEach(function(n){
-    var name=mfCanonBankNation(n);
-    if(name)puppets[name]=mfNormalizeBankEntry(src[n]);});
-  return {v:1,sessionId:String(raw.sessionId||'')
-    .replace(/[^A-Za-z0-9_-]/g,'').slice(0,64),puppets:puppets};}
-/* New farming session: session delta restarts from last known bank. */
-function mfRebaseBankSession(state,sessionId){
-  var out=mfNormalizeBankState(state);
-  out.sessionId=String(sessionId||'').replace(/[^A-Za-z0-9_-]/g,'').slice(0,64);
-  Object.keys(out.puppets).forEach(function(n){
-    var e=out.puppets[n];e.base=e.bank;e.prev=null;});
-  return out;}
-function mfRecordBank(state,nation,info,now,sessionId){
-  var out=mfNormalizeBankState(state);
-  var name=mfCanonBankNation(nation);
-  if(!name||!info)return out;
-  if(sessionId&&sessionId!==out.sessionId)
-    out=mfRebaseBankSession(out,sessionId);
-  var e=out.puppets[name]||mfNormalizeBankEntry(null);
-  if(info.bankCents!=null){
-    if(e.bank!=null&&e.bank!==info.bankCents)e.prev=e.bank;
-    if(e.base==null)e.base=(e.prev!=null?e.prev:info.bankCents);
-    e.bank=info.bankCents;}
-  if(info.numCards!=null)e.cards=mfBankNum(info.numCards);
-  if(info.capacity!=null&&info.capacity>0)e.capacity=mfBankNum(info.capacity);
-  e.ts=mfBankNum(now)||Date.now();
-  out.puppets[name]=e;
-  return out;}
-function mfMergeBankState(local,snapshot){
-  var out=mfNormalizeBankState(local);
-  if(!snapshot)return out;
-  var snap=mfNormalizeBankState(snapshot);
-  Object.keys(snap.puppets).forEach(function(n){
-    var cur=out.puppets[n], inc=snap.puppets[n];
-    if(!cur||inc.ts>=cur.ts){
-      /* keep a known capacity if the newer read lacked one */
-      if(cur&&inc.capacity==null)inc.capacity=cur.capacity;
-      out.puppets[n]=inc;}
-    else if(cur.capacity==null&&inc.capacity!=null)cur.capacity=inc.capacity;});
-  var snapMax=Object.keys(snap.puppets).reduce(function(a,n){
-    return Math.max(a,snap.puppets[n].ts||0);},0);
-  var outMax=Object.keys(out.puppets).reduce(function(a,n){
-    return Math.max(a,out.puppets[n].ts||0);},0);
-  if(snap.sessionId&&snapMax>=outMax)out.sessionId=snap.sessionId;
-  return out;}
-function mfEncodeBank(state){
-  var s=mfNormalizeBankState(state);
-  var rows=Object.keys(s.puppets).sort().map(function(n){var e=s.puppets[n];
-    return [n,e.bank,e.base,e.prev,e.cards,e.capacity,e.ts];});
-  if(!rows.length)return '';
-  var json=JSON.stringify({v:1,s:s.sessionId,p:rows});
-  var b64=(typeof btoa!=='undefined')?btoa(json)
-    :Buffer.from(json,'utf8').toString('base64');
-  return b64.replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');}
-function mfDecodeBank(str){
-  if(!str)return null;
-  try{var b64=String(str).replace(/-/g,'+').replace(/_/g,'/');
-    while(b64.length%4)b64+='=';
-    var json=(typeof atob!=='undefined')?atob(b64)
-      :Buffer.from(b64,'base64').toString('utf8');
-    var parsed=JSON.parse(json);
-    if(!parsed||parsed.v!==1)return null;
-    var puppets={};
-    (parsed.p||[]).forEach(function(r){
-      if(!Array.isArray(r)||!r[0])return;
-      puppets[r[0]]={bank:r[1],base:r[2],prev:r[3],cards:r[4],
-        capacity:r[5],ts:r[6]};});
-    return mfNormalizeBankState({sessionId:parsed.s,puppets:puppets});
-  }catch(e){return null;}}
-function mfBankTotals(state,nations){
-  var s=mfNormalizeBankState(state);
-  var names=nations&&nations.length
-    ?nations.map(mfCanonBankNation).filter(function(n){return s.puppets[n];})
-    :Object.keys(s.puppets);
-  var out={bankCents:0,deltaCents:0,cards:0,capacity:0,count:0,known:0};
-  names.forEach(function(n){var e=s.puppets[n];if(!e)return;
-    out.count++;
-    if(e.bank!=null){out.known++;out.bankCents+=e.bank;
-      if(e.base!=null)out.deltaCents+=e.bank-e.base;}
-    if(e.cards!=null)out.cards+=e.cards;
-    if(e.capacity!=null)out.capacity+=e.capacity;});
-  return out;}
-function mfFmtBankCents(c){
-  if(c==null)return '—';
-  var sign=c<0?'-':'', a=Math.abs(c);
-  return sign+Math.floor(a/100)+'.'+('0'+(a%100)).slice(-2);}
-function mfFmtSignedCents(c){
-  if(c==null)return '';
-  return (c>0?'+':'')+mfFmtBankCents(c);}
-function mfCapacityPct(e){
-  if(!e||e.cards==null||!e.capacity)return null;
-  return Math.round(100*e.cards/e.capacity);}
-function mfBankLine(e){
-  if(!e||(e.bank==null&&e.cards==null))return '';
-  var parts=[];
-  if(e.bank!=null){
-    var d=(e.base!=null)?e.bank-e.base:null;
-    parts.push('Bank '+mfFmtBankCents(e.bank)
-      +(d?' ('+mfFmtSignedCents(d)+' session)':''));}
-  if(e.cards!=null){
-    var pct=mfCapacityPct(e);
-    parts.push(e.cards.toLocaleString('en-US')
-      +(e.capacity?' / '+e.capacity.toLocaleString('en-US'):'')
-      +' cards'+(pct!=null?' ('+pct+'%)':'')
-      +(pct!=null&&pct>=100?' — deck full'
-        :pct!=null&&pct>=90?' — near full':''));}
-  return parts.join(' · ');}
 
 /* ---- skip-queue chain (mirrored in the userscript) ----
    Queue links carry the next ~5 stops in mfChain; the userscript
@@ -1281,12 +1115,6 @@ if(typeof module!=='undefined'&&module.exports){
     mfNewTapSession:mfNewTapSession,mfResetTapStats:mfResetTapStats,mfCountTap:mfCountTap,
     mfEncodeTapStats:mfEncodeTapStats,mfDecodeTapStats:mfDecodeTapStats,
     mfMergeTapStats:mfMergeTapStats,
-    mfParseDeckInfo:mfParseDeckInfo,mfParseDeckDom:mfParseDeckDom,
-    mfNormalizeBankState:mfNormalizeBankState,mfRebaseBankSession:mfRebaseBankSession,
-    mfRecordBank:mfRecordBank,mfMergeBankState:mfMergeBankState,
-    mfEncodeBank:mfEncodeBank,mfDecodeBank:mfDecodeBank,mfBankTotals:mfBankTotals,
-    mfFmtBankCents:mfFmtBankCents,mfFmtSignedCents:mfFmtSignedCents,
-    mfCapacityPct:mfCapacityPct,mfBankLine:mfBankLine,
     MF_SWIPE_MIN_PX:MF_SWIPE_MIN_PX,MF_SWEEP_PX:MF_SWEEP_PX,
     MF_SWEEP_COOLDOWN_MS:MF_SWEEP_COOLDOWN_MS,mfSweepStep:mfSweepStep,
     mfSheetSweepStart:mfSheetSweepStart,mfSheetSweepAction:mfSheetSweepAction,
@@ -1304,7 +1132,7 @@ if(typeof module!=='undefined'&&module.exports){
 /* ================= app ================= */
 if(typeof document!=='undefined'){
 var $=function(id){return document.getElementById(id);};
-var LS={setup:'mf_setup',queue:'mf_queue',stats:'mf_stats',tapStats:'mf_tap_stats',bankStats:'mf_bank_stats'};
+var LS={setup:'mf_setup',queue:'mf_queue',stats:'mf_stats',tapStats:'mf_tap_stats'};
 function lsGet(k,d){try{var v=localStorage.getItem(k);return v?JSON.parse(v):d;}catch(e){return d;}}
 function lsSet(k,v){try{localStorage.setItem(k,JSON.stringify(v));}catch(e){}}
 var setup=lsGet(LS.setup,{main:'',shared:'',puppets:'',inlinePacks:true,swipeDeck:true,sellMode:false,sellCfg:null,sellTs:0,autoFlip:true,autoFlipTs:0,ultraLight:false,ultraLightTs:0,sweep:true,sweepTs:0,tapAnywhere:true,tapAnywhereTs:0,shake:true,shakeTs:0,anyInput:true,anyInputTs:0,skipQueue:true,skipTs:0});
@@ -1312,8 +1140,7 @@ setup.sellCfg=mfNormalizeSellCfg(setup.sellCfg);
 var queue=lsGet(LS.queue,null); /* {items:[],idx:0,pendingId:null,builtAt} */
 var stats=lsGet(LS.stats,{issues:0,packs:0,startedAt:null,sold:0,gifted:0,sellTotal:0,lastPack:null});
 var tapStats=mfNormalizeTapStats(lsGet(LS.tapStats,null));
-var bankStats=mfNormalizeBankState(lsGet(LS.bankStats,null));
-function persistBankStats(){lsSet(LS.bankStats,bankStats);}
+try{localStorage.removeItem('mf_bank_stats');}catch(e){}
 function genTapSessionId(){return 's'+Date.now().toString(36)+Math.random().toString(36).slice(2,8);}
 function persistTapStats(){lsSet(LS.tapStats,tapStats);}
 function fmtTapRatio(v){return v==null?'—':v.toFixed(1);}
@@ -1332,37 +1159,6 @@ function tapStatsHtml(){
     +fmtTapRatio(o.perCard)+'</b> ('+tapStats.overall.cards+' cards)</div>'
     +'<table><tr><th>Action</th><th>Session</th><th>Overall</th></tr>'
     +rows+'</table></div>';
-}
-function bankStatsHtml(){
-  var puppets=parsePuppets(setup.puppets).map(function(p){return p.nation;});
-  var names=puppets.length?puppets:Object.keys(bankStats.puppets).sort();
-  var t=mfBankTotals(bankStats,names);
-  if(!t.known&&!t.cards)return '<div class="tapstats"><div class="small">'
-    +'Bank + deck capacity appear here automatically after each pack '
-    +'is processed — no extra taps.</div></div>';
-  var rows=names.filter(function(n){return bankStats.puppets[n];})
-    .map(function(n){var e=bankStats.puppets[n],pct=mfCapacityPct(e);
-      var warn=pct!=null&&pct>=90;
-      return '<tr'+(warn?' class="warn"':'')+'><td>'+n.replace(/_/g,' ')
-        +'</td><td>'+mfFmtBankCents(e.bank)+'</td><td>'
-        +(e.bank!=null&&e.base!=null?mfFmtSignedCents(e.bank-e.base):'—')
-        +'</td><td>'+(e.cards==null?'—':e.cards.toLocaleString('en-US')
-          +(e.capacity?' / '+e.capacity.toLocaleString('en-US'):'')
-          +(pct!=null?' ('+pct+'%)':''))+'</td></tr>';}).join('');
-  return '<div class="tapstats"><div>Bank (all puppets): <b>'
-    +mfFmtBankCents(t.bankCents)+'</b> · session <b>'
-    +mfFmtSignedCents(t.deltaCents)+'</b> · cards <b>'
-    +t.cards.toLocaleString('en-US')
-    +(t.capacity?' / '+t.capacity.toLocaleString('en-US'):'')+'</b></div>'
-    +'<table><tr><th>Puppet</th><th>Bank</th><th>Session Δ</th>'
-    +'<th>Cards / capacity</th></tr>'+rows+'</table>'
-    +'<div class="small">Updated automatically after each pack; '
-    +'asks placed count once the market settles them.</div></div>';
-}
-function renderBankStats(){
-  var html=bankStatsHtml();
-  if($('bankStatsSetup'))$('bankStatsSetup').innerHTML=html;
-  if($('bankStatsQueue'))$('bankStatsQueue').innerHTML=html;
 }
 function renderTapStats(){
   var html=tapStatsHtml();
@@ -1462,7 +1258,6 @@ function startBuild(mode){
     build:newBuildState(puppets,mode)};
   stats={issues:0,packs:0,startedAt:Date.now(),sold:0,gifted:0,sellTotal:0,lastPack:null};lsSet(LS.stats,stats);
   tapStats=mfNewTapSession(tapStats,Date.now(),genTapSessionId());persistTapStats();
-  bankStats=mfRebaseBankSession(bankStats,tapStats.session.id);persistBankStats();
   persistQueue();
   view='queue';render();
   runBuild(buildGen);
@@ -1637,7 +1432,7 @@ function setSettingsOpen(open){
   if(open){
     if(settingsOpen)return;
     settingsOpen=true;
-    fillSetup();renderTapStats();renderBankStats();
+    fillSetup();renderTapStats();
     document.body.classList.add('mf-settings-open');
     $('setup').classList.remove('hidden');
     $('setup').scrollTop=0;
@@ -2072,7 +1867,7 @@ function render(){
     view='setup';
     $('queue').classList.add('hidden');$('setup').classList.remove('hidden');
     $('resumeRow').classList.toggle('hidden',!queue);
-    renderTapStats();renderBankStats();
+    renderTapStats();
     setPrimary('Build queue ▶','blue',buildQueue);
     return;
   }
@@ -2117,7 +1912,7 @@ function render(){
       +'<div>Gifted: <b>'+(stats.gifted||0)+'</b></div>':'')
     +'<div>Elapsed: <b>'+fmtDur(elapsed)+'</b></div>'
     +'<div>Est. remaining: <b>'+eta+'</b></div>';
-  renderTapStats();renderBankStats();
+  renderTapStats();
   if(stats.lastPack){var lp=stats.lastPack;
     $('lastPack').textContent='Last pack: sold '+lp.sold+' @ '+lp.soldTotal.toFixed(2)
       +' · gifted '+lp.gifted+' · kept '+lp.kept+' · junked '+lp.junked
@@ -2144,8 +1939,6 @@ function render(){
       +cur.nation.replace(/_/g,' ')+'</div>'
       +'<div class="small">Stop '+(queue.idx+1)+' of '+total+(buildActive()?' so far':'')
       +(queue.items[queue.idx-1]&&queue.items[queue.idx-1].nation!==cur.nation?' · login switch coming up':'')
-      +(mfBankLine(bankStats.puppets[cur.nation])
-        ?'<div class="small">'+mfBankLine(bankStats.puppets[cur.nation])+'</div>':'')
       +'</div>';
     if(pending) setPrimary('✓ Done — next','',function(){advance('done');});
     else setPrimary('Next: '+label+' ▶','',openCurrent);
@@ -2171,7 +1964,7 @@ async function openCurrent(){
     ?queue.items.slice(queue.idx+1)
       .filter(function(x){return x.status==='todo';}).slice(0,MF_CHAIN_MAX)
     :[];
-  location.href=itemUrl(cur,setup.main,returnUrl(),setup.inlinePacks,setup.swipeDeck,{sellMode:setup.sellMode,sellCfg:setup.sellCfg,sellTs:setup.sellTs,autoFlip:setup.autoFlip,autoFlipTs:setup.autoFlipTs,ultraLight:setup.ultraLight,ultraLightTs:setup.ultraLightTs,sweep:setup.sweep,sweepTs:setup.sweepTs,tapAnywhere:setup.tapAnywhere,tapAnywhereTs:setup.tapAnywhereTs,shake:setup.shake,shakeTs:setup.shakeTs,anyInput:setup.anyInput,anyInputTs:setup.anyInputTs,skipQueue:setup.skipQueue,skipTs:setup.skipTs,chain:chain,tapSession:tapStats.session.id,tapSessionTs:tapStats.session.startedAt,tapResetTs:tapStats.resetTs,bank:bankStats});
+  location.href=itemUrl(cur,setup.main,returnUrl(),setup.inlinePacks,setup.swipeDeck,{sellMode:setup.sellMode,sellCfg:setup.sellCfg,sellTs:setup.sellTs,autoFlip:setup.autoFlip,autoFlipTs:setup.autoFlipTs,ultraLight:setup.ultraLight,ultraLightTs:setup.ultraLightTs,sweep:setup.sweep,sweepTs:setup.sweepTs,tapAnywhere:setup.tapAnywhere,tapAnywhereTs:setup.tapAnywhereTs,shake:setup.shake,shakeTs:setup.shakeTs,anyInput:setup.anyInput,anyInputTs:setup.anyInputTs,skipQueue:setup.skipQueue,skipTs:setup.skipTs,chain:chain,tapSession:tapStats.session.id,tapSessionTs:tapStats.session.startedAt,tapResetTs:tapStats.resetTs});
 }
 
 /* return flow: userscript links back with ?done=<itemid> */
@@ -2199,10 +1992,6 @@ async function openCurrent(){
     var tapSnap=mfDecodeTapStats(q.get('mfTaps'));
     if(tapSnap){tapStats=mfMergeTapStats(tapStats,tapSnap);persistTapStats();}
   }
-  if(q.get('mfBank')){
-    var bankSnap=mfDecodeBank(q.get('mfBank'));
-    if(bankSnap){bankStats=mfMergeBankState(bankStats,bankSnap);persistBankStats();}
-  }
   if(q.get('mfResults')&&(!applied||applied.newlyDone>0)){
     var res=mfDecodeResults(q.get('mfResults'));
     stats.lastPack=res;stats.sold=(stats.sold||0)+res.sold;
@@ -2210,7 +1999,7 @@ async function openCurrent(){
     stats.sellTotal=(stats.sellTotal||0)+res.soldTotal;
     lsSet(LS.stats,stats);
   }
-  if(doneId||doneChain||q.get('mfResults')||q.get('mfTaps')||q.get('mfBank'))
+  if(doneId||doneChain||q.get('mfResults')||q.get('mfTaps'))
     history.replaceState(null,'',returnUrl());
 })();
 /* Back-button return: bfcache restore re-renders and shows the pending prompt. */
@@ -2264,7 +2053,7 @@ $('clear').onclick=function(){
   if(!confirm('Delete setup, queue and stats from this phone?'))return;
   pauseBuildNow(); /* cancel any pending build */
   Object.values(LS).forEach(function(k){localStorage.removeItem(k);});
-  setup={main:'',shared:'',puppets:'',inlinePacks:true,swipeDeck:true,sellMode:false,sellCfg:mfDefaultSellCfg(),sellTs:0,autoFlip:true,autoFlipTs:0,ultraLight:false,ultraLightTs:0,sweep:true,sweepTs:0,tapAnywhere:true,tapAnywhereTs:0,shake:true,shakeTs:0,anyInput:true,anyInputTs:0,skipQueue:true,skipTs:0};queue=null;stats={issues:0,packs:0,startedAt:null,sold:0,gifted:0,sellTotal:0,lastPack:null};tapStats=mfNormalizeTapStats(null);bankStats=mfNormalizeBankState(null);
+  setup={main:'',shared:'',puppets:'',inlinePacks:true,swipeDeck:true,sellMode:false,sellCfg:mfDefaultSellCfg(),sellTs:0,autoFlip:true,autoFlipTs:0,ultraLight:false,ultraLightTs:0,sweep:true,sweepTs:0,tapAnywhere:true,tapAnywhereTs:0,shake:true,shakeTs:0,anyInput:true,anyInputTs:0,skipQueue:true,skipTs:0};queue=null;stats={issues:0,packs:0,startedAt:null,sold:0,gifted:0,sellTotal:0,lastPack:null};tapStats=mfNormalizeTapStats(null);
   closeSettingsForAction();
   view='setup';fillSetup();$('log').textContent='Cleared.';render();
 };
