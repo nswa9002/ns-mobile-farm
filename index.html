@@ -8,7 +8,7 @@
      extensions (the Userscripts app) do not run inside standalone
      home-screen web apps. -->
 <title>NS Mobile Farm</title>
-<!-- sheet v3.29.0 (NationStates dark theme) -->
+<!-- sheet v3.30.0 (NationStates dark theme) -->
 <style>
   /* NationStates dark theme: deep navy/charcoal, gold, cream text. Simple and flat. */
   :root{--bg:#0e1626;--card:#16233c;--ink:#f2e9d0;--mut:#b3a888;--navy:#f2e9d0;
@@ -201,6 +201,29 @@ Every issue, pack and login is your own gesture — nothing fires on its own.</d
   the same toggle; whichever you changed most recently wins. Toggling here
   auto-saves.</p>
   <label style="display:flex;gap:10px;align-items:center;font-size:16px;color:var(--ink)">
+    <input type="checkbox" id="tapAnywhere" checked style="width:26px;height:26px">
+    Tap anywhere — tap blank page fires the current big bar</label>
+  <p class="small">On (default): a short tap on any non-interactive part of this
+  sheet or a NationStates page fires whatever big bar is showing, same exclusions
+  as sweep (captcha, settings/Setup, inputs, actual links/buttons, issue options).
+  Sent as <code>mfTapAny</code>; ⚙ mirrors it; newest change wins. Auto-saves.</p>
+  <label style="display:flex;gap:10px;align-items:center;font-size:16px;color:var(--ink)">
+    <input type="checkbox" id="shake" checked style="width:26px;height:26px">
+    Shake to trigger — a wrist shake fires the current big bar</label>
+  <p class="small">Needs a one-time motion permission: tap
+  <button type="button" id="enableShake">Enable shake</button>
+  <span id="shakeStatus"></span> here and/or in the userscript ⚙ on NationStates
+  (permission is per site). Sent as <code>mfShake</code>; newest change wins. Auto-saves.</p>
+  <label style="display:flex;gap:10px;align-items:center;font-size:16px;color:var(--ink)">
+    <input type="checkbox" id="voice" checked style="width:26px;height:26px">
+    Voice — say “next”, “go” or “yes” to fire the current big bar</label>
+  <p class="small">Needs mic permission: tap
+  <button type="button" id="enableVoice">Enable voice</button>
+  <span id="voiceStatus"></span> here and/or in ⚙. iOS Safari speech-recognition
+  support is spotty — if it says unsupported, shake/tap/sweep still work. Audio
+  goes only to the browser's own speech service; this page never records or sends
+  audio itself. Sent as <code>mfVoice</code>; newest change wins. Auto-saves.</p>
+  <label style="display:flex;gap:10px;align-items:center;font-size:16px;color:var(--ink)">
     <input type="checkbox" id="sellMode" style="width:26px;height:26px">
     Inline sell mode — big bar sells/gifts pack cards</label>
   <p class="small">Own mode, takes precedence over inline processing and
@@ -282,7 +305,7 @@ Every issue, pack and login is your own gesture — nothing fires on its own.</d
   leaving and coming back resumes.</p>
 </section>
 
-<div id="sweepStatus" class="small" style="margin:2px 2px 10px">Last sweep: (none yet)</div>
+<div id="sweepStatus" class="small" style="margin:2px 2px 10px">Last trigger: (none yet)</div>
 <!-- One primary button for every state; only its label/action change, never its spot. -->
 <button id="primary" class="blue">Build queue</button>
 
@@ -352,6 +375,12 @@ function itemUrl(item, main, returnUrl, inlinePacks, swipeDeck, opts){
     +'&mfUltraLightTs='+((opts&&opts.ultraLightTs)||0)
     +'&mfSweep='+((opts&&opts.sweep===false)?'0':'1')
     +'&mfSweepTs='+((opts&&opts.sweepTs)||0)
+    +'&mfTapAny='+((opts&&opts.tapAnywhere===false)?'0':'1')
+    +'&mfTapAnyTs='+((opts&&opts.tapAnywhereTs)||0)
+    +'&mfShake='+((opts&&opts.shake===false)?'0':'1')
+    +'&mfShakeTs='+((opts&&opts.shakeTs)||0)
+    +'&mfVoice='+((opts&&opts.voice===false)?'0':'1')
+    +'&mfVoiceTs='+((opts&&opts.voiceTs)||0)
     +((opts&&opts.ultraLight)?'&template=none':'')
     +'&mfSkipQueue='+((opts&&opts.skipQueue===false)?'0':'1')
     +'&mfSkipTs='+((opts&&opts.skipTs)||0)
@@ -487,6 +516,40 @@ function mfSheetSweepAction(s){
   if(!st.hasFn)return no(st.building?'building':'no-action');
   if(st.disabled)return no(st.building?'building':'bar-disabled');
   return{action:'primary',reason:'fired',label:st.label||''};
+}
+
+/* Easy inputs (tap anywhere / shake / voice): pure helpers, mirrored
+   in the userscript. Shared 350ms cooldown across all triggers. */
+var MF_TRIGGER_COOLDOWN_MS=350;
+function mfTriggerCooldownOk(lastAt,now){
+  return (Number(now)||0)-((lastAt==null||lastAt===-Infinity)?-Infinity:Number(lastAt))
+    >=MF_TRIGGER_COOLDOWN_MS;
+}
+function mfTapGesture(start,end){
+  if(!start||!end)return{fire:false,reason:'no-touch'};
+  var ms=end.t-start.t, dist=Math.hypot(end.x-start.x,end.y-start.y);
+  if(dist>16)return{fire:false,reason:'moved'};
+  if(ms>600)return{fire:false,reason:'held'};
+  return{fire:true,reason:'tap'};
+}
+var MF_SHAKE_THRESHOLD=18;
+function mfShakeStep(state,sample,t){
+  var st={lastFireAt:-Infinity};
+  if(state&&state.lastFireAt!==undefined)st.lastFireAt=state.lastFireAt;
+  var a=sample||{};
+  if([a.x,a.y,a.z].some(function(v){return v==null||!isFinite(v);}))
+    return{state:st,fire:false,reason:'no-motion'};
+  var mag=Math.hypot(a.x,a.y,a.z);
+  if(mag<MF_SHAKE_THRESHOLD)
+    return{state:st,fire:false,reason:'below-threshold',mag:mag};
+  if(!mfTriggerCooldownOk(st.lastFireAt,t))
+    return{state:st,fire:false,reason:'cooldown',mag:mag};
+  st.lastFireAt=t;
+  return{state:st,fire:true,reason:'shake',mag:mag};
+}
+function mfVoiceWordMatch(transcript){
+  var m=String(transcript||'').toLowerCase().match(/\b(next|go|yes)\b/);
+  return m?m[1]:null;
 }
 /* Abort vs CORS: tapping Next mid-build navigates away and aborts the
    in-flight fetch, which Safari reports as a TypeError — the SAME error
@@ -1083,7 +1146,10 @@ if(typeof module!=='undefined'&&module.exports){
     mfCapacityPct:mfCapacityPct,mfBankLine:mfBankLine,
     MF_SWIPE_MIN_PX:MF_SWIPE_MIN_PX,MF_SWEEP_PX:MF_SWEEP_PX,
     MF_SWEEP_COOLDOWN_MS:MF_SWEEP_COOLDOWN_MS,mfSweepStep:mfSweepStep,
-    mfSheetSweepStart:mfSheetSweepStart,mfSheetSweepAction:mfSheetSweepAction};
+    mfSheetSweepStart:mfSheetSweepStart,mfSheetSweepAction:mfSheetSweepAction,
+    MF_TRIGGER_COOLDOWN_MS:MF_TRIGGER_COOLDOWN_MS,mfTriggerCooldownOk:mfTriggerCooldownOk,
+    mfTapGesture:mfTapGesture,MF_SHAKE_THRESHOLD:MF_SHAKE_THRESHOLD,
+    mfShakeStep:mfShakeStep,mfVoiceWordMatch:mfVoiceWordMatch};
 }
 
 /* ================= app ================= */
@@ -1092,7 +1158,7 @@ var $=function(id){return document.getElementById(id);};
 var LS={setup:'mf_setup',queue:'mf_queue',stats:'mf_stats',tapStats:'mf_tap_stats',bankStats:'mf_bank_stats'};
 function lsGet(k,d){try{var v=localStorage.getItem(k);return v?JSON.parse(v):d;}catch(e){return d;}}
 function lsSet(k,v){try{localStorage.setItem(k,JSON.stringify(v));}catch(e){}}
-var setup=lsGet(LS.setup,{main:'',shared:'',puppets:'',inlinePacks:true,swipeDeck:true,sellMode:false,sellCfg:null,sellTs:0,autoFlip:true,autoFlipTs:0,ultraLight:false,ultraLightTs:0,sweep:true,sweepTs:0,skipQueue:true,skipTs:0});
+var setup=lsGet(LS.setup,{main:'',shared:'',puppets:'',inlinePacks:true,swipeDeck:true,sellMode:false,sellCfg:null,sellTs:0,autoFlip:true,autoFlipTs:0,ultraLight:false,ultraLightTs:0,sweep:true,sweepTs:0,tapAnywhere:true,tapAnywhereTs:0,shake:true,shakeTs:0,voice:true,voiceTs:0,skipQueue:true,skipTs:0});
 setup.sellCfg=mfNormalizeSellCfg(setup.sellCfg);
 var queue=lsGet(LS.queue,null); /* {items:[],idx:0,pendingId:null,builtAt} */
 var stats=lsGet(LS.stats,{issues:0,packs:0,startedAt:null,sold:0,gifted:0,sellTotal:0,lastPack:null});
@@ -1179,7 +1245,7 @@ function readSellCfg(){
   return mfNormalizeSellCfg({rarities:r});
 }
 function applyUltraLight(){document.body.classList.toggle('mf-ultralight',!!setup.ultraLight);}
-function fillSetup(){$('main').value=setup.main||'';$('shared').value=setup.shared||'';$('puppets').value=setup.puppets||'';$('inlinePacks').checked=setup.inlinePacks!==false;$('swipeDeck').checked=setup.swipeDeck!==false;$('sellMode').checked=!!setup.sellMode;$('autoFlip').checked=setup.autoFlip!==false;$('ultraLight').checked=!!setup.ultraLight;$('sweep').checked=setup.sweep!==false;$('skipQueue').checked=setup.skipQueue!==false;applyUltraLight();renderSellCfg();}
+function fillSetup(){$('main').value=setup.main||'';$('shared').value=setup.shared||'';$('puppets').value=setup.puppets||'';$('inlinePacks').checked=setup.inlinePacks!==false;$('swipeDeck').checked=setup.swipeDeck!==false;$('sellMode').checked=!!setup.sellMode;$('autoFlip').checked=setup.autoFlip!==false;$('ultraLight').checked=!!setup.ultraLight;$('sweep').checked=setup.sweep!==false;$('tapAnywhere').checked=setup.tapAnywhere!==false;$('shake').checked=setup.shake!==false;$('voice').checked=setup.voice!==false;$('skipQueue').checked=setup.skipQueue!==false;applyUltraLight();renderSellCfg();}
 function readSetup(){
   var prev=setup, cfg=readSellCfg();
   /* sellTs = when inline-sell (toggle or knobs) last CHANGED here. It rides
@@ -1194,6 +1260,9 @@ function readSetup(){
   var ultraChanged=!!prev.ultraLight!==$('ultraLight').checked;
   var skipChanged=(prev.skipQueue!==false)!==$('skipQueue').checked;
   var sweepChanged=(prev.sweep!==false)!==$('sweep').checked;
+  var tapAnyChanged=(prev.tapAnywhere!==false)!==$('tapAnywhere').checked;
+  var shakeChanged=(prev.shake!==false)!==$('shake').checked;
+  var voiceChanged=(prev.voice!==false)!==$('voice').checked;
   setup={main:$('main').value.trim(),shared:$('shared').value,
     puppets:$('puppets').value.trim(),inlinePacks:$('inlinePacks').checked,swipeDeck:$('swipeDeck').checked,
     sellMode:$('sellMode').checked,sellCfg:cfg,
@@ -1204,6 +1273,12 @@ function readSetup(){
     ultraLightTs:ultraChanged?Date.now():(prev.ultraLightTs||0),
     sweep:$('sweep').checked,
     sweepTs:sweepChanged?Date.now():(prev.sweepTs||0),
+    tapAnywhere:$('tapAnywhere').checked,
+    tapAnywhereTs:tapAnyChanged?Date.now():(prev.tapAnywhereTs||0),
+    shake:$('shake').checked,
+    shakeTs:shakeChanged?Date.now():(prev.shakeTs||0),
+    voice:$('voice').checked,
+    voiceTs:voiceChanged?Date.now():(prev.voiceTs||0),
     skipQueue:$('skipQueue').checked,
     skipTs:skipChanged?Date.now():(prev.skipTs||0)};
   applyUltraLight();
@@ -1413,16 +1488,23 @@ var mfLastSweep='(none yet)';
 function setSweepStatus(msg){
   mfLastSweep=msg;
   var el=$('sweepStatus');
-  if(el)el.textContent='Last sweep: '+msg;
+  if(el)el.textContent='Last trigger: '+msg;
 }
+var mfLastTriggerAt=-Infinity;
+function tapAnyOn(){return setup.tapAnywhere!==false;}
+function shakeOn(){return setup.shake!==false;}
+function voiceOn(){return setup.voice!==false;}
 function sweepOn(){return setup.sweep!==false;}
 /* Fire the current primary action from a sweep, if the decision
    allows it; record the outcome either way. Shared by the on-bar
    sweep and the anywhere-on-the-page sweep. */
 function fireSheetSweep(via,startReason){
+  if(!mfTriggerCooldownOk(mfLastTriggerAt,Date.now())){
+    setSweepStatus('ignored: cooldown (via '+via+')');return false;
+  }
   var btn=$('primary');
   var decision=mfSheetSweepAction({
-    sweepOn:sweepOn(),navigating:navigatingAway,building:building,
+    sweepOn:(via==='sweep'||via==='on-bar'||via==='scroll'||via==='pointer'||via==='touch')?sweepOn():true,navigating:navigatingAway,building:building,
     hasFn:!!primaryAction,disabled:!!btn.disabled,
     label:(btn.textContent||'').trim().slice(0,40)});
   if(!decision.action){
@@ -1430,6 +1512,7 @@ function fireSheetSweep(via,startReason){
       +' (start '+startReason+', via '+via+')');
     return false;
   }
+  mfLastTriggerAt=Date.now();
   setSweepStatus('fired "'+decision.label+'" (start '+startReason
     +', via '+via+')');
   btn.classList.add('mf-swiping');
@@ -1501,7 +1584,7 @@ attachSwipe($('primary'),function(){if(primaryAction)primaryAction();});
    coming), plus window scroll while the finger is down. */
 (function installSheetSweep(){
   var st=null,activeId=null,source=null;
-  var startX=0,startY=0,startScrollY=0,startReason='';
+  var startX=0,startY=0,startScrollY=0,startReason='',tapStart=null;
   function startInfo(t){
     var el=t&&t.nodeType===1?t:(t&&t.parentElement)||null;
     if(!el||!el.closest)return{tag:''};
@@ -1513,7 +1596,7 @@ attachSwipe($('primary'),function(){if(primaryAction)primaryAction();});
   }
   function down(id,x,y,target,src){
     if(activeId!==null)return;
-    if(!sweepOn()){setSweepStatus('ignored: sweep-off');return;}
+    if(!sweepOn()&&!tapAnyOn()){setSweepStatus('ignored: sweep-off');return;}
     var verdict=mfSheetSweepStart(startInfo(target),{view:view});
     if(!verdict.allowed){
       setSweepStatus('ignored start: '+verdict.reason);
@@ -1521,9 +1604,11 @@ attachSwipe($('primary'),function(){if(primaryAction)primaryAction();});
     }
     activeId=id;source=src;startReason=verdict.reason;
     startX=x;startY=y;startScrollY=window.scrollY||0;
+    tapStart={x:x,y:y,t:Date.now()};
     st=mfSweepStep(st,{type:'down',x:x,y:y,t:Date.now()}).state;
   }
   function move(id,x,y,src,e){
+    if(!sweepOn())return;
     if(activeId===null||id!==activeId||src!==source||!st)return;
     if(Math.hypot(x-startX,y-startY)>12&&e&&e.cancelable)e.preventDefault();
     var r=mfSweepStep(st,{type:'move',x:x,y:y,t:Date.now()});
@@ -1536,10 +1621,16 @@ attachSwipe($('primary'),function(){if(primaryAction)primaryAction();});
       setSweepStatus('ignored: '+r.reason+' (start '+startReason+')');
     }
   }
-  function end(id,src){
+  function end(id,src,x,y){
     if(activeId===null||id!==activeId||src!==source)return;
     activeId=null;source=null;
     st=mfSweepStep(st,{type:'up',x:startX,y:startY,t:Date.now()}).state;
+    if(tapAnyOn()&&tapStart&&x!=null){
+      var g=mfTapGesture(tapStart,{x:x,y:y,t:Date.now()});
+      if(g.fire)fireSheetSweep('tap-anywhere',startReason);
+      else setSweepStatus('ignored: tap-'+g.reason);
+    }
+    tapStart=null;
   }
   document.addEventListener('pointerdown',function(e){
     if(e.pointerType==='mouse')return;
@@ -1549,7 +1640,7 @@ attachSwipe($('primary'),function(){if(primaryAction)primaryAction();});
     move(e.pointerId,e.clientX,e.clientY,'pointer',e);
   },{passive:false});
   document.addEventListener('pointerup',function(e){
-    end(e.pointerId,'pointer');
+    end(e.pointerId,'pointer',e.clientX,e.clientY);
   },{passive:true});
   document.addEventListener('pointercancel',function(e){
     if(source==='pointer'&&e.pointerId===activeId)source='touch-pending';
@@ -1572,13 +1663,13 @@ attachSwipe($('primary'),function(){if(primaryAction)primaryAction();});
   },{passive:false});
   function touchEnd(e){
     var t=e.changedTouches&&e.changedTouches[0];
-    if(t)end(t.identifier,'touch');
+    if(t)end(t.identifier,'touch',t.clientX,t.clientY);
     if(source==='touch-pending'){activeId=null;source=null;}
   }
   document.addEventListener('touchend',touchEnd,{passive:true});
   document.addEventListener('touchcancel',touchEnd,{passive:true});
   window.addEventListener('scroll',function(){
-    if(activeId===null||!st)return;
+    if(!sweepOn()||activeId===null||!st)return;
     var dy=(window.scrollY||0)-startScrollY;
     if(Math.abs(dy)<MF_SWEEP_PX)return;
     var r=mfSweepStep(st,{type:'move',x:st.x,y:st.y+dy,t:Date.now()});
@@ -1589,6 +1680,78 @@ attachSwipe($('primary'),function(){if(primaryAction)primaryAction();});
     }
   },{passive:true});
 })();
+
+/* Shake + voice on the sheet: Enable buttons (Setup) request the
+   one-time permissions; armed flags persist per site. Voice uses the
+   browser speech service only — no audio recorded/sent by us. iOS
+   Safari recognition support is spotty; unsupported shows in Setup. */
+var mfShakeStatus='off',mfVoiceStatus='off',mfShakeListening=false;
+function setEasyStatus(){
+  if($('shakeStatus'))$('shakeStatus').textContent='('+mfShakeStatus+')';
+  if($('voiceStatus'))$('voiceStatus').textContent='('+mfVoiceStatus+')';
+}
+var mfShakeSt=null;
+function mfOnMotion(e){
+  if(!shakeOn())return;
+  var a=e.accelerationIncludingGravity||e.acceleration;
+  if(!a)return;
+  var r=mfShakeStep(mfShakeSt,a,Date.now());mfShakeSt=r.state;
+  if(r.fire)fireSheetSweep('shake','motion');
+}
+async function mfEnableShake(){
+  try{
+    if(typeof DeviceMotionEvent==='undefined'){
+      mfShakeStatus='unsupported on this browser';setEasyStatus();return mfShakeStatus;
+    }
+    if(typeof DeviceMotionEvent.requestPermission==='function'){
+      var res=await DeviceMotionEvent.requestPermission();
+      if(res!=='granted'){mfShakeStatus='permission '+res;setEasyStatus();return mfShakeStatus;}
+    }
+    try{localStorage.setItem('mf_shake_armed','1');}catch(e){}
+    if(!mfShakeListening){window.addEventListener('devicemotion',mfOnMotion);mfShakeListening=true;}
+    mfShakeStatus='listening';
+  }catch(e){mfShakeStatus='error: '+(e&&e.message||e);}
+  setEasyStatus();return mfShakeStatus;
+}
+var mfRecog=null,mfVoiceWanted=false;
+function mfStartVoice(){
+  var SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+  if(!SR){mfVoiceStatus='unsupported on this browser';setEasyStatus();return mfVoiceStatus;}
+  if(mfRecog)return mfVoiceStatus;
+  mfRecog=new SR();mfRecog.lang='en-US';mfRecog.continuous=true;mfRecog.interimResults=false;
+  mfRecog.onresult=function(e){
+    for(var i=e.resultIndex;i<e.results.length;i++){
+      if(!e.results[i].isFinal)continue;
+      var word=mfVoiceWordMatch(e.results[i][0].transcript);
+      if(word&&voiceOn())fireSheetSweep('voice:'+word,'mic');
+    }
+  };
+  mfRecog.onerror=function(e){
+    mfVoiceStatus='error: '+(e&&e.error||'unknown');setEasyStatus();
+    if(e&&(e.error==='not-allowed'||e.error==='service-not-allowed'))mfVoiceWanted=false;
+  };
+  mfRecog.onend=function(){
+    mfRecog=null;
+    if(mfVoiceWanted&&voiceOn())setTimeout(mfStartVoice,300);
+    else{mfVoiceStatus=voiceOn()?'stopped':'off';setEasyStatus();}
+  };
+  try{mfRecog.start();mfVoiceStatus='listening';}
+  catch(e){mfVoiceStatus='error: '+(e&&e.message||e);mfRecog=null;}
+  setEasyStatus();return mfVoiceStatus;
+}
+function mfEnableVoice(){
+  mfVoiceWanted=true;
+  try{localStorage.setItem('mf_voice_armed','1');}catch(e){}
+  return mfStartVoice();
+}
+try{
+  if(shakeOn()&&localStorage.getItem('mf_shake_armed')==='1')mfEnableShake();
+  else mfShakeStatus=shakeOn()?'needs Enable shake tap':'off';
+  if(voiceOn()&&localStorage.getItem('mf_voice_armed')==='1')mfEnableVoice();
+  else mfVoiceStatus=voiceOn()?'needs Enable voice tap':'off';
+}catch(e){}
+setEasyStatus();
+
 
 function render(){
   if(view==='setup'||!queue){
@@ -1694,7 +1857,7 @@ async function openCurrent(){
     ?queue.items.slice(queue.idx+1)
       .filter(function(x){return x.status==='todo';}).slice(0,MF_CHAIN_MAX)
     :[];
-  location.href=itemUrl(cur,setup.main,returnUrl(),setup.inlinePacks,setup.swipeDeck,{sellMode:setup.sellMode,sellCfg:setup.sellCfg,sellTs:setup.sellTs,autoFlip:setup.autoFlip,autoFlipTs:setup.autoFlipTs,ultraLight:setup.ultraLight,ultraLightTs:setup.ultraLightTs,sweep:setup.sweep,sweepTs:setup.sweepTs,skipQueue:setup.skipQueue,skipTs:setup.skipTs,chain:chain,tapSession:tapStats.session.id,tapSessionTs:tapStats.session.startedAt,tapResetTs:tapStats.resetTs,bank:bankStats});
+  location.href=itemUrl(cur,setup.main,returnUrl(),setup.inlinePacks,setup.swipeDeck,{sellMode:setup.sellMode,sellCfg:setup.sellCfg,sellTs:setup.sellTs,autoFlip:setup.autoFlip,autoFlipTs:setup.autoFlipTs,ultraLight:setup.ultraLight,ultraLightTs:setup.ultraLightTs,sweep:setup.sweep,sweepTs:setup.sweepTs,tapAnywhere:setup.tapAnywhere,tapAnywhereTs:setup.tapAnywhereTs,shake:setup.shake,shakeTs:setup.shakeTs,voice:setup.voice,voiceTs:setup.voiceTs,skipQueue:setup.skipQueue,skipTs:setup.skipTs,chain:chain,tapSession:tapStats.session.id,tapSessionTs:tapStats.session.startedAt,tapResetTs:tapStats.resetTs,bank:bankStats});
 }
 
 /* return flow: userscript links back with ?done=<itemid> */
@@ -1756,6 +1919,14 @@ $('ultraLight').addEventListener('change',function(){readSetup();
   log('Template none / ultra-light '+(setup.ultraLight?'ON':'OFF')+' — saved for all puppets.');render();});
 $('sweep').addEventListener('change',function(){readSetup();
   log('Sweep to trigger '+(setup.sweep?'ON':'OFF')+' — saved for all puppets.');});
+$('tapAnywhere').addEventListener('change',function(){readSetup();
+  log('Tap anywhere '+(setup.tapAnywhere?'ON':'OFF')+' — saved for all puppets.');});
+$('shake').addEventListener('change',function(){readSetup();
+  log('Shake to trigger '+(setup.shake?'ON':'OFF')+' — saved for all puppets.');});
+$('voice').addEventListener('change',function(){readSetup();
+  log('Voice trigger '+(setup.voice?'ON':'OFF')+' — saved for all puppets.');});
+$('enableShake').onclick=function(){readSetup();mfEnableShake();};
+$('enableVoice').onclick=function(){readSetup();mfEnableVoice();};
 $('skipQueue').addEventListener('change',function(){readSetup();
   log('Skip queue between puppets '+(setup.skipQueue?'ON':'OFF')+' — saved.');render();});
 $('sellCfgBox').addEventListener('change',function(){readSetup();
@@ -1776,7 +1947,7 @@ $('clear').onclick=function(){
   if(!confirm('Delete setup, queue and stats from this phone?'))return;
   pauseBuildNow(); /* cancel any pending build */
   Object.values(LS).forEach(function(k){localStorage.removeItem(k);});
-  setup={main:'',shared:'',puppets:'',inlinePacks:true,swipeDeck:true,sellMode:false,sellCfg:mfDefaultSellCfg(),sellTs:0,autoFlip:true,autoFlipTs:0,ultraLight:false,ultraLightTs:0,sweep:true,sweepTs:0,skipQueue:true,skipTs:0};queue=null;stats={issues:0,packs:0,startedAt:null,sold:0,gifted:0,sellTotal:0,lastPack:null};tapStats=mfNormalizeTapStats(null);bankStats=mfNormalizeBankState(null);
+  setup={main:'',shared:'',puppets:'',inlinePacks:true,swipeDeck:true,sellMode:false,sellCfg:mfDefaultSellCfg(),sellTs:0,autoFlip:true,autoFlipTs:0,ultraLight:false,ultraLightTs:0,sweep:true,sweepTs:0,tapAnywhere:true,tapAnywhereTs:0,shake:true,shakeTs:0,voice:true,voiceTs:0,skipQueue:true,skipTs:0};queue=null;stats={issues:0,packs:0,startedAt:null,sold:0,gifted:0,sellTotal:0,lastPack:null};tapStats=mfNormalizeTapStats(null);bankStats=mfNormalizeBankState(null);
   view='setup';fillSetup();$('log').textContent='Cleared.';render();
 };
 $('editSetup').onclick=function(){pauseBuildNow();view='setup';fillSetup();render();};

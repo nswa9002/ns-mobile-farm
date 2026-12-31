@@ -89,6 +89,22 @@ swipe up on it.
    status line under the queue records the outcome. The
    **i** diagnostics record the last sweep: fired state or ignored
    reason. Tap still works.
+   **Tap anywhere, shake, and voice** (all default on, same global
+   newest-wins sync: `mfTapAny` / `mfShake` / `mfVoice`, toggles in
+   sheet Setup and ⚙) fire the same current big bar in every state,
+   sharing the 350ms cooldown and respecting locks/captcha/spent
+   flags. Tap anywhere is a short near-stationary tap on a
+   non-interactive surface (same exclusions as sweep). Shake uses
+   DeviceMotion and voice listens for “next” / “go” / “yes” via
+   SpeechRecognition; both need a one-time **Enable shake** /
+   **Enable voice** permission tap per site (sheet Setup and ⚙),
+   after which they arm automatically on later pages. iOS Safari
+   speech-recognition support is spotty — unsupported/denied shows
+   in Setup/⚙ status and the **i** diagnostics, and tap/sweep still
+   work. Audio goes only to the browser's own speech service; the
+   sheet/userscript never record or send audio themselves. The
+   sheet status line and **i** diagnostics record the last trigger
+   source (sweep / tap-anywhere / shake / voice:word).
 4. Set your own main nation before sharing/forking: requests identify
    the tool as `MobileFarm__usedBy_<main nation>` with a `userclick`
    timestamp, per the NationStates script rules. If you redistribute a

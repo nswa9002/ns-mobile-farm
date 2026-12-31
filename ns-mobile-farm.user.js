@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NS Mobile Farm
 // @namespace    ns-mobile-farm
-// @version      3.29.0
+// @version      3.30.0
 // @description  Touch companion for the Mobile Farm tap-through sheet: ONE huge fixed right-side button (tap, swipe up, or any swipe/scroll motion anywhere on the page) drives everything in inline mode — Next, log in, answer, open pack, back to queue. Pack opening feels like a power-pack app: burst, cards dealt one at a time, highest value first, auto-flipped face-up as shown (toggleable, rarity glow); KEEP or SELL never locked — values read from the card before flipping — sell at the standing bid price only when bid >= MV (bid below MV never sells — gift rules or skip; manual Sell disabled) — the Sell button itself becomes Confirm — + localid, disabled with no MV/bid. Optional inline-sell mode: big bar two-tap sells and one-tap gifts pack cards by per-rarity thresholds (gift when value is over 1.00 by default, legendaries always gift, gift beats sell; bid below MV never sells), results pass back to queue. Captcha ("Paperwork Inspection") pages lock the big bar until you solve the captcha yourself, then the bar becomes Proceed and clicks the page's own Proceed control — never solved or bypassed for you. Bank + card count/deck capacity per puppet tracked automatically after each pack (zero extra taps). Tap stats count every action tap by type per session and overall (sheet panel + diagnostics). The big bar does NOT lock on tap or on page arrival/navigation; it locks only once a request has actually been dispatched (fetch sent, form submit fired, page ajax clicked) and unlocks immediately when that response returns or errors, with a 15s watchdog auto-release if a dispatched request never returns (captcha lock exempt); per-action spent flags prevent double-taps/double submits without a grey lockout. Skip-queue-between-puppets (default on): after a stop finishes the bar goes straight to the next puppet in the chain, Back to queue stays as the small escape; gift is API c=giftcard prepare+execute in one tap, no page form. Only acts on URLs carrying mobilefarm=1. Never auto-clicks a restricted action — every login/answer/open/sell is your gesture (card flips are display-only; auto-flip removes the page's "flipped" class (flipped+ready = back showing; ready alone = face showing) in the DOM, display-only, no clicks or requests).
 // @match        https://www.nationstates.net/*
 // @grant        GM_getValue
@@ -1410,6 +1410,12 @@ function mfBuildChainItemUrl(item, opts) {
     + '&mfUltraLightTs=' + (o.ultraLightTs || 0)
     + '&mfSweep=' + (o.sweep === false ? '0' : '1')
     + '&mfSweepTs=' + (o.sweepTs || 0)
+    + '&mfTapAny=' + (o.tapAnywhere === false ? '0' : '1')
+    + '&mfTapAnyTs=' + (o.tapAnywhereTs || 0)
+    + '&mfShake=' + (o.shake === false ? '0' : '1')
+    + '&mfShakeTs=' + (o.shakeTs || 0)
+    + '&mfVoice=' + (o.voice === false ? '0' : '1')
+    + '&mfVoiceTs=' + (o.voiceTs || 0)
     + (o.ultraLight ? '&template=none' : '')
     + '&mfSkipQueue=' + (o.skipQueue === false ? '0' : '1')
     + '&mfSkipTs=' + (o.skipTs || 0)
@@ -1648,6 +1654,51 @@ function mfSweepAction(s) {
   return { action: 'primary', reason: 'fired',
     label: st.primary.label || '' };
 }
+
+/* Easy inputs (tap anywhere / shake / voice "next"): same global
+   newest-wins sync as sweep, default ON (shake/voice also need the
+   one-time Enable permission tap). Pure helpers unit-tested. */
+function mfResolveEasyInputSync(param, paramTs, stored, storedTs) {
+  const pTs = Number(paramTs) || 0, sTs = Number(storedTs) || 0;
+  const valid = ['0','1','true','false'].includes(param);
+  if (valid && pTs >= sTs)
+    return { value: mfResolveInlinePref(param, null), ts: pTs, source: 'sheet' };
+  return { value: stored !== false, ts: sTs, source: 'stored' };
+}
+const MF_TRIGGER_COOLDOWN_MS = 350;
+function mfTriggerCooldownOk(lastAt, now) {
+  return (Number(now) || 0) - (Number(lastAt) || -Infinity)
+    >= MF_TRIGGER_COOLDOWN_MS;
+}
+/* Tap anywhere: short, near-stationary touch on a non-interactive
+   surface (mfSweepStart exclusions). A sweep is not a tap. */
+function mfTapGesture(start, end) {
+  if (!start || !end) return { fire: false, reason: 'no-touch' };
+  const ms = end.t - start.t;
+  const dist = Math.hypot(end.x - start.x, end.y - start.y);
+  if (dist > 16) return { fire: false, reason: 'moved' };
+  if (ms > 600) return { fire: false, reason: 'held' };
+  return { fire: true, reason: 'tap' };
+}
+const MF_SHAKE_THRESHOLD = 18; /* m/s^2 magnitude incl. gravity ~9.8 */
+function mfShakeStep(state, sample, t) {
+  const st = Object.assign({ lastFireAt: -Infinity }, state || {});
+  const a = sample || {};
+  if ([a.x, a.y, a.z].some(v => v == null || !isFinite(v)))
+    return { state: st, fire: false, reason: 'no-motion' };
+  const mag = Math.hypot(a.x, a.y, a.z);
+  if (mag < MF_SHAKE_THRESHOLD)
+    return { state: st, fire: false, reason: 'below-threshold', mag };
+  if (!mfTriggerCooldownOk(st.lastFireAt, t))
+    return { state: st, fire: false, reason: 'cooldown', mag };
+  st.lastFireAt = t;
+  return { state: st, fire: true, reason: 'shake', mag };
+}
+function mfVoiceWordMatch(transcript) {
+  const m = String(transcript || '').toLowerCase()
+    .match(/\b(next|go|yes)\b/);
+  return m ? m[1] : null;
+}
 /* Append template=none (bare NationStates template) to a URL, once.
    Path-style template-overall=none is added by link builders; this
    query form rides links/forms/fetches we construct or carry. */
@@ -1664,7 +1715,7 @@ function mfApplyTemplateNone(href) {
 function mfStripSyncParams(href) {
   try {
     const u = new URL(href);
-    for (const k of ['mfInline', 'mfSwipe', 'mfSellMode', 'mfSellCfg', 'mfSellTs', 'mfAutoFlip', 'mfAutoFlipTs', 'mfUltraLight', 'mfUltraLightTs', 'mfSweep', 'mfSweepTs', 'mfSkipQueue', 'mfSkipTs', 'mfmain', 'mfTaps', 'mfTapSession', 'mfTapSessionTs', 'mfTapReset', 'mfBank']) {
+    for (const k of ['mfInline', 'mfSwipe', 'mfSellMode', 'mfSellCfg', 'mfSellTs', 'mfAutoFlip', 'mfAutoFlipTs', 'mfUltraLight', 'mfUltraLightTs', 'mfSweep', 'mfSweepTs', 'mfTapAny', 'mfTapAnyTs', 'mfShake', 'mfShakeTs', 'mfVoice', 'mfVoiceTs', 'mfSkipQueue', 'mfSkipTs', 'mfmain', 'mfTaps', 'mfTapSession', 'mfTapSessionTs', 'mfTapReset', 'mfBank']) {
       u.searchParams.delete(k);
     }
     return u.toString();
@@ -1709,7 +1760,9 @@ if (typeof module !== 'undefined' && module.exports) {
     mfWrapStored, mfUnwrapStored, mfPickStored, mfStripSyncParams, mfResolveSellSync, mfResolveAutoFlipSync,
     mfResolveUltraLightSync, mfResolveSweepSync, mfApplyTemplateNone,
     MF_SWEEP_PX, MF_SWEEP_COOLDOWN_MS, mfSweepStep,
-    mfSweepStart, mfSweepAction,
+    mfSweepStart, mfSweepAction, mfResolveEasyInputSync,
+    MF_TRIGGER_COOLDOWN_MS, mfTriggerCooldownOk, mfTapGesture,
+    MF_SHAKE_THRESHOLD, mfShakeStep, mfVoiceWordMatch,
     MF_CHAIN_MAX, mfEncodeChain, mfDecodeChain, mfEncodeDoneChain,
     mfDecodeDoneChain, mfNextStopLabel, mfBuildChainItemUrl, mfResolveSkipSync,
     MF_TAP_ACTIONS, MF_TAP_LABELS, MF_TAP_IDLE_MS, mfNormalizeTapStats,
@@ -1802,6 +1855,16 @@ function main() {
   const sweep = sweepSync.sweep;
   const sweepTs = sweepSync.ts;
   savePrefs({ sweep, sweepTs });
+  const tapAnySync = mfResolveEasyInputSync(params.get('mfTapAny'),
+    params.get('mfTapAnyTs'), loadPrefs().tapAnywhere, loadPrefs().tapAnywhereTs);
+  const tapAnywhere = tapAnySync.value, tapAnywhereTs = tapAnySync.ts;
+  const shakeSync = mfResolveEasyInputSync(params.get('mfShake'),
+    params.get('mfShakeTs'), loadPrefs().shake, loadPrefs().shakeTs);
+  const shake = shakeSync.value, shakeTs = shakeSync.ts;
+  const voiceSync = mfResolveEasyInputSync(params.get('mfVoice'),
+    params.get('mfVoiceTs'), loadPrefs().voice, loadPrefs().voiceTs);
+  const voice = voiceSync.value, voiceTs = voiceSync.ts;
+  savePrefs({ tapAnywhere, tapAnywhereTs, shake, shakeTs, voice, voiceTs });
   /* Skip queue between puppets: default ON, global, newest wins.
      The sheet sends the next stops in mfChain; finishing a stop
      makes the bar go straight to the next puppet (navigation only). */
@@ -1950,6 +2013,8 @@ function main() {
   let packBtn = null, packFn = null, packLabel = '';
   let mfCurrentBar = 'primary';
   let mfLastSweep = 'none yet';
+  let mfLastTrigger = 'none yet', mfLastTriggerAt = -Infinity;
+  let mfShakeStatus = 'off', mfVoiceStatus = 'off';
   /* Bar lockout: set ONLY once a request has actually been
      dispatched (mfBeginRequestLock around a sent fetch, a fired
      form submit, a clicked page-ajax control) and cleared the
@@ -1966,7 +2031,7 @@ function main() {
   let mfLoginSubmit = null;
 
   injectStyles();
-  installSweepTrigger();
+  installEasyInputs();
   disableOtherSubmitsLater();
 
   const loggedOut = !!document.querySelector('#loggedout');
@@ -2128,6 +2193,12 @@ function main() {
       + '&mfUltraLightTs=' + ultraLightTs
       + '&mfSweep=' + (sweep ? '1' : '0')
       + '&mfSweepTs=' + sweepTs
+      + '&mfTapAny=' + (tapAnywhere ? '1' : '0')
+      + '&mfTapAnyTs=' + tapAnywhereTs
+      + '&mfShake=' + (shake ? '1' : '0')
+      + '&mfShakeTs=' + shakeTs
+      + '&mfVoice=' + (voice ? '1' : '0')
+      + '&mfVoiceTs=' + voiceTs
       + (ultraLight ? '&template=none' : '')
       + '&mfSkipQueue=' + (skipQueue ? '1' : '0')
       + '&mfSkipTs=' + skipTs
@@ -2391,6 +2462,9 @@ function main() {
       mfAutoFlip: autoFlip ? '1' : '0', mfAutoFlipTs: String(autoFlipTs),
       mfUltraLight: ultraLight ? '1' : '0', mfUltraLightTs: String(ultraLightTs),
       mfSweep: sweep ? '1' : '0', mfSweepTs: String(sweepTs),
+      mfTapAny: tapAnywhere ? '1' : '0', mfTapAnyTs: String(tapAnywhereTs),
+      mfShake: shake ? '1' : '0', mfShakeTs: String(shakeTs),
+      mfVoice: voice ? '1' : '0', mfVoiceTs: String(voiceTs),
       ...(ultraLight ? { template: 'none' } : {}),
       mfSkipQueue: skipQueue ? '1' : '0', mfSkipTs: String(skipTs),
       mfTapSession: tapState.session.id || '',
@@ -2479,8 +2553,8 @@ function main() {
           main: mainNation || loadCreds().main || '',
           returnUrl, inlinePacks, swipeDeck,
           sellMode, sellCfg, sellTs: sellModeTs,
-          autoFlip, autoFlipTs, ultraLight, ultraLightTs, sweep, sweepTs,
-          skipQueue, skipTs, chain: remaining, doneChain, results,
+          autoFlip, autoFlipTs, ultraLight, ultraLightTs, sweep, sweepTs, tapAnywhere, tapAnywhereTs, shake, shakeTs,
+          voice, voiceTs, skipQueue, skipTs, chain: remaining, doneChain, results,
           taps: tapState, bank: bankState, tapSession: tapState.session.id,
           tapSessionTs: tapState.session.startedAt,
           tapResetTs: tapState.resetTs,
@@ -2593,11 +2667,12 @@ function main() {
      are respected exactly as for taps: one gesture, one action.
      mfLastSweep records fired state / ignored reason for the i
      diagnostics. */
-  function installSweepTrigger() {
-    if (!sweep || installSweepTrigger.done) return;
-    installSweepTrigger.done = true;
+  function installEasyInputs() {
+    if (installEasyInputs.done) return;
+    installEasyInputs.done = true;
     let st = null, activeId = null, source = null;
     let startX = 0, startY = 0, startScrollY = 0, startReason = '';
+    let tapStart = null;
     const startInfo = (t) => {
       const el = t && t.nodeType === 1 ? t
         : (t && t.parentElement) || null;
@@ -2617,7 +2692,11 @@ function main() {
         inCardRow: !!el.closest('.mf-card-wrap'),
       };
     };
-    const fireSweep = (via) => {
+    const fireTrigger = (via) => {
+      if (!mfTriggerCooldownOk(mfLastTriggerAt, Date.now())) {
+        mfLastTrigger = 'ignored: cooldown (via ' + via + ')';
+        mfLastSweep = mfLastTrigger; return;
+      }
       const decision = mfSweepAction({
         current: mfCurrentBar, locked: mfBarLocked,
         captchaLocked: !!(mfCaptchaInfo && !mfCaptchaInfo.solved),
@@ -2636,10 +2715,12 @@ function main() {
           label: primaryLabel },
       });
       if (!decision.action) {
-        mfLastSweep = 'ignored: ' + decision.reason
+        mfLastTrigger = 'ignored: ' + decision.reason
           + ' (start ' + startReason + ', via ' + via + ')';
+        mfLastSweep = mfLastTrigger;
         return;
       }
+      mfLastTriggerAt = Date.now();
       let btn = null;
       if (decision.action === 'login') {
         btn = mfLoginSubmit;
@@ -2651,9 +2732,10 @@ function main() {
       } else {
         btn = primaryBtn; primaryFn();
       }
-      mfLastSweep = 'fired ' + decision.action + ' "'
+      mfLastTrigger = 'fired ' + decision.action + ' "'
         + String(decision.label || '').slice(0, 40)
         + '" (start ' + startReason + ', via ' + via + ')';
+      mfLastSweep = mfLastTrigger;
       if (btn) {
         btn.classList.add('mf-sweep-flash');
         setTimeout(() => btn.classList.remove('mf-sweep-flash'), 260);
@@ -2671,9 +2753,11 @@ function main() {
       }
       activeId = id; source = src; startReason = verdict.reason;
       startX = x; startY = y; startScrollY = window.scrollY || 0;
+      tapStart = { x, y, t: Date.now() };
       st = mfSweepStep(st, { type: 'down', x, y, t: Date.now() }).state;
     };
     const move = (id, x, y, src, e) => {
+      if (!sweep) return;
       if (activeId === null || id !== activeId || src !== source || !st)
         return;
       /* Once the finger is clearly sweeping, keep the page from
@@ -2685,18 +2769,24 @@ function main() {
       if (r.fire) {
         if (e && e.cancelable) e.preventDefault();
         startX = x; startY = y; startScrollY = window.scrollY || 0;
-        fireSweep(src);
+        fireTrigger(src);
       } else if (r.reason === 'same-direction'
           || r.reason === 'cooldown') {
         mfLastSweep = 'ignored: ' + r.reason
           + ' (start ' + startReason + ')';
       }
     };
-    const end = (id, src) => {
+    const end = (id, src, x, y) => {
       if (activeId === null || id !== activeId || src !== source) return;
       activeId = null; source = null;
       st = mfSweepStep(st, { type: 'up', x: startX, y: startY,
         t: Date.now() }).state;
+      if (tapAnywhere && tapStart && x != null) {
+        const g = mfTapGesture(tapStart, { x, y, t: Date.now() });
+        if (g.fire) fireTrigger('tap-anywhere');
+        else mfLastTrigger = 'ignored: tap-' + g.reason;
+      }
+      tapStart = null;
     };
     document.addEventListener('pointerdown', (e) => {
       if (e.pointerType === 'mouse') return;
@@ -2706,7 +2796,7 @@ function main() {
       move(e.pointerId, e.clientX, e.clientY, 'pointer', e);
     }, { passive: false });
     document.addEventListener('pointerup', (e) => {
-      end(e.pointerId, 'pointer');
+      end(e.pointerId, 'pointer', e.clientX, e.clientY);
     }, { passive: true });
     /* pointercancel = browser took the gesture for scrolling; the
        touch stream below still tracks the finger, so a scroll drag
@@ -2734,15 +2824,90 @@ function main() {
     }, { passive: false });
     const touchEnd = (e) => {
       const t = e.changedTouches && e.changedTouches[0];
-      if (t) end(t.identifier, 'touch');
+      if (t) end(t.identifier, 'touch', t.clientX, t.clientY);
       if (source === 'touch-pending') { activeId = null; source = null; }
     };
     document.addEventListener('touchend', touchEnd, { passive: true });
     document.addEventListener('touchcancel', touchEnd, { passive: true });
+
+    /* Shake: DeviceMotion. iOS needs the Enable-shake permission tap
+       (⚙ / sheet Setup); armed flag persists so later pages listen
+       without re-asking. Unsupported/denied = status only. */
+    let shakeSt = null;
+    const onMotion = (e) => {
+      if (!shake) return;
+      const a = e.accelerationIncludingGravity || e.acceleration;
+      if (!a) return;
+      const r = mfShakeStep(shakeSt, a, Date.now());
+      shakeSt = r.state;
+      if (r.fire) fireTrigger('shake');
+    };
+    window.mfEnableShake = async () => {
+      try {
+        if (typeof DeviceMotionEvent === 'undefined') {
+          mfShakeStatus = 'unsupported on this browser'; return mfShakeStatus;
+        }
+        if (typeof DeviceMotionEvent.requestPermission === 'function') {
+          const res = await DeviceMotionEvent.requestPermission();
+          if (res !== 'granted') {
+            mfShakeStatus = 'permission ' + res; return mfShakeStatus;
+          }
+        }
+        try { localStorage.setItem('mf_shake_armed', '1'); } catch (e) {}
+        if (!window.mfShakeListening) {
+          window.addEventListener('devicemotion', onMotion);
+          window.mfShakeListening = true;
+        }
+        mfShakeStatus = 'listening';
+      } catch (e) { mfShakeStatus = 'error: ' + (e && e.message || e); }
+      return mfShakeStatus;
+    };
+    if (shake && safeLs('mf_shake_armed') === '1') window.mfEnableShake();
+    else mfShakeStatus = shake ? 'needs Enable shake tap' : 'off';
+    /* Voice "next/go/yes": SpeechRecognition where available (iOS
+       Safari support is spotty). Audio goes to the browser's own
+       speech service only; we never record/send audio ourselves.
+       Restarts on end while enabled+armed; errors stop it. */
+    let recog = null, voiceWanted = false;
+    const startVoice = () => {
+      const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!SR) { mfVoiceStatus = 'unsupported on this browser'; return mfVoiceStatus; }
+      if (recog) return mfVoiceStatus;
+      recog = new SR();
+      recog.lang = 'en-US'; recog.continuous = true;
+      recog.interimResults = false;
+      recog.onresult = (e) => {
+        for (let i = e.resultIndex; i < e.results.length; i++) {
+          if (!e.results[i].isFinal) continue;
+          const word = mfVoiceWordMatch(e.results[i][0].transcript);
+          if (word && voice) fireTrigger('voice:' + word);
+        }
+      };
+      recog.onerror = (e) => {
+        mfVoiceStatus = 'error: ' + (e && e.error || 'unknown');
+        if (e && (e.error === 'not-allowed' || e.error === 'service-not-allowed'))
+          voiceWanted = false;
+      };
+      recog.onend = () => {
+        recog = null;
+        if (voiceWanted && voice) setTimeout(startVoice, 300);
+        else mfVoiceStatus = voice ? 'stopped' : 'off';
+      };
+      try { recog.start(); mfVoiceStatus = 'listening'; }
+      catch (e) { mfVoiceStatus = 'error: ' + (e && e.message || e); recog = null; }
+      return mfVoiceStatus;
+    };
+    window.mfEnableVoice = () => {
+      voiceWanted = true;
+      try { localStorage.setItem('mf_voice_armed', '1'); } catch (e) {}
+      return startVoice();
+    };
+    if (voice && safeLs('mf_voice_armed') === '1') window.mfEnableVoice();
+    else mfVoiceStatus = voice ? 'needs Enable voice tap' : 'off';
     /* Pure scroll movement while the finger is down also counts:
        page scrolling 48px under a held finger is a sweep segment. */
     window.addEventListener('scroll', () => {
-      if (activeId === null || !st) return;
+      if (!sweep || activeId === null || !st) return;
       const dy = (window.scrollY || 0) - startScrollY;
       if (Math.abs(dy) < MF_SWEEP_PX) return;
       const r = mfSweepStep(st, { type: 'move',
@@ -2750,7 +2915,7 @@ function main() {
       st = r.state;
       if (r.fire) {
         startScrollY = window.scrollY || 0;
-        fireSweep('scroll');
+        fireTrigger('scroll');
       }
     }, { passive: true });
   }
@@ -3011,7 +3176,7 @@ function main() {
           + ' dpr ' + window.devicePixelRatio
           + '\nviewport meta: ' + (meta ? meta.getAttribute('content') : '(missing)');
       } catch (e) { /* diagnostics only */ }
-      const text = 'Mobile Farm v3.29.0\nbranch: ' + mfBranch
+      const text = 'Mobile Farm v3.30.0\nbranch: ' + mfBranch
         + '\npage: ' + location.pathname
         + '\nitem: ' + (itemId || '(none)')
         + '\nreturn: ' + ret
@@ -3026,6 +3191,10 @@ function main() {
         + '\nsweep-to-trigger: ' + (sweep ? 'ON' : 'off')
         + ' (source ' + sweepSync.source + ', ts ' + sweepTs + ')'
         + '\nlast sweep: ' + mfLastSweep
+        + '\neasy inputs: tap-anywhere ' + (tapAnywhere ? 'ON' : 'off')
+        + ' shake ' + (shake ? 'ON' : 'off') + ' (' + mfShakeStatus + ')'
+        + ' voice ' + (voice ? 'ON' : 'off') + ' (' + mfVoiceStatus + ')'
+        + '\nlast trigger: ' + mfLastTrigger
         + ' (current bar: ' + mfCurrentBar + ')'
         + '\nskip queue: ' + (skipQueue ? 'ON' : 'off')
         + ' (source ' + skipSync.source + ', ts ' + skipTs + ')'
@@ -3094,6 +3263,12 @@ function main() {
       + '&mfUltraLightTs=' + ultraLightTs
       + '&mfSweep=' + (sweep ? '1' : '0')
       + '&mfSweepTs=' + sweepTs
+      + '&mfTapAny=' + (tapAnywhere ? '1' : '0')
+      + '&mfTapAnyTs=' + tapAnywhereTs
+      + '&mfShake=' + (shake ? '1' : '0')
+      + '&mfShakeTs=' + shakeTs
+      + '&mfVoice=' + (voice ? '1' : '0')
+      + '&mfVoiceTs=' + voiceTs
       + (ultraLight ? '&template=none' : '')
       + '&mfSkipQueue=' + (skipQueue ? '1' : '0')
       + '&mfSkipTs=' + skipTs
@@ -4967,7 +5142,7 @@ function main() {
   function saveCreds(c) { return mfStoreBoth('mf_creds', c); }
 
   function loadPrefs() {
-    let p = { inlinePacks: true, swipeDeck: true, sellMode: false, sellCfg: null, autoFlip: true, autoFlipTs: 0, ultraLight: false, ultraLightTs: 0, sweep: true, sweepTs: 0, skipQueue: true, skipTs: 0 };
+    let p = { inlinePacks: true, swipeDeck: true, sellMode: false, sellCfg: null, autoFlip: true, autoFlipTs: 0, ultraLight: false, ultraLightTs: 0, sweep: true, sweepTs: 0, tapAnywhere: true, tapAnywhereTs: 0, shake: true, shakeTs: 0, voice: true, voiceTs: 0, skipQueue: true, skipTs: 0 };
     const data = mfPickStored(gmGet('mf_prefs'), safeLs('mf_prefs'));
     if (data && typeof data === 'object') p = Object.assign(p, data);
     return p;
@@ -5000,6 +5175,12 @@ function main() {
       '<label class="mf-check"><input type="checkbox" id="mf-set-autoflip"> Auto-flip cards as shown — all puppets</label>' +
       '<label class="mf-check"><input type="checkbox" id="mf-set-ultralight"> Template none / ultra-light — all puppets (no images)</label>' +
       '<label class="mf-check"><input type="checkbox" id="mf-set-sweep"> Sweep to trigger — any swipe/scroll fires the current big bar</label>' +
+      '<label class="mf-check"><input type="checkbox" id="mf-set-tapany"> Tap anywhere — tap blank page fires the big bar</label>' +
+      '<label class="mf-check"><input type="checkbox" id="mf-set-shake"> Shake to trigger</label>' +
+      '<button type="button" id="mf-enable-shake" class="mf-btn">Enable shake (motion permission)</button>' +
+      '<label class="mf-check"><input type="checkbox" id="mf-set-voice"> Voice — say “next” / “go” / “yes”</label>' +
+      '<button type="button" id="mf-enable-voice" class="mf-btn">Enable voice (mic permission)</button>' +
+      '<p class="mf-note" id="mf-easy-status"></p>' +
       '<label class="mf-check"><input type="checkbox" id="mf-set-skipqueue"> Skip queue between puppets — bar goes straight to next</label>' +
       '<p class="mf-note">Same password in sheet + here. Stored on this phone only. ' +
       'Thresholds: sheet Setup. Priority: inline-sell &gt; inline process &gt; open-and-move-on.</p>' +
@@ -5018,6 +5199,19 @@ function main() {
     overlay.querySelector('#mf-set-autoflip').checked = autoFlip;
     overlay.querySelector('#mf-set-ultralight').checked = ultraLight;
     overlay.querySelector('#mf-set-sweep').checked = sweep;
+    overlay.querySelector('#mf-set-tapany').checked = tapAnywhere;
+    overlay.querySelector('#mf-set-shake').checked = shake;
+    overlay.querySelector('#mf-set-voice').checked = voice;
+    const easyStatus = overlay.querySelector('#mf-easy-status');
+    easyStatus.textContent = 'Shake: ' + mfShakeStatus + ' · Voice: ' + mfVoiceStatus;
+    overlay.querySelector('#mf-enable-shake').addEventListener('click', async () => {
+      easyStatus.textContent = 'Shake: ' + await window.mfEnableShake()
+        + ' · Voice: ' + mfVoiceStatus;
+    });
+    overlay.querySelector('#mf-enable-voice').addEventListener('click', () => {
+      easyStatus.textContent = 'Shake: ' + mfShakeStatus
+        + ' · Voice: ' + window.mfEnableVoice();
+    });
     overlay.querySelector('#mf-set-skipqueue').checked = skipQueue;
     overlay.querySelector('#mf-set-close').addEventListener('click', () => overlay.remove());
     overlay.querySelector('#mf-set-x').addEventListener('click', () => overlay.remove());
@@ -5032,6 +5226,9 @@ function main() {
         const autoFlipNext = overlay.querySelector('#mf-set-autoflip').checked;
         const ultraNext = overlay.querySelector('#mf-set-ultralight').checked;
         const sweepNext = overlay.querySelector('#mf-set-sweep').checked;
+        const tapAnyNext = overlay.querySelector('#mf-set-tapany').checked;
+        const shakeNext = overlay.querySelector('#mf-set-shake').checked;
+        const voiceNext = overlay.querySelector('#mf-set-voice').checked;
         const skipNext = overlay.querySelector('#mf-set-skipqueue').checked;
         const okPrefs = savePrefs({ inlinePacks: overlay.querySelector('#mf-set-inline').checked,
           swipeDeck: overlay.querySelector('#mf-set-swipe').checked,
@@ -5043,6 +5240,12 @@ function main() {
           ultraLightTs: ultraNext !== ultraLight ? Date.now() : ultraLightTs,
           sweep: sweepNext,
           sweepTs: sweepNext !== sweep ? Date.now() : sweepTs,
+          tapAnywhere: tapAnyNext,
+          tapAnywhereTs: tapAnyNext !== tapAnywhere ? Date.now() : tapAnywhereTs,
+          shake: shakeNext,
+          shakeTs: shakeNext !== shake ? Date.now() : shakeTs,
+          voice: voiceNext,
+          voiceTs: voiceNext !== voice ? Date.now() : voiceTs,
           skipQueue: skipNext,
           skipTs: skipNext !== skipQueue ? Date.now() : skipTs });
         const okCreds = saveCreds({
