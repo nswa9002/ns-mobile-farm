@@ -383,7 +383,7 @@ for (const frag of ['initPackProcessing', 'mfFaceDownControl', 'mf-pack-panel',
   'mfAssembleSellFields', 'Junk', 'Sell @ ']) {
   assert(user.includes(frag), 'pack processing wiring: ' + frag);
 }
-assert(user.includes('@version      3.27.0'), 'userscript version bumped');
+assert(user.includes('@version      3.28.0'), 'userscript version bumped');
 
 /* bid badge labeling: NO automatic auction fetches (10/min rule).
    .deckcard-card-buyers is the pack-reveal badge community scripts read. */
@@ -483,7 +483,7 @@ console.log('test-queue.js: bid-badge assertions passed');
 console.log('test-queue.js: pack-processing assertions passed');
 
 /* ---- inline pack opening: toggle + literal real-button click ---- */
-assert(user.includes('@version      3.27.0'), 'userscript version bumped');
+assert(user.includes('@version      3.28.0'), 'userscript version bumped');
 /* no fetch-based opening left: no constructed open URL, no form copying,
    no retry ladder */
 for (const gone of ['mfInlineOpenUrl', 'mfPlainDeckUrl', 'mfExtractOpenPackAction',
@@ -1602,8 +1602,8 @@ console.log('test-queue.js: compact settings assertions passed');
 /* ---- tap stats session + overall (v3.20.0) ---- */
 {
   const U10 = require(path.join(__dirname, 'ns-mobile-farm.user.js'));
-  assert(user.includes('@version      3.27.0'), 'userscript version bumped');
-  assert(html.includes('sheet v3.27.0'), 'sheet version bumped');
+  assert(user.includes('@version      3.28.0'), 'userscript version bumped');
+  assert(html.includes('sheet v3.28.0'), 'sheet version bumped');
   assert.deepStrictEqual(H.MF_TAP_ACTIONS, U10.MF_TAP_ACTIONS);
   assert.deepStrictEqual(H.MF_TAP_ACTIONS,
     ['login','answer','openPack','sellFetch','sellConfirm','gift','junk',
@@ -1816,7 +1816,7 @@ console.log('test-queue.js: compact settings assertions passed');
 /* ---- dark mode + minimal pack view (v3.26.0) ---- */
 {
   for (const frag of ['--bg:#0e1626','--card:#16233c','--ink:#f2e9d0','--gold-soft:#c9a227',
-    'color-scheme:dark',"font-family:Georgia,'Times New Roman',serif",'sheet v3.27.0'])
+    'color-scheme:dark',"font-family:Georgia,'Times New Roman',serif",'sheet v3.28.0'])
     assert(html.includes(frag), 'sheet dark theme: ' + frag);
   for (const frag of ['background:#24365e;color:#f2e9d0','border:2px solid #c9a227!important',
     "font-family:Georgia,'Times New Roman',serif",'height:120px!important',
@@ -1913,8 +1913,8 @@ console.log('test-queue.js: compact settings assertions passed');
   for (const frag of ['bankStatsQueue', 'bankStatsSetup', 'mfBankTotals',
     "q.get('mfBank')", 'bank:bankStats', 'Bank + deck capacity'])
     assert(html.includes(frag), 'sheet bank wiring: ' + frag);
-  assert(user.includes('@version      3.27.0'), 'userscript version bumped');
-  assert(html.includes('sheet v3.27.0'), 'sheet version bumped');
+  assert(user.includes('@version      3.28.0'), 'userscript version bumped');
+  assert(html.includes('sheet v3.28.0'), 'sheet version bumped');
   console.log('test-queue.js: bank + deck capacity assertions passed');
 }
 
@@ -1939,51 +1939,144 @@ console.log('test-queue.js: compact settings assertions passed');
   console.log('test-queue.js: v3.26 revert + fixed-bar assertions passed');
 }
 
-/* ---- sweep-to-trigger (v3.27.0) ---- */
+/* ---- sweep-to-trigger (v3.28.0) ---- */
 {
   const down = (x,y,t,st) => U.mfSweepStep(st,{type:'down',x,y,t});
   const move = (x,y,t,st) => U.mfSweepStep(st,{type:'move',x,y,t});
   const up = (x,y,t,st) => U.mfSweepStep(st,{type:'up',x,y,t});
-  /* short fast sweep fires */
+  /* any swipe fires: fast flick */
   let r = down(100,100,0); r = move(170,100,200,r.state);
   assert.strictEqual(r.fire, true, 'fast 70px sweep fires');
+  assert.strictEqual(r.reason, 'fired', 'fire reason recorded');
+  /* slow scroll drag fires too (v3.28: any swipe/scroll) */
+  r = down(100,100,0); r = move(100,180,3000,r.state);
+  assert.strictEqual(r.fire, true, 'slow scroll drag fires');
+  r = move(100,100,6000,r.state);
+  assert.strictEqual(r.fire, true, 'slow scroll back fires again');
   /* same direction again without lifting: no refire */
+  r = down(100,100,0); r = move(170,100,200,r.state);
   r = move(240,100,700,r.state);
   assert.strictEqual(r.fire, false, 'same-direction sweep does not refire');
+  assert.strictEqual(r.reason, 'same-direction', 'same-direction reason');
   /* sweep back after cooldown fires again */
   r = move(170,100,1100,r.state);
   assert.strictEqual(r.fire, true, 'alternating sweep refires');
   /* cooldown blocks an instant reversal */
   r = move(240,100,1200,r.state);
   assert.strictEqual(r.fire, false, 'cooldown blocks instant reversal');
+  assert.strictEqual(r.reason, 'cooldown', 'cooldown reason');
   r = move(310,100,1600,r.state);
   assert.strictEqual(r.fire, true, 'reversal after cooldown fires');
-  /* slow movement = scroll, never fires */
-  r = down(100,100,0); r = move(200,100,2000,r.state);
-  assert.strictEqual(r.fire, false, 'slow scroll never fires');
-  r = move(300,100,4000,r.state);
-  assert.strictEqual(r.fire, false, 'continued slow scroll never fires');
   /* too short */
   r = down(100,100,0); r = move(130,100,100,r.state);
   assert.strictEqual(r.fire, false, 'short movement does not fire');
+  assert.strictEqual(r.reason, 'too-short', 'too-short reason');
   /* lift resets direction: same direction next touch fires */
   r = down(100,100,0); r = move(170,100,200,r.state);
   assert.strictEqual(r.fire, true, 'first touch fires');
   r = up(170,100,300,r.state);
   r = down(100,100,1000,r.state); r = move(170,100,1200,r.state);
   assert.strictEqual(r.fire, true, 'same direction after lift fires');
+
+  /* START surfaces: form/card/page count (the v3.27 bug excluded
+     whole forms + the card, which cover the Answer / Open pack /
+     Sell screens); only actual controls are excluded. */
+  const start = (info, ctx) => U.mfSweepStart(info, ctx);
+  assert.strictEqual(start({tag:'DIV', inForm:true}).allowed, true,
+    'issue form background counts');
+  assert.strictEqual(start({tag:'P', inForm:true}).reason, 'form-container',
+    'form text counts');
+  assert.strictEqual(start({tag:'DIV', inCard:true, inForm:true}).allowed, true,
+    'card background counts');
+  assert.strictEqual(start({tag:'DIV', inCardRow:true},
+    {manualPack:false}).allowed, true, 'inline-sell card counts');
+  assert.strictEqual(start({tag:'DIV', inCardRow:true},
+    {manualPack:true}).allowed, false, 'manual card swipe keeps card');
+  assert.strictEqual(start({tag:'BODY'}).allowed, true, 'page counts');
+  assert.strictEqual(start({tag:'BUTTON', inButton:true,
+    isIssueOption:true, inForm:true}).reason, 'issue-option',
+    'issue option itself excluded');
+  assert.strictEqual(start({tag:'SPAN', inButton:true}).allowed, false,
+    'button itself excluded');
+  assert.strictEqual(start({tag:'A', inLink:true}).allowed, false,
+    'link itself excluded');
+  assert.strictEqual(start({tag:'INPUT'}).reason, 'input', 'input excluded');
+  assert.strictEqual(start({tag:'DIV', inCaptcha:true}).reason, 'captcha',
+    'captcha excluded');
+  assert.strictEqual(start({tag:'DIV', inSettings:true}).allowed, false,
+    'settings excluded');
+  assert.strictEqual(start({tag:'DIV', inDiag:true}).allowed, false,
+    'diagnostics excluded');
+
+  /* STATE mapping: sweep fires exactly the current bar state. */
+  const act = (over) => U.mfSweepAction(Object.assign({
+    current:'primary', locked:false, settingsOpen:false,
+    login:{present:false}, pack:{visible:false},
+    primary:{present:true, hasFn:true, actionable:true,
+      disabled:false, label:'▶ Answer (highlighted)'} }, over));
+  assert.strictEqual(act({}).action, 'primary', 'answer state fires');
+  assert.strictEqual(act({primary:{present:true, hasFn:true,
+    actionable:true, disabled:false, label:'Open pack'}}).label,
+    'Open pack', 'open pack state fires');
+  assert.strictEqual(act({primary:{present:true, hasFn:true,
+    actionable:true, disabled:false,
+    label:'Sell X @ 1.23 — tap to fetch'}}).action, 'primary',
+    'sell fetch state fires');
+  assert.strictEqual(act({primary:{present:true, hasFn:true,
+    actionable:true, disabled:false,
+    label:'✓ Confirm sell @ 1.23'}}).action, 'primary',
+    'sell confirm state fires');
+  assert.strictEqual(act({primary:{present:true, hasFn:true,
+    actionable:true, disabled:false, label:'Gift X → main'}}).action,
+    'primary', 'gift state fires');
+  assert.strictEqual(act({primary:{present:true, hasFn:true,
+    actionable:true, disabled:false, label:'Next: puppet ▶'}}).action,
+    'primary', 'next state fires');
+  assert.strictEqual(act({current:'login',
+    login:{present:true, disabled:false, label:'Log in as x'}}).action,
+    'login', 'login state fires');
+  assert.strictEqual(act({current:'pack',
+    pack:{visible:true, hasFn:true, disabled:false,
+      label:'Open pack'}}).action, 'pack', 'pack button fires');
+  /* pack claim beats a stale primary; primary claim ignores pack */
+  assert.strictEqual(act({current:'pack',
+    pack:{visible:true, hasFn:true, disabled:false, label:'Open pack'},
+    primary:{present:true, hasFn:true, actionable:true,
+      disabled:false, label:'⬅ Back to queue'}}).action, 'pack',
+    'visible pack button is the current bar');
+  assert.strictEqual(act({current:'primary',
+    pack:{visible:true, hasFn:true, disabled:false, label:'Open pack'}
+    }).action, 'primary', 'primary claim ignores stale pack button');
+  /* locks / transient / captcha / settings ignore, with reasons */
+  assert.strictEqual(act({locked:true}).reason, 'locked',
+    'request lock ignores sweep');
+  assert.strictEqual(act({locked:true, captchaLocked:true}).reason,
+    'captcha-locked', 'captcha lock ignores sweep');
+  assert.strictEqual(act({primary:{present:true, hasFn:true,
+    actionable:false, disabled:false, label:'Fetching…'}}).reason,
+    'transient', 'fetching label ignores sweep');
+  assert.strictEqual(act({settingsOpen:true}).reason, 'settings-open',
+    'settings open ignores sweep');
+  assert.strictEqual(act({current:'login',
+    login:{present:true, disabled:true}}).action, null,
+    'spent login ignores sweep');
+
   /* sync: default ON, newest wins */
   assert.strictEqual(U.mfResolveSweepSync(null,0,undefined,0).sweep, true, 'sweep default ON');
   assert.strictEqual(U.mfResolveSweepSync('0',100,true,50).sweep, false, 'newer sheet off wins');
   assert.strictEqual(U.mfResolveSweepSync('1',50,false,100).sweep, false, 'newer gear off wins');
   assert.strictEqual(U.mfResolveSweepSync('',999,true,0).sweep, true, 'empty param never clobbers');
   /* wiring */
-  for (const frag of ['installSweepTrigger','mfSweepStep','mf-sweep-flash',
+  for (const frag of ['installSweepTrigger','mfSweepStep','mfSweepStart',
+    'mfSweepAction','mfCurrentBar','mfLastSweep','last sweep: ',
+    'touchmove',"'scroll'",'mf-sweep-flash',
     'mfSweep=','mf-set-sweep','sweep-to-trigger: '])
     assert(user.includes(frag), 'userscript sweep wiring: ' + frag);
+  assert(!user.includes("'.h-captcha,.g-recaptcha,[data-sitekey],'"),
+    'old whole-form/card exclusion gone');
   for (const frag of ['id="sweep"','mfSweep=','Sweep to trigger'])
     assert(html.includes(frag), 'sheet sweep wiring: ' + frag);
-  assert(user.includes('@version      3.27.0'), 'userscript version bumped');
-  assert(html.includes('sheet v3.27.0'), 'sheet version bumped');
+  assert(user.includes('@version      3.28.0'), 'userscript version bumped');
+  assert(html.includes('sheet v3.28.0'), 'sheet version bumped');
   console.log('test-queue.js: sweep-to-trigger assertions passed');
 }

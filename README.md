@@ -65,17 +65,24 @@ swipe up on it.
    links carry the next few stops, so finishing a stop makes the bar
    go straight to the next puppet instead of back to the sheet.
    **Sweep to trigger** (default on) is the same kind of global
-   setting: put your finger down anywhere non-interactive on a
-   NationStates page and make a short fast sweep (≥56px, any
-   direction) — it fires the big bar exactly like tapping it, with a
-   flash on the bar. Sweep back the other way without lifting to
-   fire again (alternating direction, 350ms cooldown), so a gentle
-   back-and-forth walks the whole flow without tapping. Slow
-   movement still scrolls and never fires. Sweeps starting on the
-   captcha, settings, links/buttons/inputs (issue options included)
-   or the card itself are ignored, and a locked bar (request in
-   flight, captcha unsolved) ignores sweeps just like taps. Tap and
-   swipe-up on the bar still work.
+   setting: **any swipe/scroll motion anywhere** on a NationStates
+   page — page containers, text, form backgrounds, card backgrounds,
+   fast flick or slow scroll drag — fires whatever big bar is
+   currently showing (log in, answer, open pack, sell fetch, sell
+   confirm, gift, next/back, proceed), exactly like tapping it, with
+   a flash on the bar. Sweep back the other way without lifting to
+   fire the next state (alternating direction, 350ms cooldown), so a
+   gentle back-and-forth walks the whole flow without tapping; a
+   sweep on the bar itself works too. Only excluded starts: the
+   captcha, settings/diagnostics, inputs, and the actual link/button
+   itself (issue options included — a sweep starting on an option
+   never answers with the highlighted one). Manual pack processing
+   keeps its own card swipe (keep/gift/sell/junk); in inline-sell
+   the card counts, since the bar is Sell/Gift/Confirm. A locked bar
+   (request in flight, captcha unsolved) and transient
+   fetching/submitting labels ignore sweeps just like taps. The
+   **i** diagnostics record the last sweep: fired state or ignored
+   reason. Tap still works.
 4. Set your own main nation before sharing/forking: requests identify
    the tool as `MobileFarm__usedBy_<main nation>` with a `userclick`
    timestamp, per the NationStates script rules. If you redistribute a

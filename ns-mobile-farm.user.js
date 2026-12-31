@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         NS Mobile Farm
 // @namespace    ns-mobile-farm
-// @version      3.27.0
-// @description  Touch companion for the Mobile Farm tap-through sheet: ONE huge fixed right-side button (tap, swipe up, or short finger sweep anywhere on the page) drives everything in inline mode — Next, log in, answer, open pack, back to queue. Pack opening feels like a power-pack app: burst, cards dealt one at a time, highest value first, auto-flipped face-up as shown (toggleable, rarity glow); KEEP or SELL never locked — values read from the card before flipping — sell at the standing bid price only when bid >= MV (bid below MV never sells — gift rules or skip; manual Sell disabled) — the Sell button itself becomes Confirm — + localid, disabled with no MV/bid. Optional inline-sell mode: big bar two-tap sells and one-tap gifts pack cards by per-rarity thresholds (gift when value is over 1.00 by default, legendaries always gift, gift beats sell; bid below MV never sells), results pass back to queue. Captcha ("Paperwork Inspection") pages lock the big bar until you solve the captcha yourself, then the bar becomes Proceed and clicks the page's own Proceed control — never solved or bypassed for you. Bank + card count/deck capacity per puppet tracked automatically after each pack (zero extra taps). Tap stats count every action tap by type per session and overall (sheet panel + diagnostics). The big bar does NOT lock on tap or on page arrival/navigation; it locks only once a request has actually been dispatched (fetch sent, form submit fired, page ajax clicked) and unlocks immediately when that response returns or errors, with a 15s watchdog auto-release if a dispatched request never returns (captcha lock exempt); per-action spent flags prevent double-taps/double submits without a grey lockout. Skip-queue-between-puppets (default on): after a stop finishes the bar goes straight to the next puppet in the chain, Back to queue stays as the small escape; gift is API c=giftcard prepare+execute in one tap, no page form. Only acts on URLs carrying mobilefarm=1. Never auto-clicks a restricted action — every login/answer/open/sell is your gesture (card flips are display-only; auto-flip removes the page's "flipped" class (flipped+ready = back showing; ready alone = face showing) in the DOM, display-only, no clicks or requests).
+// @version      3.28.0
+// @description  Touch companion for the Mobile Farm tap-through sheet: ONE huge fixed right-side button (tap, swipe up, or any swipe/scroll motion anywhere on the page) drives everything in inline mode — Next, log in, answer, open pack, back to queue. Pack opening feels like a power-pack app: burst, cards dealt one at a time, highest value first, auto-flipped face-up as shown (toggleable, rarity glow); KEEP or SELL never locked — values read from the card before flipping — sell at the standing bid price only when bid >= MV (bid below MV never sells — gift rules or skip; manual Sell disabled) — the Sell button itself becomes Confirm — + localid, disabled with no MV/bid. Optional inline-sell mode: big bar two-tap sells and one-tap gifts pack cards by per-rarity thresholds (gift when value is over 1.00 by default, legendaries always gift, gift beats sell; bid below MV never sells), results pass back to queue. Captcha ("Paperwork Inspection") pages lock the big bar until you solve the captcha yourself, then the bar becomes Proceed and clicks the page's own Proceed control — never solved or bypassed for you. Bank + card count/deck capacity per puppet tracked automatically after each pack (zero extra taps). Tap stats count every action tap by type per session and overall (sheet panel + diagnostics). The big bar does NOT lock on tap or on page arrival/navigation; it locks only once a request has actually been dispatched (fetch sent, form submit fired, page ajax clicked) and unlocks immediately when that response returns or errors, with a 15s watchdog auto-release if a dispatched request never returns (captcha lock exempt); per-action spent flags prevent double-taps/double submits without a grey lockout. Skip-queue-between-puppets (default on): after a stop finishes the bar goes straight to the next puppet in the chain, Back to queue stays as the small escape; gift is API c=giftcard prepare+execute in one tap, no page form. Only acts on URLs carrying mobilefarm=1. Never auto-clicks a restricted action — every login/answer/open/sell is your gesture (card flips are display-only; auto-flip removes the page's "flipped" class (flipped+ready = back showing; ready alone = face showing) in the DOM, display-only, no clicks or requests).
 // @match        https://www.nationstates.net/*
 // @grant        GM_getValue
 // @grant        GM_setValue
@@ -1542,45 +1542,111 @@ function mfResolveSweepSync(param, paramTs, stored, storedTs) {
   return { sweep: stored !== false, ts: sTs, source: 'stored' };
 }
 /* Sweep gesture state machine (pure; unit-tested). Finger down,
-   then a SHORT FAST sweep (>=56px, >=0.12px/ms) in any direction
-   fires once — same as tapping the big bar. Without lifting,
-   sweeping back the opposite way fires again (alternating
-   direction required within one touch), with a 350ms cooldown
-   between fires. Slow movement is scroll intent: the segment
-   anchor just follows the finger and never fires. Lifting resets
-   direction, so the next touch may sweep any way. */
-const MF_SWEEP_PX = 56, MF_SWEEP_MIN_SPEED = 0.12, MF_SWEEP_COOLDOWN_MS = 350;
+   then ANY swipe/scroll motion (>=48px, any direction, any speed —
+   a slow scroll drag counts exactly like a fast flick) fires once,
+   same as tapping the current big bar. Without lifting, sweeping
+   back the opposite way fires again (alternating direction within
+   one touch), 350ms cooldown between fires. Lifting resets
+   direction, so the next touch may sweep any way. Every result
+   carries a reason for diagnostics. */
+const MF_SWEEP_PX = 48, MF_SWEEP_COOLDOWN_MS = 350;
 function mfSweepStep(state, ev) {
   const st = Object.assign({ active: false, x: 0, y: 0, t: 0,
     dirX: 0, dirY: 0, lastFireAt: -Infinity }, state || {});
-  if (!ev) return { state: st, fire: false };
+  if (!ev) return { state: st, fire: false, reason: 'no-event' };
   if (ev.type === 'down') {
     return { state: { active: true, x: ev.x, y: ev.y, t: ev.t,
-      dirX: 0, dirY: 0, lastFireAt: st.lastFireAt }, fire: false };
+      dirX: 0, dirY: 0, lastFireAt: st.lastFireAt },
+      fire: false, reason: 'down' };
   }
   if (ev.type === 'up' || ev.type === 'cancel') {
     st.active = false; st.dirX = 0; st.dirY = 0;
-    return { state: st, fire: false };
+    return { state: st, fire: false, reason: ev.type };
   }
-  if (ev.type !== 'move' || !st.active) return { state: st, fire: false };
+  if (ev.type !== 'move' || !st.active)
+    return { state: st, fire: false, reason: 'inactive' };
   const dx = ev.x - st.x, dy = ev.y - st.y;
-  const dist = Math.hypot(dx, dy), ms = Math.max(1, ev.t - st.t);
-  if (dist < MF_SWEEP_PX) return { state: st, fire: false };
-  const fast = dist / ms >= MF_SWEEP_MIN_SPEED;
+  const dist = Math.hypot(dx, dy);
+  if (dist < MF_SWEEP_PX)
+    return { state: st, fire: false, reason: 'too-short' };
   const dirX = dx / dist, dirY = dy / dist;
   const alternating = !(st.dirX || st.dirY)
     || (dirX * st.dirX + dirY * st.dirY) < 0;
   const cooled = ev.t - st.lastFireAt >= MF_SWEEP_COOLDOWN_MS;
-  /* Re-anchor either way: fired, wrong direction, or slow scroll —
+  /* Re-anchor either way: fired, wrong direction, or cooldown —
      the next segment is measured from here. */
   st.x = ev.x; st.y = ev.y; st.t = ev.t;
-  if (fast && alternating && cooled) {
+  if (alternating && cooled) {
     st.dirX = dirX; st.dirY = dirY; st.lastFireAt = ev.t;
-    return { state: st, fire: true };
+    return { state: st, fire: true, reason: 'fired' };
   }
-  if (fast && !alternating) { /* keep sweeping same way: no refire */ }
-  else if (!fast) { st.dirX = 0; st.dirY = 0; /* scroll: forget dir */ }
-  return { state: st, fire: false };
+  return { state: st, fire: false,
+    reason: alternating ? 'cooldown' : 'same-direction' };
+}
+/* Where a sweep may START (pure; unit-tested). The v3.27 bug: whole
+   <form>s and the card were excluded, and the issue form / deck /
+   card cover nearly the whole phone screen — so sweeps on the
+   Answer, Open pack and Sell screens started on an excluded
+   surface and never fired. Now containers, text, form backgrounds
+   and card backgrounds all count. Only the actual controls are
+   excluded: captcha, settings/diagnostics, inputs, and the real
+   link/button itself (issue options included) — a sweep starting
+   ON an option must not also answer with the highlighted one.
+   Manual pack processing keeps its own card swipe (keep/gift/
+   sell/junk), so the card row is excluded there; in inline-sell
+   the bar IS Sell/Gift/Confirm, so the card counts. */
+function mfSweepStart(info, ctx) {
+  const i = info || {}, c = ctx || {};
+  const no = (reason) => ({ allowed: false, reason });
+  if (i.inSettings) return no('settings');
+  if (i.inDiag) return no('diagnostics');
+  if (i.inCaptcha) return no('captcha');
+  if (['mf-gear', 'mf-escape', 'mf-manual', 'mf-diag'].includes(i.id))
+    return no('own-control');
+  if (['INPUT', 'TEXTAREA', 'SELECT', 'IFRAME'].includes(i.tag))
+    return no('input');
+  if (i.isIssueOption) return no('issue-option');
+  if (i.inButton || i.inLink) return no('control');
+  if (i.inCardRow && c.manualPack) return no('manual-card-swipe');
+  return { allowed: true,
+    reason: i.inCard || i.inCardRow ? 'card'
+      : i.inForm ? 'form-container' : 'page' };
+}
+/* Which bar a sweep fires (pure; unit-tested): exactly the current
+   bar state — login, answer, open pack, sell fetch, sell confirm,
+   gift, next/back, proceed — never a stale button from an earlier
+   state. `current` is set by whichever render last claimed the bar
+   (showPrimary / showPack / login submit); a visible pack button
+   keeps the claim over the Back bar beside it. Locked (request in
+   flight / captcha unsolved), transient (fetching/submitting
+   label) and settings-open all ignore the sweep, like a tap. */
+function mfSweepAction(s) {
+  const st = s || {};
+  const no = (reason) => ({ action: null, reason, label: '' });
+  if (st.settingsOpen) return no('settings-open');
+  if (st.locked) return no(st.captchaLocked ? 'captcha-locked' : 'locked');
+  const current = st.current
+    || (st.login && st.login.present ? 'login'
+      : st.pack && st.pack.visible ? 'pack' : 'primary');
+  if (current === 'login') {
+    if (!st.login || !st.login.present) return no('login-gone');
+    if (st.login.disabled) return no('login-disabled');
+    return { action: 'login', reason: 'fired',
+      label: st.login.label || 'Log in' };
+  }
+  if (current === 'pack') {
+    if (!st.pack || !st.pack.visible || !st.pack.hasFn)
+      return no('pack-gone');
+    if (st.pack.disabled) return no('pack-disabled');
+    return { action: 'pack', reason: 'fired',
+      label: st.pack.label || 'Open pack' };
+  }
+  if (!st.primary || !st.primary.present || !st.primary.hasFn)
+    return no('no-bar');
+  if (!st.primary.actionable) return no('transient');
+  if (st.primary.disabled) return no('bar-disabled');
+  return { action: 'primary', reason: 'fired',
+    label: st.primary.label || '' };
 }
 /* Append template=none (bare NationStates template) to a URL, once.
    Path-style template-overall=none is added by link builders; this
@@ -1643,6 +1709,7 @@ if (typeof module !== 'undefined' && module.exports) {
     mfWrapStored, mfUnwrapStored, mfPickStored, mfStripSyncParams, mfResolveSellSync, mfResolveAutoFlipSync,
     mfResolveUltraLightSync, mfResolveSweepSync, mfApplyTemplateNone,
     MF_SWEEP_PX, MF_SWEEP_COOLDOWN_MS, mfSweepStep,
+    mfSweepStart, mfSweepAction,
     MF_CHAIN_MAX, mfEncodeChain, mfDecodeChain, mfEncodeDoneChain,
     mfDecodeDoneChain, mfNextStopLabel, mfBuildChainItemUrl, mfResolveSkipSync,
     MF_TAP_ACTIONS, MF_TAP_LABELS, MF_TAP_IDLE_MS, mfNormalizeTapStats,
@@ -1729,7 +1796,7 @@ function main() {
   const ultraLightTs = ultraSync.ts;
   savePrefs({ ultraLight, ultraLightTs });
   /* Sweep-to-trigger: default ON, global, newest wins. Short fast
-     finger sweeps anywhere (non-interactive) fire the big bar. */
+     any swipe/scroll anywhere fires the current big bar. */
   const sweepSync = mfResolveSweepSync(params.get('mfSweep'),
     params.get('mfSweepTs'), loadPrefs().sweep, loadPrefs().sweepTs);
   const sweep = sweepSync.sweep;
@@ -1873,14 +1940,16 @@ function main() {
   try { openPending = !!sessionStorage.getItem('mf_open_pending'); } catch (e) {}
   const justOpenedPack = openPending || /open_loot_box/.test(location.href);
 
-  injectStyles();
-  installSweepTrigger();
-  disableOtherSubmitsLater();
-
   /* Fixed thumb buttons are single persistent elements whose label/action
-     swap per state (sell-confirm is inline on the card, never here). */
+     swap per state. Declared BEFORE installSweepTrigger so its
+     handlers never read a temporal-dead-zone variable. mfCurrentBar
+     is whichever render last claimed the bar ('primary' | 'pack' |
+     'login') — a sweep fires exactly that state, nothing stale.
+     mfLastSweep is the diagnostics record of the last sweep. */
   let primaryBtn = null, primaryFn = null, primaryLabel = '', primaryCls = '';
   let packBtn = null, packFn = null, packLabel = '';
+  let mfCurrentBar = 'primary';
+  let mfLastSweep = 'none yet';
   /* Bar lockout: set ONLY once a request has actually been
      dispatched (mfBeginRequestLock around a sent fetch, a fired
      form submit, a clicked page-ajax control) and cleared the
@@ -1895,6 +1964,10 @@ function main() {
   let mfWatchdogFires = 0, mfLastActionable = null;
   let mfRequestDepth = 0, mfRequestLockActive = false;
   let mfLoginSubmit = null;
+
+  injectStyles();
+  installSweepTrigger();
+  disableOtherSubmitsLater();
 
   const loggedOut = !!document.querySelector('#loggedout');
   const loggedInEl = document.querySelector('#loggedin');
@@ -2441,9 +2514,12 @@ function main() {
      between states.
      Inline mode is ONE button: the bar itself becomes Open pack.
      Tap OR swipe up on either button fires it (see attachSwipe). */
-  /* Swipe-up gesture, same rule as the sheet: deliberate upward swipe
-     (>=48px, mostly vertical, within 1.2s) fires the same action as a tap;
-     the following click is suppressed so it never fires twice. */
+  /* Bar gesture: with sweep-to-trigger on, ANY swipe/scroll motion
+     on the bar itself (>=48px, any direction/speed) fires it on the
+     move — no lift needed — and sweeping back fires the next state
+     (mfSweepStep alternating + cooldown). With sweep off, the old
+     deliberate swipe-up on release still works. The following click
+     is suppressed so a gesture never fires twice. */
   const MF_SWIPE_MIN_PX = 48;
   function isSwipeUp(dx, dy, ms) {
     return dy <= -MF_SWIPE_MIN_PX && Math.abs(dy) >= Math.abs(dx) * 0.8 && ms <= 1200;
@@ -2452,24 +2528,37 @@ function main() {
      native form-submit behavior; a swipe fires `fire` and suppresses the
      click so the form submits exactly once. */
   function attachSwipe(btn, fire, handleClick = true) {
-    let start = null, suppressClickUntil = 0;
+    let start = null, suppressClickUntil = 0, sweepSt = null;
     const reset = () => { start = null; btn.style.transform = ''; btn.classList.remove('mf-swiping'); };
     btn.addEventListener('pointerdown', (e) => {
       if (btn.disabled || mfBarLocked) return;
       start = { id: e.pointerId, x: e.clientX, y: e.clientY, t: Date.now() };
+      sweepSt = mfSweepStep(sweepSt, { type: 'down', x: e.clientX,
+        y: e.clientY, t: start.t }).state;
       try { btn.setPointerCapture(e.pointerId); } catch (err) { /* optional */ }
     });
     btn.addEventListener('pointermove', (e) => {
       if (!start || e.pointerId !== start.id) return;
-      const dy = Math.max(-72, Math.min(0, e.clientY - start.y));
       /* Bar never moves: swipe is detected, button stays fixed. */
-      btn.classList.toggle('mf-swiping', dy <= -MF_SWIPE_MIN_PX);
+      btn.classList.add('mf-swiping');
+      if (!sweep || btn.disabled || mfBarLocked) return;
+      const r = mfSweepStep(sweepSt, { type: 'move', x: e.clientX,
+        y: e.clientY, t: Date.now() });
+      sweepSt = r.state;
+      if (r.fire) {
+        suppressClickUntil = Date.now() + 600;
+        mfLastSweep = 'fired bar "' + (btn.textContent || '').trim()
+          .slice(0, 40) + '" (on-bar sweep)';
+        fire(); /* no lock on the gesture; dispatch locks */
+      }
     });
     btn.addEventListener('pointerup', (e) => {
       if (!start || e.pointerId !== start.id) return;
       const dx = e.clientX - start.x, dy = e.clientY - start.y, ms = Date.now() - start.t;
       reset();
-      if (!btn.disabled && !mfBarLocked && isSwipeUp(dx, dy, ms)) {
+      sweepSt = mfSweepStep(sweepSt, { type: 'up', x: e.clientX,
+        y: e.clientY, t: Date.now() }).state;
+      if (!sweep && !btn.disabled && !mfBarLocked && isSwipeUp(dx, dy, ms)) {
         suppressClickUntil = Date.now() + 600;
         e.preventDefault();
         fire(); /* no lock on the gesture; dispatch locks */
@@ -2486,81 +2575,184 @@ function main() {
       if (handleClick) fire();
     });
   }
-  /* Sweep-to-trigger: finger down on a non-interactive part of the
-     page + short fast sweep fires the big bar (same action as a
-     tap). Back-and-forth without lifting repeats it (alternating
-     direction, 350ms cooldown — mfSweepStep). Excluded starts:
-     captcha, settings/diagnostics, inputs, links/buttons/forms
-     (issue options included), our own UI, and the card itself
-     (tap-to-flip / card swipe keep that surface). Slow movement
-     is scroll and never fires; preventDefault only once a fast
-     sweep is recognized. Locked bar (request in flight / captcha
-     unsolved) and spent flags are respected exactly as for taps:
-     a sweep is one user gesture firing one action, nothing more. */
+  /* Sweep-to-trigger: ANY swipe/scroll motion anywhere on the page
+     fires the current big bar, exactly like tapping it — login,
+     answer, open pack, sell fetch, sell confirm, gift, next/back,
+     proceed. Back-and-forth without lifting repeats it (alternating
+     direction, 350ms cooldown — mfSweepStep). Starts count on page
+     containers, text, form backgrounds and card backgrounds (the
+     v3.27 exclusion of whole forms + the card is why Answer / Open
+     pack / Sell never fired: those surfaces cover the screen).
+     Excluded starts only: captcha, settings/diagnostics, inputs,
+     and the actual link/button itself (issue options included).
+     Scroll drags count: movement is tracked on pointer AND touch
+     events (whichever the browser delivers; iOS may pointercancel
+     when it takes over scrolling, touchmove keeps coming), plus
+     window scroll while the finger is down. Locked bar (request in
+     flight / captcha unsolved), transient labels and spent flags
+     are respected exactly as for taps: one gesture, one action.
+     mfLastSweep records fired state / ignored reason for the i
+     diagnostics. */
   function installSweepTrigger() {
     if (!sweep || installSweepTrigger.done) return;
     installSweepTrigger.done = true;
-    let st = null, pointerId = null, startX = 0, startY = 0, startT = 0;
-    const excluded = (t) => !t || !t.closest || !!t.closest(
-      'a,button,input,textarea,select,label,form,iframe,'
-      + '.h-captcha,.g-recaptcha,[data-sitekey],'
-      + '#mf-settings,#mf-diag-panel,#mf-diag,#mf-gear,#mf-escape,'
-      + '#mf-primary,#mf-pack,.deckcard-container');
-    const fireSweep = () => {
-      if (mfBarLocked || document.getElementById('mf-settings')) return;
+    let st = null, activeId = null, source = null;
+    let startX = 0, startY = 0, startScrollY = 0, startReason = '';
+    const startInfo = (t) => {
+      const el = t && t.nodeType === 1 ? t
+        : (t && t.parentElement) || null;
+      if (!el || !el.closest) return { tag: '' };
+      return {
+        tag: el.tagName || '', id: el.id || '',
+        inSettings: !!el.closest('#mf-settings'),
+        inDiag: !!el.closest('#mf-diag-panel'),
+        inCaptcha: !!el.closest(
+          '.h-captcha,.g-recaptcha,[data-sitekey],iframe[src*="captcha"]'),
+        isIssueOption: !!el.closest(
+          'button.button.big.icon.approve,.mf-option'),
+        inButton: !!el.closest('button'),
+        inLink: !!el.closest('a[href]'),
+        inForm: !!el.closest('form'),
+        inCard: !!el.closest('.deckcard-container'),
+        inCardRow: !!el.closest('.mf-card-wrap'),
+      };
+    };
+    const fireSweep = (via) => {
+      const decision = mfSweepAction({
+        current: mfCurrentBar, locked: mfBarLocked,
+        captchaLocked: !!(mfCaptchaInfo && !mfCaptchaInfo.solved),
+        settingsOpen: !!document.getElementById('mf-settings'),
+        login: { present: !!(mfLoginSubmit
+            && document.contains(mfLoginSubmit)),
+          disabled: !!(mfLoginSubmit && mfLoginSubmit.disabled),
+          label: mfLoginSubmit
+            ? mfLoginSubmit.textContent.trim().slice(0, 40) : '' },
+        pack: { visible: !!(packBtn && packBtn.style.display !== 'none'),
+          hasFn: !!packFn, disabled: !!(packBtn && packBtn.disabled),
+          label: packLabel },
+        primary: { present: !!primaryBtn, hasFn: !!primaryFn,
+          actionable: primaryActionable,
+          disabled: !!(primaryBtn && primaryBtn.disabled),
+          label: primaryLabel },
+      });
+      if (!decision.action) {
+        mfLastSweep = 'ignored: ' + decision.reason
+          + ' (start ' + startReason + ', via ' + via + ')';
+        return;
+      }
       let btn = null;
-      if (mfLoginSubmit && document.contains(mfLoginSubmit)
-          && !mfLoginSubmit.disabled) {
+      if (decision.action === 'login') {
         btn = mfLoginSubmit;
         const form = mfLoginSubmit.closest('form');
         if (form && form.requestSubmit) form.requestSubmit(mfLoginSubmit);
         else mfLoginSubmit.click();
-      } else if (packBtn && packFn && packBtn.style.display !== 'none'
-          && !packBtn.disabled) {
+      } else if (decision.action === 'pack') {
         btn = packBtn; packFn();
-      } else if (primaryBtn && primaryFn && primaryActionable
-          && !primaryBtn.disabled) {
+      } else {
         btn = primaryBtn; primaryFn();
       }
+      mfLastSweep = 'fired ' + decision.action + ' "'
+        + String(decision.label || '').slice(0, 40)
+        + '" (start ' + startReason + ', via ' + via + ')';
       if (btn) {
         btn.classList.add('mf-sweep-flash');
         setTimeout(() => btn.classList.remove('mf-sweep-flash'), 260);
         if (!ultraLight && navigator.vibrate) navigator.vibrate(10);
       }
     };
-    document.addEventListener('pointerdown', (e) => {
-      if (pointerId !== null || e.pointerType === 'mouse') return;
-      if (excluded(e.target)) return;
-      pointerId = e.pointerId; startX = e.clientX; startY = e.clientY;
-      startT = Date.now();
-      st = mfSweepStep(st, { type: 'down', x: e.clientX, y: e.clientY,
-        t: startT }).state;
-    }, { passive: true });
-    document.addEventListener('pointermove', (e) => {
-      if (pointerId === null || e.pointerId !== pointerId || !st) return;
-      const now = Date.now();
-      const moved = Math.hypot(e.clientX - startX, e.clientY - startY);
-      /* Fast early movement = sweep intent: stop the page scrolling
-         under the finger. Slow = scroll; leave it alone. */
-      if (moved > 18 && moved / Math.max(1, now - startT) >= MF_SWEEP_MIN_SPEED
-          && e.cancelable) e.preventDefault();
-      const r = mfSweepStep(st, { type: 'move', x: e.clientX,
-        y: e.clientY, t: now });
+    const down = (id, x, y, target, src) => {
+      if (activeId !== null) return;
+      const verdict = mfSweepStart(startInfo(target), {
+        manualPack: packProcessingActive && !mfSellModeActive
+          && /Back to queue/.test(primaryLabel) });
+      if (!verdict.allowed) {
+        mfLastSweep = 'ignored start: ' + verdict.reason;
+        return;
+      }
+      activeId = id; source = src; startReason = verdict.reason;
+      startX = x; startY = y; startScrollY = window.scrollY || 0;
+      st = mfSweepStep(st, { type: 'down', x, y, t: Date.now() }).state;
+    };
+    const move = (id, x, y, src, e) => {
+      if (activeId === null || id !== activeId || src !== source || !st)
+        return;
+      /* Once the finger is clearly sweeping, keep the page from
+         scrolling away under it (the action is the point). */
+      if (Math.hypot(x - startX, y - startY) > 12
+          && e && e.cancelable) e.preventDefault();
+      const r = mfSweepStep(st, { type: 'move', x, y, t: Date.now() });
       st = r.state;
       if (r.fire) {
-        if (e.cancelable) e.preventDefault();
-        startX = e.clientX; startY = e.clientY; startT = now;
-        fireSweep();
+        if (e && e.cancelable) e.preventDefault();
+        startX = x; startY = y; startScrollY = window.scrollY || 0;
+        fireSweep(src);
+      } else if (r.reason === 'same-direction'
+          || r.reason === 'cooldown') {
+        mfLastSweep = 'ignored: ' + r.reason
+          + ' (start ' + startReason + ')';
       }
-    }, { passive: false });
-    const end = (e) => {
-      if (pointerId === null || e.pointerId !== pointerId) return;
-      pointerId = null;
-      st = mfSweepStep(st, { type: 'up', x: e.clientX, y: e.clientY,
+    };
+    const end = (id, src) => {
+      if (activeId === null || id !== activeId || src !== source) return;
+      activeId = null; source = null;
+      st = mfSweepStep(st, { type: 'up', x: startX, y: startY,
         t: Date.now() }).state;
     };
-    document.addEventListener('pointerup', end, { passive: true });
-    document.addEventListener('pointercancel', end, { passive: true });
+    document.addEventListener('pointerdown', (e) => {
+      if (e.pointerType === 'mouse') return;
+      down(e.pointerId, e.clientX, e.clientY, e.target, 'pointer');
+    }, { passive: true });
+    document.addEventListener('pointermove', (e) => {
+      move(e.pointerId, e.clientX, e.clientY, 'pointer', e);
+    }, { passive: false });
+    document.addEventListener('pointerup', (e) => {
+      end(e.pointerId, 'pointer');
+    }, { passive: true });
+    /* pointercancel = browser took the gesture for scrolling; the
+       touch stream below still tracks the finger, so a scroll drag
+       keeps counting instead of dying here. */
+    document.addEventListener('pointercancel', (e) => {
+      if (source === 'pointer' && e.pointerId === activeId) {
+        source = 'touch-pending';
+      }
+    }, { passive: true });
+    document.addEventListener('touchstart', (e) => {
+      const t = e.changedTouches && e.changedTouches[0];
+      if (!t) return;
+      if (source === 'touch-pending' && activeId !== null) {
+        source = 'touch'; activeId = t.identifier; return;
+      }
+      down(t.identifier, t.clientX, t.clientY, e.target, 'touch');
+    }, { passive: true });
+    document.addEventListener('touchmove', (e) => {
+      const t = e.changedTouches && e.changedTouches[0];
+      if (!t) return;
+      if (source === 'touch-pending' && activeId !== null) {
+        source = 'touch'; activeId = t.identifier;
+      }
+      move(t.identifier, t.clientX, t.clientY, 'touch', e);
+    }, { passive: false });
+    const touchEnd = (e) => {
+      const t = e.changedTouches && e.changedTouches[0];
+      if (t) end(t.identifier, 'touch');
+      if (source === 'touch-pending') { activeId = null; source = null; }
+    };
+    document.addEventListener('touchend', touchEnd, { passive: true });
+    document.addEventListener('touchcancel', touchEnd, { passive: true });
+    /* Pure scroll movement while the finger is down also counts:
+       page scrolling 48px under a held finger is a sweep segment. */
+    window.addEventListener('scroll', () => {
+      if (activeId === null || !st) return;
+      const dy = (window.scrollY || 0) - startScrollY;
+      if (Math.abs(dy) < MF_SWEEP_PX) return;
+      const r = mfSweepStep(st, { type: 'move',
+        x: st.x, y: st.y + dy, t: Date.now() });
+      st = r.state;
+      if (r.fire) {
+        startScrollY = window.scrollY || 0;
+        fireSweep('scroll');
+      }
+    }, { passive: true });
   }
   function mfClearLockWatchdog() {
     if (mfLockTimer) { clearTimeout(mfLockTimer); mfLockTimer = null; }
@@ -2681,6 +2873,10 @@ function main() {
     }
   }
   function showPrimary(label, cls, fn, opts) {
+    /* Claim the bar for sweeps — unless a visible pack button is the
+       action and this render is just the Back bar beside it. */
+    if (!(packBtn && packFn && packBtn.style.display !== 'none'
+        && /Back to queue/.test(label))) mfCurrentBar = 'primary';
     const locked = !!(opts && opts.locked);
     primaryActionable = !locked && !(opts && opts.transient);
     primaryLabel = label; primaryCls = cls || ''; primaryFn = fn;
@@ -2736,6 +2932,7 @@ function main() {
     return primaryBtn;
   }
   function showPack(label, fn) {
+    mfCurrentBar = 'pack';
     packLabel = label; packFn = fn;
     if (!packBtn) {
       packBtn = document.createElement('button');
@@ -2754,6 +2951,7 @@ function main() {
     return packBtn;
   }
   function hidePack() {
+    if (mfCurrentBar === 'pack') mfCurrentBar = 'primary';
     packFn = null; packLabel = '';
     if (packBtn) packBtn.style.display = 'none';
     document.body.classList.remove('mf-packbtn-shown');
@@ -2813,7 +3011,7 @@ function main() {
           + ' dpr ' + window.devicePixelRatio
           + '\nviewport meta: ' + (meta ? meta.getAttribute('content') : '(missing)');
       } catch (e) { /* diagnostics only */ }
-      const text = 'Mobile Farm v3.27.0\nbranch: ' + mfBranch
+      const text = 'Mobile Farm v3.28.0\nbranch: ' + mfBranch
         + '\npage: ' + location.pathname
         + '\nitem: ' + (itemId || '(none)')
         + '\nreturn: ' + ret
@@ -2827,6 +3025,8 @@ function main() {
         + ' (source ' + ultraSync.source + ', ts ' + ultraLightTs + ')'
         + '\nsweep-to-trigger: ' + (sweep ? 'ON' : 'off')
         + ' (source ' + sweepSync.source + ', ts ' + sweepTs + ')'
+        + '\nlast sweep: ' + mfLastSweep
+        + ' (current bar: ' + mfCurrentBar + ')'
         + '\nskip queue: ' + (skipQueue ? 'ON' : 'off')
         + ' (source ' + skipSync.source + ', ts ' + skipTs + ')'
         + ' chain ' + mfChainItems.length + ' done-chain '
@@ -4687,6 +4887,8 @@ function main() {
     tapTag.textContent = mfTapTagText();
     submit.appendChild(tapTag);
     mfLoginSubmit = submit;
+    mfCurrentBar = 'login';
+    primaryFn = null; primaryActionable = false; primaryLabel = '';
     submit.dataset.mfPrevLabel = submit.textContent;
     /* Count the login tap once, on the form submit it fires
        (tap and swipe-up both land here exactly once). The lock
@@ -4797,7 +4999,7 @@ function main() {
       '<label class="mf-check"><input type="checkbox" id="mf-set-sellmode"> Inline sell mode — all puppets (big bar sells/gifts)</label>' +
       '<label class="mf-check"><input type="checkbox" id="mf-set-autoflip"> Auto-flip cards as shown — all puppets</label>' +
       '<label class="mf-check"><input type="checkbox" id="mf-set-ultralight"> Template none / ultra-light — all puppets (no images)</label>' +
-      '<label class="mf-check"><input type="checkbox" id="mf-set-sweep"> Sweep to trigger — short finger sweep fires the big bar</label>' +
+      '<label class="mf-check"><input type="checkbox" id="mf-set-sweep"> Sweep to trigger — any swipe/scroll fires the current big bar</label>' +
       '<label class="mf-check"><input type="checkbox" id="mf-set-skipqueue"> Skip queue between puppets — bar goes straight to next</label>' +
       '<p class="mf-note">Same password in sheet + here. Stored on this phone only. ' +
       'Thresholds: sheet Setup. Priority: inline-sell &gt; inline process &gt; open-and-move-on.</p>' +
@@ -4918,7 +5120,7 @@ function main() {
       #mf-pack{bottom:calc(144px + env(safe-area-inset-bottom))!important;
         background:#c9a227;color:#1a1405}
       .mf-inlinesell-tag{display:block;font-size:14px;font-weight:700;opacity:.85;margin-top:2px}
-      #mf-primary::after,#mf-pack::after{content:"tap, swipe ↑, or sweep anywhere";display:block;margin-top:4px;
+      #mf-primary::after,#mf-pack::after{content:"tap or swipe/scroll anywhere";display:block;margin-top:4px;
         font-size:15px;font-weight:600;opacity:.75}
       #mf-primary:active,#mf-pack:active{filter:brightness(1.25)}
       #mf-primary.mf-swiping,#mf-pack.mf-swiping{filter:brightness(1.3)}
