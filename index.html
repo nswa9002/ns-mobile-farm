@@ -8,7 +8,7 @@
      extensions (the Userscripts app) do not run inside standalone
      home-screen web apps. -->
 <title>NS Mobile Farm</title>
-<!-- sheet v3.32.0 (NationStates dark theme) -->
+<!-- sheet v3.33.0 (NationStates dark theme) -->
 <style>
   /* NationStates dark theme: deep navy/charcoal, gold, cream text. Simple and flat. */
   :root{--bg:#0e1626;--card:#16233c;--ink:#f2e9d0;--mut:#b3a888;--navy:#f2e9d0;
@@ -80,6 +80,25 @@
     bottom:calc(var(--mf-btn-bottom) + var(--mf-btn-h) + 6px);z-index:99998;
     background:rgba(14,22,38,.92);border:1px solid var(--line);border-radius:8px;
     padding:4px 10px;font-size:13px;pointer-events:none}
+  /* Floating settings gear (v3.33.0): always visible top-right,
+     above the bar/status; opens Setup as a full-screen overlay
+     while every trigger is paused (see mfTriggerGate). */
+  #settingsGear{position:fixed;z-index:100002;
+    top:calc(12px + env(safe-area-inset-top));
+    right:calc(12px + env(safe-area-inset-right));
+    width:56px;height:56px;border-radius:50%;padding:0;
+    font-size:28px;line-height:1;background:#1d2c4a;color:var(--gold);
+    border:2px solid var(--gold-soft);box-shadow:0 4px 16px rgba(0,0,0,.55)}
+  #closeSettings{display:none}
+  body.mf-settings-open{overflow:hidden}
+  body.mf-settings-open #setup{position:fixed;inset:0;z-index:100000;
+    overflow-y:auto;-webkit-overflow-scrolling:touch;margin:0;
+    border-radius:0;border:0;
+    padding:calc(76px + env(safe-area-inset-top))
+      calc(16px + env(safe-area-inset-right))
+      calc(32px + env(safe-area-inset-bottom))
+      calc(16px + env(safe-area-inset-left))}
+  body.mf-settings-open #closeSettings{display:block}
   /* Template none / ultra-light: no images, no decoration, flat + fast. */
   body.mf-ultralight img,body.mf-ultralight picture,body.mf-ultralight video,
   body.mf-ultralight canvas,body.mf-ultralight svg{display:none!important}
@@ -110,7 +129,14 @@ puppet (skip-queue, default on) or back to queue. No second button to hunt for.
 Every issue, pack and login is your own gesture — nothing fires on its own.</div>
 
 <section id="setup" class="card">
-  <div class="item">Setup</div>
+  <div class="row" style="align-items:center">
+    <div class="item" style="flex:2">Setup</div>
+    <button type="button" id="closeSettings">Close ✕</button>
+  </div>
+  <p class="small">Opened with the floating ⚙, this panel pauses every
+  trigger — sweep, tap anywhere, shake and any-input never fire the big
+  bar while you edit. Close with ✕ or the ⚙ again; triggers resume
+  after a 500ms grace so the closing tap can't fire.</p>
   <h2 style="border-top:0;padding-top:4px;margin-top:10px">Accounts</h2>
   <label for="main">Main nation (script identification)</label>
   <input id="main" autocomplete="off" autocapitalize="none" placeholder="your_main_nation">
@@ -313,6 +339,8 @@ Every issue, pack and login is your own gesture — nothing fires on its own.</d
   leaving and coming back resumes.</p>
 </section>
 
+<button type="button" id="settingsGear" aria-label="Open settings"
+  aria-expanded="false" title="Settings">⚙</button>
 <div id="sweepStatus" class="small">Last trigger: (none yet)</div>
 <!-- One primary button for every state; only its label/action change, never its spot. -->
 <button id="primary" class="blue">Build queue</button>
@@ -589,6 +617,18 @@ function mfAnyInputEvent(kind,detail){
   if(kind==='wheel')return(d.deltaX||d.deltaY)
     ?{fire:true,reason:'wheel'}:no('no-wheel');
   return no('unknown-kind');
+}
+/* Floating-gear settings gate (v3.33.0, pure; unit-tested): while
+   the gear-opened Setup overlay is open, EVERY trigger (sweep, tap
+   anywhere, shake, key/wheel/scroll/mouse, on-bar swipe) is paused
+   so editing settings can never fire Next/Build. After closing, a
+   500ms grace keeps the closing tap itself from firing. */
+var MF_SETTINGS_GRACE_MS=500;
+function mfTriggerGate(settingsOpen,now,graceUntil){
+  if(settingsOpen)return{allowed:false,reason:'settings-open'};
+  if((Number(now)||0)<(Number(graceUntil)||0))
+    return{allowed:false,reason:'settings-grace'};
+  return{allowed:true,reason:'open'};
 }
 /* Abort vs CORS: tapping Next mid-build navigates away and aborts the
    in-flight fetch, which Safari reports as a TypeError — the SAME error
@@ -1192,7 +1232,8 @@ if(typeof module!=='undefined'&&module.exports){
     MF_ANY_INPUT_MOVE_PX:MF_ANY_INPUT_MOVE_PX,
     MF_ANY_INPUT_SHAKE_DELTA:MF_ANY_INPUT_SHAKE_DELTA,
     mfAnyInputThresholds:mfAnyInputThresholds,
-    mfAnyInputEvent:mfAnyInputEvent};
+    mfAnyInputEvent:mfAnyInputEvent,
+    MF_SETTINGS_GRACE_MS:MF_SETTINGS_GRACE_MS,mfTriggerGate:mfTriggerGate};
 }
 
 /* ================= app ================= */
@@ -1521,6 +1562,46 @@ function fmtDur(ms){var s=Math.round(ms/1000);return Math.floor(s/60)+'m '+(s%60
 
 /* The fixed primary button: same element, same spot; label/action per state. */
 var primaryAction=null;
+/* Floating gear settings overlay state (v3.33.0). */
+var settingsOpen=false,settingsGraceUntil=0;
+function triggerGate(){
+  return mfTriggerGate(settingsOpen,Date.now(),settingsGraceUntil);
+}
+function setSettingsOpen(open){
+  var gear=$('settingsGear');
+  if(open){
+    if(settingsOpen)return;
+    settingsOpen=true;
+    fillSetup();renderTapStats();renderBankStats();
+    document.body.classList.add('mf-settings-open');
+    $('setup').classList.remove('hidden');
+    $('setup').scrollTop=0;
+    if(gear){gear.setAttribute('aria-expanded','true');
+      gear.setAttribute('aria-label','Close settings');}
+    setSweepStatus('settings open — triggers paused');
+  }else{
+    if(!settingsOpen)return;
+    readSetup();
+    settingsOpen=false;
+    settingsGraceUntil=Date.now()+MF_SETTINGS_GRACE_MS;
+    document.body.classList.remove('mf-settings-open');
+    if(gear){gear.setAttribute('aria-expanded','false');
+      gear.setAttribute('aria-label','Open settings');}
+    render();
+    setSweepStatus('settings closed — triggers resume in 500ms');
+  }
+}
+/* Intentional Setup actions that leave the panel (build/resume/
+   clear/reset) close it first, with the same grace. */
+function closeSettingsForAction(){
+  if(!settingsOpen)return;
+  settingsOpen=false;
+  settingsGraceUntil=Date.now()+MF_SETTINGS_GRACE_MS;
+  document.body.classList.remove('mf-settings-open');
+  var gear=$('settingsGear');
+  if(gear){gear.setAttribute('aria-expanded','false');
+    gear.setAttribute('aria-label','Open settings');}
+}
 function setPrimary(label,cls,fn,disabled){
   var b=$('primary');
   b.textContent=label;b.className=cls||'';b.disabled=!!disabled;
@@ -1543,6 +1624,10 @@ function anyInputOn(){return setup.anyInput!==false;}
    allows it; record the outcome either way. Shared by the on-bar
    sweep and the anywhere-on-the-page sweep. */
 function fireSheetSweep(via,startReason){
+  var gate=triggerGate();
+  if(!gate.allowed){
+    setSweepStatus('ignored: '+gate.reason+' (via '+via+')');return false;
+  }
   if(!mfTriggerCooldownOk(mfLastTriggerAt,Date.now())){
     setSweepStatus('ignored: cooldown (via '+via+')');return false;
   }
@@ -1575,7 +1660,7 @@ function attachSwipe(btn,fire){
   var start=null,suppressClickUntil=0,sweepSt=null;
   function reset(){start=null;btn.style.transform='';btn.classList.remove('mf-swiping');}
   btn.addEventListener('pointerdown',function(e){
-    if(btn.disabled)return;
+    if(btn.disabled||!triggerGate().allowed)return;
     start={id:e.pointerId,x:e.clientX,y:e.clientY,t:Date.now()};
     sweepSt=mfSweepStep(sweepSt,{type:'down',x:e.clientX,y:e.clientY,t:start.t}).state;
     try{btn.setPointerCapture(e.pointerId);}catch(err){}
@@ -1584,6 +1669,7 @@ function attachSwipe(btn,fire){
     if(!start||e.pointerId!==start.id)return;
     /* Bar never moves: swipe is detected, button stays fixed. */
     btn.classList.add('mf-swiping');
+    if(!triggerGate().allowed)return;
     if((!sweepOn()&&!anyInputOn())||btn.disabled)return;
     var r=mfSweepStep(sweepSt,{type:'move',x:e.clientX,y:e.clientY,t:Date.now()},{anyInput:anyInputOn()});
     sweepSt=r.state;
@@ -1599,7 +1685,7 @@ function attachSwipe(btn,fire){
     var dx=e.clientX-start.x,dy=e.clientY-start.y,ms=Date.now()-start.t;
     reset();
     sweepSt=mfSweepStep(sweepSt,{type:'up',x:e.clientX,y:e.clientY,t:Date.now()}).state;
-    if(!sweepOn()&&!btn.disabled&&isSwipeUp(dx,dy,ms)){
+    if(triggerGate().allowed&&!sweepOn()&&!btn.disabled&&isSwipeUp(dx,dy,ms)){
       suppressClickUntil=Date.now()+600;
       e.preventDefault();
       fire();
@@ -1611,6 +1697,7 @@ function attachSwipe(btn,fire){
   });
   btn.addEventListener('click',function(e){
     if(Date.now()<suppressClickUntil){e.preventDefault();return;}
+    if(!triggerGate().allowed){e.preventDefault();return;}
     if(!btn.disabled)fire();
   });
 }
@@ -1646,6 +1733,9 @@ attachSwipe($('primary'),function(){if(primaryAction)primaryAction();});
       inLink:!!el.closest('a[href]')};
   }
   function down(x,y,target){
+    if(!triggerGate().allowed){
+      setSweepStatus('ignored: '+triggerGate().reason);return;
+    }
     if(st&&st.active)return; /* second stream's down: same finger */
     if(!sweepOn()&&!tapAnyOn()&&!anyInputOn()){setSweepStatus('ignored: sweep-off');return;}
     var verdict=mfSheetSweepStart(startInfo(target),{view:view});
@@ -1660,6 +1750,7 @@ attachSwipe($('primary'),function(){if(primaryAction)primaryAction();});
     st=mfSweepStep(st,{type:'down',x:x,y:y,t:downAt}).state;
   }
   function move(x,y,src,e){
+    if(!triggerGate().allowed)return; /* never preventDefault in Setup */
     if(!sweepOn()&&!anyInputOn())return;
     if(!st||!st.active)return;
     if(Math.hypot(x-startX,y-startY)>(anyInputOn()?2:12)&&e&&e.cancelable)e.preventDefault();
@@ -1674,6 +1765,7 @@ attachSwipe($('primary'),function(){if(primaryAction)primaryAction();});
     }
   }
   function end(x,y,src){
+    if(!triggerGate().allowed){st=null;tapStart=null;return;}
     if(!st||!st.active)return;
     /* Only the first end stream counts; the twin stream's end finds
        st inactive. Tap-anywhere fires here; a sweep already fired
@@ -1719,6 +1811,7 @@ attachSwipe($('primary'),function(){if(primaryAction)primaryAction();});
      non-interactive surface still counts as tap-anywhere. Cooldown
      dedupes against the touch/pointer tap that normally fires. */
   document.addEventListener('click',function(e){
+    if(!triggerGate().allowed)return;
     if(!tapAnyOn()&&!anyInputOn())return;
     if(Date.now()-downAt<50)return;
     var verdict=mfSheetSweepStart(startInfo(e.target),{view:view});
@@ -1739,6 +1832,7 @@ attachSwipe($('primary'),function(){if(primaryAction)primaryAction();});
       inControl:!!(info.inButton||info.inLink)};
   }
   document.addEventListener('keydown',function(e){
+    if(!triggerGate().allowed)return;
     if(!anyInputOn())return;
     var d=eventDetail(e.target);d.key=e.key;
     var v=mfAnyInputEvent('key',d);
@@ -1746,11 +1840,13 @@ attachSwipe($('primary'),function(){if(primaryAction)primaryAction();});
     else setSweepStatus('ignored: key-'+v.reason);
   });
   document.addEventListener('wheel',function(e){
+    if(!triggerGate().allowed)return;
     if(!anyInputOn())return;
     var d=eventDetail(e.target);d.deltaX=e.deltaX;d.deltaY=e.deltaY;
     if(mfAnyInputEvent('wheel',d).fire)fireSheetSweep('wheel','page');
   },{passive:true});
   document.addEventListener('pointermove',function(e){
+    if(!triggerGate().allowed){mousePos=null;return;}
     if(!anyInputOn()||e.pointerType!=='mouse'||e.buttons)return;
     if(mousePos&&Math.hypot(e.clientX-mousePos.x,e.clientY-mousePos.y)
         >=MF_ANY_INPUT_MOVE_PX){
@@ -1761,6 +1857,7 @@ attachSwipe($('primary'),function(){if(primaryAction)primaryAction();});
   },{passive:true});
   window.addEventListener('scroll',function(){
     var y=window.scrollY||0;
+    if(!triggerGate().allowed){lastScrollY=y;startScrollY=y;return;}
     if(st&&st.active&&(sweepOn()||anyInputOn())){
       var dy=y-startScrollY;
       if(Math.abs(dy)>=mfAnyInputThresholds(anyInputOn()).movePx){
@@ -1789,7 +1886,7 @@ function mfOnMotion(e){
   var a=e.accelerationIncludingGravity||e.acceleration;
   if(!a)return;
   var r=mfShakeStep(mfShakeSt,a,Date.now(),{anyInput:anyInputOn()});mfShakeSt=r.state;
-  if(r.fire)fireSheetSweep('shake','motion');
+  if(r.fire&&triggerGate().allowed)fireSheetSweep('shake','motion');
 }
 async function mfEnableShake(){
   try{
@@ -1820,6 +1917,12 @@ setEasyStatus();
 
 
 function render(){
+  if(settingsOpen){
+    /* Overlay stays up while editing (toggle handlers call render);
+       queue/primary refresh on close. */
+    $('setup').classList.remove('hidden');
+    return;
+  }
   if(view==='setup'||!queue){
     view='setup';
     $('queue').classList.add('hidden');$('setup').classList.remove('hidden');
@@ -1889,7 +1992,7 @@ function render(){
     else setPrimary('Resume loading ▶','blue',maybeResumeBuild);
   }else if(!cur){
     $('current').innerHTML='<div class="item">Queue finished</div><p class="small">Build a fresh queue when issues refill (~6h).</p>';
-    setPrimary('Build fresh ▶','blue',function(){view='setup';fillSetup();render();});
+    setPrimary('Build fresh ▶','blue',function(){setSettingsOpen(true);});
   }else{
     var label={'issue':'Issue','pack':'Pack','issues-page':'Issues','deck':'Deck / packs'}[cur.type];
     $('current').innerHTML='<div class="item"><span class="type">'+label+'</span><br>'
@@ -2007,23 +2110,26 @@ $('resetTapOverall').onclick=function(){
   tapStats=mfResetTapStats(tapStats,'overall',Date.now(),genTapSessionId());
   persistTapStats();renderTapStats();log('Overall tap stats reset.');
 };
-$('buildLinks').onclick=buildLinksQueue;
+$('buildLinks').onclick=function(){closeSettingsForAction();buildLinksQueue();};
+$('settingsGear').onclick=function(){setSettingsOpen(!settingsOpen);};
+$('closeSettings').onclick=function(){setSettingsOpen(false);};
 $('clear').onclick=function(){
   if(!confirm('Delete setup, queue and stats from this phone?'))return;
   pauseBuildNow(); /* cancel any pending build */
   Object.values(LS).forEach(function(k){localStorage.removeItem(k);});
   setup={main:'',shared:'',puppets:'',inlinePacks:true,swipeDeck:true,sellMode:false,sellCfg:mfDefaultSellCfg(),sellTs:0,autoFlip:true,autoFlipTs:0,ultraLight:false,ultraLightTs:0,sweep:true,sweepTs:0,tapAnywhere:true,tapAnywhereTs:0,shake:true,shakeTs:0,anyInput:true,anyInputTs:0,skipQueue:true,skipTs:0};queue=null;stats={issues:0,packs:0,startedAt:null,sold:0,gifted:0,sellTotal:0,lastPack:null};tapStats=mfNormalizeTapStats(null);bankStats=mfNormalizeBankState(null);
+  closeSettingsForAction();
   view='setup';fillSetup();$('log').textContent='Cleared.';render();
 };
-$('editSetup').onclick=function(){pauseBuildNow();view='setup';fillSetup();render();};
-$('resumeQueue').onclick=function(){view='queue';render();maybeResumeBuild();};
+$('editSetup').onclick=function(){setSettingsOpen(true);};
+$('resumeQueue').onclick=function(){closeSettingsForAction();view='queue';render();maybeResumeBuild();};
 $('pendingAgain').onclick=openCurrent;
 $('markDone').onclick=function(){advance('done');};
 $('skip').onclick=function(){advance('skipped');};
 $('resetQueue').onclick=function(){
   if(!queue||!confirm('Throw away this queue?'))return;
   pauseBuildNow(); /* cancel any pending build */
-  queue=null;localStorage.removeItem(LS.queue);view='setup';fillSetup();render();
+  queue=null;localStorage.removeItem(LS.queue);closeSettingsForAction();view='setup';fillSetup();render();
 };
 if(isStandalone(navigator,window.matchMedia&&window.matchMedia.bind(window))){
   $('standaloneWarn').classList.remove('hidden');

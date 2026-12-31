@@ -116,6 +116,13 @@ swipe up on it.
    fires. Turning it off restores the previous thresholds (48px
    sweep, firm shake only). The sheet status line and
    **i** diagnostics show the any-input mode and last trigger.
+   **Floating settings gear** (sheet queue page): a ⚙ fixed at the
+   top-right opens Setup as a full-screen overlay. While it's open
+   every trigger — sweep, tap anywhere, shake, any-input, on-bar
+   swipe — is paused, so editing settings can never fire Next/Build.
+   Close with the panel's Close ✕ or by tapping the ⚙ again;
+   triggers resume after a 500ms grace so the closing tap itself
+   can't fire. The gear tap never triggers.
 4. Set your own main nation before sharing/forking: requests identify
    the tool as `MobileFarm__usedBy_<main nation>` with a `userclick`
    timestamp, per the NationStates script rules. If you redistribute a
