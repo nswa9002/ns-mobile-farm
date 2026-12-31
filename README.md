@@ -65,7 +65,8 @@ swipe up on it.
    links carry the next few stops, so finishing a stop makes the bar
    go straight to the next puppet instead of back to the sheet.
    **Sweep to trigger** (default on) is the same kind of global
-   setting: **any swipe/scroll motion anywhere** on a NationStates
+   setting: **any swipe/scroll motion anywhere** on the sheet's
+   queue page or on a NationStates
    page — page containers, text, form backgrounds, card backgrounds,
    fast flick or slow scroll drag — fires whatever big bar is
    currently showing (log in, answer, open pack, sell fetch, sell
@@ -80,7 +81,12 @@ swipe up on it.
    keeps its own card swipe (keep/gift/sell/junk); in inline-sell
    the card counts, since the bar is Sell/Gift/Confirm. A locked bar
    (request in flight, captcha unsolved) and transient
-   fetching/submitting labels ignore sweeps just like taps. The
+   fetching/submitting labels ignore sweeps just like taps. On the
+   sheet, sweeps fire Next / Done — next / Resume loading / Build
+   fresh (Next during streaming included; the disabled Building…
+   bar ignores sweeps), starts inside the Setup card are excluded
+   so scrolling Setup never builds a queue, and a "Last sweep"
+   status line under the queue records the outcome. The
    **i** diagnostics record the last sweep: fired state or ignored
    reason. Tap still works.
 4. Set your own main nation before sharing/forking: requests identify

@@ -383,7 +383,7 @@ for (const frag of ['initPackProcessing', 'mfFaceDownControl', 'mf-pack-panel',
   'mfAssembleSellFields', 'Junk', 'Sell @ ']) {
   assert(user.includes(frag), 'pack processing wiring: ' + frag);
 }
-assert(user.includes('@version      3.28.0'), 'userscript version bumped');
+assert(user.includes('@version      3.29.0'), 'userscript version bumped');
 
 /* bid badge labeling: NO automatic auction fetches (10/min rule).
    .deckcard-card-buyers is the pack-reveal badge community scripts read. */
@@ -483,7 +483,7 @@ console.log('test-queue.js: bid-badge assertions passed');
 console.log('test-queue.js: pack-processing assertions passed');
 
 /* ---- inline pack opening: toggle + literal real-button click ---- */
-assert(user.includes('@version      3.28.0'), 'userscript version bumped');
+assert(user.includes('@version      3.29.0'), 'userscript version bumped');
 /* no fetch-based opening left: no constructed open URL, no form copying,
    no retry ladder */
 for (const gone of ['mfInlineOpenUrl', 'mfPlainDeckUrl', 'mfExtractOpenPackAction',
@@ -1602,8 +1602,8 @@ console.log('test-queue.js: compact settings assertions passed');
 /* ---- tap stats session + overall (v3.20.0) ---- */
 {
   const U10 = require(path.join(__dirname, 'ns-mobile-farm.user.js'));
-  assert(user.includes('@version      3.28.0'), 'userscript version bumped');
-  assert(html.includes('sheet v3.28.0'), 'sheet version bumped');
+  assert(user.includes('@version      3.29.0'), 'userscript version bumped');
+  assert(html.includes('sheet v3.29.0'), 'sheet version bumped');
   assert.deepStrictEqual(H.MF_TAP_ACTIONS, U10.MF_TAP_ACTIONS);
   assert.deepStrictEqual(H.MF_TAP_ACTIONS,
     ['login','answer','openPack','sellFetch','sellConfirm','gift','junk',
@@ -1816,7 +1816,7 @@ console.log('test-queue.js: compact settings assertions passed');
 /* ---- dark mode + minimal pack view (v3.26.0) ---- */
 {
   for (const frag of ['--bg:#0e1626','--card:#16233c','--ink:#f2e9d0','--gold-soft:#c9a227',
-    'color-scheme:dark',"font-family:Georgia,'Times New Roman',serif",'sheet v3.28.0'])
+    'color-scheme:dark',"font-family:Georgia,'Times New Roman',serif",'sheet v3.29.0'])
     assert(html.includes(frag), 'sheet dark theme: ' + frag);
   for (const frag of ['background:#24365e;color:#f2e9d0','border:2px solid #c9a227!important',
     "font-family:Georgia,'Times New Roman',serif",'height:120px!important',
@@ -1913,8 +1913,8 @@ console.log('test-queue.js: compact settings assertions passed');
   for (const frag of ['bankStatsQueue', 'bankStatsSetup', 'mfBankTotals',
     "q.get('mfBank')", 'bank:bankStats', 'Bank + deck capacity'])
     assert(html.includes(frag), 'sheet bank wiring: ' + frag);
-  assert(user.includes('@version      3.28.0'), 'userscript version bumped');
-  assert(html.includes('sheet v3.28.0'), 'sheet version bumped');
+  assert(user.includes('@version      3.29.0'), 'userscript version bumped');
+  assert(html.includes('sheet v3.29.0'), 'sheet version bumped');
   console.log('test-queue.js: bank + deck capacity assertions passed');
 }
 
@@ -1939,7 +1939,7 @@ console.log('test-queue.js: compact settings assertions passed');
   console.log('test-queue.js: v3.26 revert + fixed-bar assertions passed');
 }
 
-/* ---- sweep-to-trigger (v3.28.0) ---- */
+/* ---- sweep-to-trigger (v3.29.0) ---- */
 {
   const down = (x,y,t,st) => U.mfSweepStep(st,{type:'down',x,y,t});
   const move = (x,y,t,st) => U.mfSweepStep(st,{type:'move',x,y,t});
@@ -2076,7 +2076,88 @@ console.log('test-queue.js: compact settings assertions passed');
     'old whole-form/card exclusion gone');
   for (const frag of ['id="sweep"','mfSweep=','Sweep to trigger'])
     assert(html.includes(frag), 'sheet sweep wiring: ' + frag);
-  assert(user.includes('@version      3.28.0'), 'userscript version bumped');
-  assert(html.includes('sheet v3.28.0'), 'sheet version bumped');
+  assert(user.includes('@version      3.29.0'), 'userscript version bumped');
+  assert(html.includes('sheet v3.29.0'), 'sheet version bumped');
   console.log('test-queue.js: sweep-to-trigger assertions passed');
+}
+
+/* ---- sweep-to-trigger on the sheet queue page (v3.29.0) ---- */
+{
+  /* gesture machine: same rules as the userscript */
+  const down = (x,y,t,st) => H.mfSweepStep(st,{type:'down',x,y,t});
+  const move = (x,y,t,st) => H.mfSweepStep(st,{type:'move',x,y,t});
+  const up = (x,y,t,st) => H.mfSweepStep(st,{type:'up',x,y,t});
+  let r = down(100,100,0); r = move(170,100,200,r.state);
+  assert.strictEqual(r.fire, true, 'sheet: 70px sweep fires');
+  r = move(240,100,700,r.state);
+  assert.strictEqual(r.fire, false, 'sheet: same direction no refire');
+  assert.strictEqual(r.reason, 'same-direction', 'sheet: same-direction reason');
+  r = move(170,100,1100,r.state);
+  assert.strictEqual(r.fire, true, 'sheet: alternating sweep refires');
+  r = move(240,100,1200,r.state);
+  assert.strictEqual(r.reason, 'cooldown', 'sheet: 350ms cooldown blocks reversal');
+  r = down(100,100,0); r = move(100,180,3000,r.state);
+  assert.strictEqual(r.fire, true, 'sheet: slow scroll drag fires');
+  r = down(100,100,0); r = move(130,100,100,r.state);
+  assert.strictEqual(r.reason, 'too-short', 'sheet: <48px does not fire');
+  r = down(100,100,0); r = move(170,100,200,r.state);
+  r = up(170,100,300,r.state);
+  r = down(100,100,1000,r.state); r = move(170,100,1200,r.state);
+  assert.strictEqual(r.fire, true, 'sheet: lift resets direction');
+  assert.strictEqual(H.MF_SWEEP_PX, 48, 'sheet sweep threshold 48px');
+  assert.strictEqual(H.MF_SWEEP_COOLDOWN_MS, 350, 'sheet sweep cooldown 350ms');
+
+  /* START surfaces: queue/page count; Setup + controls excluded */
+  const start = (info) => H.mfSheetSweepStart(info, {view:'queue'});
+  assert.strictEqual(start({tag:'DIV', inQueue:true}).allowed, true,
+    'queue card background counts');
+  assert.strictEqual(start({tag:'DIV', inQueue:true}).reason, 'queue',
+    'queue start reason');
+  assert.strictEqual(start({tag:'BODY'}).allowed, true, 'page counts');
+  assert.strictEqual(start({tag:'DIV', inSetup:true}).reason, 'settings',
+    'setup card excluded (settings open)');
+  assert.strictEqual(start({tag:'INPUT', inSetup:true}).allowed, false,
+    'setup input excluded');
+  assert.strictEqual(start({tag:'LABEL', inSetup:true}).allowed, false,
+    'setup toggle label excluded');
+  assert.strictEqual(start({tag:'BUTTON', inQueue:true, inButton:true}).allowed,
+    false, 'queue buttons (Skip/Mark done/Setup) excluded');
+  assert.strictEqual(start({tag:'A', inLink:true}).allowed, false,
+    'link itself excluded');
+  assert.strictEqual(start({tag:'TEXTAREA'}).reason, 'input',
+    'textarea excluded');
+
+  /* STATE mapping: whatever primary shows fires; Building ignores */
+  const act = (over) => H.mfSheetSweepAction(Object.assign({
+    sweepOn:true, navigating:false, building:false,
+    hasFn:true, disabled:false, label:'Next: Issue ▶'}, over));
+  assert.strictEqual(act({}).action, 'primary', 'Next fires');
+  assert.strictEqual(act({label:'✓ Done — next'}).label, '✓ Done — next',
+    'Done — next fires');
+  assert.strictEqual(act({label:'Resume loading ▶'}).action, 'primary',
+    'Resume loading fires');
+  assert.strictEqual(act({label:'Build fresh ▶'}).action, 'primary',
+    'Build fresh fires');
+  assert.strictEqual(act({label:'Build queue ▶'}).action, 'primary',
+    'Build queue fires');
+  assert.strictEqual(act({building:true}).action, 'primary',
+    'Next enabled during streaming fires');
+  assert.strictEqual(act({building:true, hasFn:false, disabled:true,
+    label:'Building…'}).reason, 'building',
+    'disabled Building bar ignores sweep');
+  assert.strictEqual(act({disabled:true}).reason, 'bar-disabled',
+    'disabled bar ignores sweep');
+  assert.strictEqual(act({sweepOn:false}).reason, 'sweep-off',
+    'toggle off ignores sweep');
+  assert.strictEqual(act({navigating:true}).reason, 'navigating',
+    'navigating away ignores sweep');
+
+  /* wiring */
+  for (const frag of ['installSheetSweep','mfSheetSweepStart',
+    'mfSheetSweepAction','fireSheetSweep','sweepStatus','Last sweep: ',
+    'touchmove',"'scroll'",'ignored start: '])
+    assert(html.includes(frag), 'sheet queue sweep wiring: ' + frag);
+  assert(html.includes('sheet v3.29.0'), 'sheet version bumped');
+  assert(user.includes('@version      3.29.0'), 'userscript version bumped');
+  console.log('test-queue.js: sheet queue sweep assertions passed');
 }

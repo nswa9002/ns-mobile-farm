@@ -8,7 +8,7 @@
      extensions (the Userscripts app) do not run inside standalone
      home-screen web apps. -->
 <title>NS Mobile Farm</title>
-<!-- sheet v3.28.0 (NationStates dark theme) -->
+<!-- sheet v3.29.0 (NationStates dark theme) -->
 <style>
   /* NationStates dark theme: deep navy/charcoal, gold, cream text. Simple and flat. */
   :root{--bg:#0e1626;--card:#16233c;--ink:#f2e9d0;--mut:#b3a888;--navy:#f2e9d0;
@@ -72,7 +72,7 @@
     box-shadow:0 4px 16px rgba(0,0,0,.55);
     touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;
     will-change:transform}
-  #primary::after{content:"tap or swipe \2191";display:block;margin-top:4px;
+  #primary::after{content:"tap, swipe \2191, or sweep anywhere";display:block;margin-top:4px;
     font-size:15px;font-weight:600;opacity:.75}
   #primary.mf-swiping{filter:brightness(1.2)}
   #primary.blue{background:#24365e;color:#f2e9d0}
@@ -99,7 +99,7 @@
   only the NationStates-side userscript is missing.</p>
 </div>
 <div class="sub">Tap-through card farming. The huge bottom bar is always “proceed” — same spot on
-every screen, here and on NationStates. <b>Tap it, or swipe up on it</b> — either fires it.
+every screen, here and on NationStates. <b>Tap it, swipe up on it, or sweep/scroll anywhere on the page</b> — any of those fires it (sweep-to-trigger, below).
 In inline mode that one button does everything in sequence — Next, log in, answer,
 <b>Open pack</b> when a pack is available, then straight to the next
 puppet (skip-queue, default on) or back to queue. No second button to hunt for.
@@ -182,14 +182,20 @@ Every issue, pack and login is your own gesture — nothing fires on its own.</d
   <label style="display:flex;gap:10px;align-items:center;font-size:16px;color:var(--ink)">
     <input type="checkbox" id="sweep" checked style="width:26px;height:26px">
     Sweep to trigger — any swipe/scroll fires the current big bar</label>
-  <p class="small">On (default): on NationStates pages, <b>any swipe or
+  <p class="small">On (default): on this sheet's queue page <b>and</b> on
+  NationStates pages, <b>any swipe or
   scroll motion anywhere</b> — page, form background, card — fires whatever
   big bar is showing (log in, answer, open pack, sell, confirm, gift,
-  next/back), exactly like tapping it. Sweep back the other way without
+  next/back; here: Next, Done — next, Resume loading, Build fresh),
+  exactly like tapping it. Sweep back the other way without
   lifting to fire the next state (350ms cooldown), so a gentle
   back-and-forth walks the whole flow. Only the captcha, settings, inputs
   and the actual link/button itself (issue options included) are excluded,
   and a locked bar (request in flight / captcha unsolved) ignores sweeps.
+  Here, sweeps starting inside this Setup card are excluded (so scrolling
+  Setup never builds a queue), and the disabled <b>Building…</b> bar
+  ignores sweeps — but Next during streaming fires like a tap. The
+  "Last sweep" line under the queue records what fired or why not.
   Tap still works.
   Sent with every queue link (<code>mfSweep</code>); the userscript ⚙ has
   the same toggle; whichever you changed most recently wins. Toggling here
@@ -276,6 +282,7 @@ Every issue, pack and login is your own gesture — nothing fires on its own.</d
   leaving and coming back resumes.</p>
 </section>
 
+<div id="sweepStatus" class="small" style="margin:2px 2px 10px">Last sweep: (none yet)</div>
 <!-- One primary button for every state; only its label/action change, never its spot. -->
 <button id="primary" class="blue">Build queue</button>
 
@@ -414,6 +421,72 @@ function remainingFromBuild(build){
 var MF_SWIPE_MIN_PX=48;
 function isSwipeUp(dx,dy,ms){
   return dy<=-MF_SWIPE_MIN_PX&&Math.abs(dy)>=Math.abs(dx)*0.8&&ms<=1200;
+}
+/* Sweep-to-trigger on the sheet itself (queue page): same gesture
+   state machine as the userscript — ANY swipe/scroll motion >=48px,
+   any direction, any speed fires the current primary button exactly
+   like tapping it; sweeping back the other way without lifting
+   fires again (alternating direction, 350ms cooldown); lifting
+   resets direction. Pure; unit-tested. */
+var MF_SWEEP_PX=48, MF_SWEEP_COOLDOWN_MS=350;
+function mfSweepStep(state,ev){
+  var st={active:false,x:0,y:0,t:0,dirX:0,dirY:0,lastFireAt:-Infinity};
+  if(state)for(var k in st)if(state[k]!==undefined)st[k]=state[k];
+  if(!ev)return{state:st,fire:false,reason:'no-event'};
+  if(ev.type==='down'){
+    return{state:{active:true,x:ev.x,y:ev.y,t:ev.t,dirX:0,dirY:0,
+      lastFireAt:st.lastFireAt},fire:false,reason:'down'};
+  }
+  if(ev.type==='up'||ev.type==='cancel'){
+    st.active=false;st.dirX=0;st.dirY=0;
+    return{state:st,fire:false,reason:ev.type};
+  }
+  if(ev.type!=='move'||!st.active)
+    return{state:st,fire:false,reason:'inactive'};
+  var dx=ev.x-st.x, dy=ev.y-st.y, dist=Math.hypot(dx,dy);
+  if(dist<MF_SWEEP_PX)return{state:st,fire:false,reason:'too-short'};
+  var dirX=dx/dist, dirY=dy/dist;
+  var alternating=!(st.dirX||st.dirY)||(dirX*st.dirX+dirY*st.dirY)<0;
+  var cooled=ev.t-st.lastFireAt>=MF_SWEEP_COOLDOWN_MS;
+  st.x=ev.x;st.y=ev.y;st.t=ev.t; /* re-anchor either way */
+  if(alternating&&cooled){
+    st.dirX=dirX;st.dirY=dirY;st.lastFireAt=ev.t;
+    return{state:st,fire:true,reason:'fired'};
+  }
+  return{state:st,fire:false,
+    reason:alternating?'cooldown':'same-direction'};
+}
+/* Where a sheet sweep may START (pure; unit-tested). Queue-page
+   containers, text and stats all count. Excluded: starts inside the
+   Setup card (settings open — scrolling Setup must never build a
+   queue; its inputs/toggles/links/buttons included), and the actual
+   link/button/input itself anywhere (Skip / Mark done / Setup /
+   pending-reopen keep their own taps; the primary bar has its own
+   on-bar sweep in attachSwipe). */
+function mfSheetSweepStart(info,ctx){
+  var i=info||{};
+  function no(reason){return{allowed:false,reason:reason};}
+  if(i.inSetup)return no('settings');
+  if(i.tag==='INPUT'||i.tag==='TEXTAREA'||i.tag==='SELECT'
+    ||i.tag==='IFRAME')return no('input');
+  if(i.inButton||i.inLink)return no('control');
+  return{allowed:true,reason:i.inQueue?'queue':'page'};
+}
+/* Which primary action a sheet sweep fires (pure; unit-tested):
+   exactly whatever the big bar currently shows — Build queue, Next,
+   Done — next, Resume loading, Build fresh. The disabled Building…
+   bar (no action while caught up with the stream) ignores sweeps;
+   Next enabled during streaming fires like a tap (openCurrent
+   pauses the build before navigating). Toggle off / navigating
+   away ignore, with reasons for the status line. */
+function mfSheetSweepAction(s){
+  var st=s||{};
+  function no(reason){return{action:null,reason:reason,label:''};}
+  if(st.sweepOn===false)return no('sweep-off');
+  if(st.navigating)return no('navigating');
+  if(!st.hasFn)return no(st.building?'building':'no-action');
+  if(st.disabled)return no(st.building?'building':'bar-disabled');
+  return{action:'primary',reason:'fired',label:st.label||''};
 }
 /* Abort vs CORS: tapping Next mid-build navigates away and aborts the
    in-flight fetch, which Safari reports as a TypeError — the SAME error
@@ -1008,7 +1081,9 @@ if(typeof module!=='undefined'&&module.exports){
     mfEncodeBank:mfEncodeBank,mfDecodeBank:mfDecodeBank,mfBankTotals:mfBankTotals,
     mfFmtBankCents:mfFmtBankCents,mfFmtSignedCents:mfFmtSignedCents,
     mfCapacityPct:mfCapacityPct,mfBankLine:mfBankLine,
-    MF_SWIPE_MIN_PX:MF_SWIPE_MIN_PX};
+    MF_SWIPE_MIN_PX:MF_SWIPE_MIN_PX,MF_SWEEP_PX:MF_SWEEP_PX,
+    MF_SWEEP_COOLDOWN_MS:MF_SWEEP_COOLDOWN_MS,mfSweepStep:mfSweepStep,
+    mfSheetSweepStart:mfSheetSweepStart,mfSheetSweepAction:mfSheetSweepAction};
 }
 
 /* ================= app ================= */
@@ -1333,40 +1408,187 @@ function setPrimary(label,cls,fn,disabled){
   b.textContent=label;b.className=cls||'';b.disabled=!!disabled;
   primaryAction=fn;
 }
-/* Tap OR swipe up on the big button fires the current action. A swipe
-   suppresses the click that follows it so the action never fires twice;
-   disabled states (Building…) ignore both. The button never moves; it only lights up past the threshold. */
+/* Last-sweep status line (diagnostics): what fired, or why not. */
+var mfLastSweep='(none yet)';
+function setSweepStatus(msg){
+  mfLastSweep=msg;
+  var el=$('sweepStatus');
+  if(el)el.textContent='Last sweep: '+msg;
+}
+function sweepOn(){return setup.sweep!==false;}
+/* Fire the current primary action from a sweep, if the decision
+   allows it; record the outcome either way. Shared by the on-bar
+   sweep and the anywhere-on-the-page sweep. */
+function fireSheetSweep(via,startReason){
+  var btn=$('primary');
+  var decision=mfSheetSweepAction({
+    sweepOn:sweepOn(),navigating:navigatingAway,building:building,
+    hasFn:!!primaryAction,disabled:!!btn.disabled,
+    label:(btn.textContent||'').trim().slice(0,40)});
+  if(!decision.action){
+    setSweepStatus('ignored: '+decision.reason
+      +' (start '+startReason+', via '+via+')');
+    return false;
+  }
+  setSweepStatus('fired "'+decision.label+'" (start '+startReason
+    +', via '+via+')');
+  btn.classList.add('mf-swiping');
+  setTimeout(function(){btn.classList.remove('mf-swiping');},260);
+  if(!setup.ultraLight&&navigator.vibrate)navigator.vibrate(10);
+  primaryAction();
+  return true;
+}
+/* Tap, swipe up, or (sweep-to-trigger on) ANY swipe/scroll motion
+   on the big button fires the current action; sweeping back the
+   other way without lifting fires the next state (alternating +
+   cooldown). A gesture suppresses the click that follows it so the
+   action never fires twice; disabled states (Building…) ignore
+   both. The button never moves; it only lights up. */
 function attachSwipe(btn,fire){
-  var start=null,suppressClickUntil=0;
+  var start=null,suppressClickUntil=0,sweepSt=null;
   function reset(){start=null;btn.style.transform='';btn.classList.remove('mf-swiping');}
   btn.addEventListener('pointerdown',function(e){
     if(btn.disabled)return;
     start={id:e.pointerId,x:e.clientX,y:e.clientY,t:Date.now()};
+    sweepSt=mfSweepStep(sweepSt,{type:'down',x:e.clientX,y:e.clientY,t:start.t}).state;
     try{btn.setPointerCapture(e.pointerId);}catch(err){}
   });
   btn.addEventListener('pointermove',function(e){
     if(!start||e.pointerId!==start.id)return;
-    var dy=Math.max(-72,Math.min(0,e.clientY-start.y));
     /* Bar never moves: swipe is detected, button stays fixed. */
-    btn.classList.toggle('mf-swiping',dy<=-MF_SWIPE_MIN_PX);
+    btn.classList.add('mf-swiping');
+    if(!sweepOn()||btn.disabled)return;
+    var r=mfSweepStep(sweepSt,{type:'move',x:e.clientX,y:e.clientY,t:Date.now()});
+    sweepSt=r.state;
+    if(r.fire){
+      suppressClickUntil=Date.now()+600;
+      fireSheetSweep('on-bar','primary');
+    }else if(r.reason==='same-direction'||r.reason==='cooldown'){
+      setSweepStatus('ignored: '+r.reason+' (start primary, via on-bar)');
+    }
   });
   btn.addEventListener('pointerup',function(e){
     if(!start||e.pointerId!==start.id)return;
     var dx=e.clientX-start.x,dy=e.clientY-start.y,ms=Date.now()-start.t;
     reset();
-    if(!btn.disabled&&isSwipeUp(dx,dy,ms)){
+    sweepSt=mfSweepStep(sweepSt,{type:'up',x:e.clientX,y:e.clientY,t:Date.now()}).state;
+    if(!sweepOn()&&!btn.disabled&&isSwipeUp(dx,dy,ms)){
       suppressClickUntil=Date.now()+600;
       e.preventDefault();
       fire();
     }
   });
-  btn.addEventListener('pointercancel',reset);
+  btn.addEventListener('pointercancel',function(e){
+    reset();
+    sweepSt=mfSweepStep(sweepSt,{type:'cancel',x:0,y:0,t:Date.now()}).state;
+  });
   btn.addEventListener('click',function(e){
     if(Date.now()<suppressClickUntil){e.preventDefault();return;}
     if(!btn.disabled)fire();
   });
 }
 attachSwipe($('primary'),function(){if(primaryAction)primaryAction();});
+
+/* Sweep-to-trigger anywhere on the sheet (queue page): any
+   swipe/scroll motion fires the current primary button — Next,
+   Done — next, Resume loading, Build fresh (Build queue too, from
+   outside the Setup card). Back-and-forth without lifting repeats
+   it (alternating direction, 350ms cooldown). Starts inside Setup
+   or on an actual control are excluded (mfSheetSweepStart), the
+   disabled Building… bar ignores sweeps, Next during streaming
+   fires. Movement tracked on pointer AND touch (iOS may
+   pointercancel when it takes over scrolling; touchmove keeps
+   coming), plus window scroll while the finger is down. */
+(function installSheetSweep(){
+  var st=null,activeId=null,source=null;
+  var startX=0,startY=0,startScrollY=0,startReason='';
+  function startInfo(t){
+    var el=t&&t.nodeType===1?t:(t&&t.parentElement)||null;
+    if(!el||!el.closest)return{tag:''};
+    return{tag:el.tagName||'',id:el.id||'',
+      inSetup:!!el.closest('#setup'),
+      inQueue:!!el.closest('#queue'),
+      inButton:!!el.closest('button'),
+      inLink:!!el.closest('a[href]')};
+  }
+  function down(id,x,y,target,src){
+    if(activeId!==null)return;
+    if(!sweepOn()){setSweepStatus('ignored: sweep-off');return;}
+    var verdict=mfSheetSweepStart(startInfo(target),{view:view});
+    if(!verdict.allowed){
+      setSweepStatus('ignored start: '+verdict.reason);
+      return;
+    }
+    activeId=id;source=src;startReason=verdict.reason;
+    startX=x;startY=y;startScrollY=window.scrollY||0;
+    st=mfSweepStep(st,{type:'down',x:x,y:y,t:Date.now()}).state;
+  }
+  function move(id,x,y,src,e){
+    if(activeId===null||id!==activeId||src!==source||!st)return;
+    if(Math.hypot(x-startX,y-startY)>12&&e&&e.cancelable)e.preventDefault();
+    var r=mfSweepStep(st,{type:'move',x:x,y:y,t:Date.now()});
+    st=r.state;
+    if(r.fire){
+      if(e&&e.cancelable)e.preventDefault();
+      startX=x;startY=y;startScrollY=window.scrollY||0;
+      fireSheetSweep(src,startReason);
+    }else if(r.reason==='same-direction'||r.reason==='cooldown'){
+      setSweepStatus('ignored: '+r.reason+' (start '+startReason+')');
+    }
+  }
+  function end(id,src){
+    if(activeId===null||id!==activeId||src!==source)return;
+    activeId=null;source=null;
+    st=mfSweepStep(st,{type:'up',x:startX,y:startY,t:Date.now()}).state;
+  }
+  document.addEventListener('pointerdown',function(e){
+    if(e.pointerType==='mouse')return;
+    down(e.pointerId,e.clientX,e.clientY,e.target,'pointer');
+  },{passive:true});
+  document.addEventListener('pointermove',function(e){
+    move(e.pointerId,e.clientX,e.clientY,'pointer',e);
+  },{passive:false});
+  document.addEventListener('pointerup',function(e){
+    end(e.pointerId,'pointer');
+  },{passive:true});
+  document.addEventListener('pointercancel',function(e){
+    if(source==='pointer'&&e.pointerId===activeId)source='touch-pending';
+  },{passive:true});
+  document.addEventListener('touchstart',function(e){
+    var t=e.changedTouches&&e.changedTouches[0];
+    if(!t)return;
+    if(source==='touch-pending'&&activeId!==null){
+      source='touch';activeId=t.identifier;return;
+    }
+    down(t.identifier,t.clientX,t.clientY,e.target,'touch');
+  },{passive:true});
+  document.addEventListener('touchmove',function(e){
+    var t=e.changedTouches&&e.changedTouches[0];
+    if(!t)return;
+    if(source==='touch-pending'&&activeId!==null){
+      source='touch';activeId=t.identifier;
+    }
+    move(t.identifier,t.clientX,t.clientY,'touch',e);
+  },{passive:false});
+  function touchEnd(e){
+    var t=e.changedTouches&&e.changedTouches[0];
+    if(t)end(t.identifier,'touch');
+    if(source==='touch-pending'){activeId=null;source=null;}
+  }
+  document.addEventListener('touchend',touchEnd,{passive:true});
+  document.addEventListener('touchcancel',touchEnd,{passive:true});
+  window.addEventListener('scroll',function(){
+    if(activeId===null||!st)return;
+    var dy=(window.scrollY||0)-startScrollY;
+    if(Math.abs(dy)<MF_SWEEP_PX)return;
+    var r=mfSweepStep(st,{type:'move',x:st.x,y:st.y+dy,t:Date.now()});
+    st=r.state;
+    if(r.fire){
+      startScrollY=window.scrollY||0;
+      fireSheetSweep('scroll',startReason);
+    }
+  },{passive:true});
+})();
 
 function render(){
   if(view==='setup'||!queue){
