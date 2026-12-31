@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NS Mobile Farm
 // @namespace    ns-mobile-farm
-// @version      3.44.0
+// @version      3.45.0
 // @description  Touch companion for the Mobile Farm tap-through sheet: ONE huge fixed right-side button (tap, swipe up, or any swipe/scroll motion anywhere on the page) drives everything in inline mode — Next, log in, answer, open pack, back to queue. Pack opening feels like a power-pack app: burst, cards dealt one at a time, highest value first, auto-flipped face-up as shown (toggleable, rarity glow); KEEP or SELL never locked — values read from the card before flipping — sell at the standing bid price only when bid >= MV (bid below MV never sells — gift rules or skip; manual Sell disabled) — the Sell button itself becomes Confirm — + localid, disabled with no MV/bid. Optional inline-sell mode: big bar two-tap sells and one-tap gifts pack cards by per-rarity thresholds (gift when value is over 1.00 by default, legendaries always gift, gift beats sell; bid below MV never sells), results pass back to queue. Captcha ("Paperwork Inspection") pages lock the big bar until you solve the captcha yourself, then the bar becomes Proceed and clicks the page's own Proceed control — never solved or bypassed for you. Tap stats count every action tap by type per session and overall (sheet panel + diagnostics). The big bar does NOT lock on tap or on page arrival/navigation; it locks only once a request has actually been dispatched (fetch sent, form submit fired, page ajax clicked) and unlocks immediately when that response returns or errors, with a 15s watchdog auto-release if a dispatched request never returns (captcha lock exempt); per-action spent flags prevent double-taps/double submits without a grey lockout. Skip-queue-between-puppets (default on): after a stop finishes the bar goes straight to the next puppet in the chain, Back to queue stays as the small escape; gift is API c=giftcard prepare+execute in one tap, no page form. Only acts on URLs carrying mobilefarm=1. Never auto-clicks a restricted action — every login/answer/open/sell is your gesture (card flips are display-only; auto-flip removes the page's "flipped" class (flipped+ready = back showing; ready alone = face showing) in the DOM, display-only, no clicks or requests).
 // @match        https://www.nationstates.net/*
 // @grant        GM_getValue
@@ -9,7 +9,7 @@
 // @run-at       document-end
 // ==/UserScript==
 
-/* Error visibility (v3.44.0): capture errors from the first line, so a
+/* Error visibility (v3.45.0): capture errors from the first line, so a
    page that shows a regular pack with no bar still leaves a record.
    Only while a Mobile Farm session is active (sheet link or recent
    active window) — normal browsing is untouched. Global handlers also
@@ -51,12 +51,13 @@
         var list = [];
         try { list = JSON.parse(localStorage.getItem(key) || '[]'); } catch (e) {}
         if (!Array.isArray(list)) list = [];
-        var rec = { t: Date.now(), v: '3.44.0', src: src,
+        var rec = { t: Date.now(), v: '3.45.0', src: src,
           where: String(where || 'error').slice(0, 40),
           msg: String(msg || 'unknown error').slice(0, 300),
           stack: String(stack || '').split('\n').slice(0, 4).join('\n').slice(0, 500),
           path: String(location.pathname || '').slice(0, 120),
-          branch: String(window.__mfBranchReason || '').slice(0, 40) };
+          branch: String(window.__mfBranchReason ||
+            ('pre-route ' + (location.pathname || ''))).slice(0, 40) };
         var last = list[list.length - 1];
         if (last && last.msg === rec.msg && last.where === rec.where)
           { last.t = rec.t; last.n = (last.n || 1) + 1; }
@@ -1364,7 +1365,7 @@ function mfResolveSkipSync(param, paramTs, stored, storedTs) {
 }
 
 
-/* Error records (v3.44.0, pure; unit-tested): trimmed, capped, and a
+/* Error records (v3.45.0, pure; unit-tested): trimmed, capped, and a
    short mfErr encoding so the last error rides the return URL back
    to the sheet (different origin — localStorage can't cross). */
 function mfTrimErrorText(s, max) {
@@ -1445,6 +1446,34 @@ function mfRecentError(list, now, maxAgeMs) {
       ? rec : null;
   }
   return null;
+}
+
+/* Request failure labelling (v3.45.0): Safari surfaces a network
+   failure as TypeError "Load failed" with no context and often no
+   stack — the v3.43.0 deck report. Every fetch we dispatch is
+   labelled with which request / card / nation it was, so a failure
+   is retry-safe and identifiable instead of an anonymous rejection. */
+function mfIsLoadFailed(e) {
+  return /load failed|failed to fetch|networkerror|network request failed/i
+    .test(String(e && e.message || e || ''));
+}
+function mfRequestFailureMessage(context, e, retryHint) {
+  const ctx = mfTrimErrorText(context || 'request', 120);
+  const hint = retryHint
+    || 'nothing was marked processed; tap to retry when ready';
+  if (mfIsLoadFailed(e))
+    return ctx + ': Load failed (network) — ' + hint + '.';
+  const msg = mfTrimErrorText(e && e.message || e || 'unknown error', 160);
+  return ctx + ': ' + msg + ' — ' + hint + '.';
+}
+function mfLabelRequestError(context, e, retryHint) {
+  const err = new Error(mfRequestFailureMessage(context, e, retryHint));
+  err.mfContext = context || 'request';
+  try { err.cause = e; } catch (err2) {}
+  /* Keep the original stack under ours so classification still sees
+     mf* frames and diagnostics keep the real origin. */
+  if (e && e.stack) err.stack = String(err.stack || '') + '\ncaused by: ' + e.stack;
+  return err;
 }
 
 /* Build the Back-to-queue URL. Strips any stale done/mfResults already
@@ -1839,7 +1868,7 @@ function mfAnyInputEvent(kind, detail) {
    gesture (tap anywhere or a deliberate 48px alternating sweep);
    any-input tiny motion, key, wheel, mouse-move and momentum
    scroll fire ONLY non-restricted navigation states. */
-const MF_VERSION = '3.44.0';
+const MF_VERSION = '3.45.0';
 function mfScriptId(main) {
   const m = mfCanonNationName(main) || 'unknown';
   return 'MobileFarm_' + MF_VERSION.replace(/\./g, '_')
@@ -1961,6 +1990,7 @@ if (typeof module !== 'undefined' && module.exports) {
     mfTrimErrorText, mfClassifyErrorSource, mfMakeErrorRecord,
     mfPushErrorRecord,
     mfEncodeErrParam, mfDecodeErrParam, mfRecentError,
+    mfIsLoadFailed, mfRequestFailureMessage, mfLabelRequestError,
   };
 }
 
@@ -1977,6 +2007,10 @@ try { mfActiveAt = Math.max(mfActiveAt,
    Plain inline styles, no dependencies on the rest of main(). */
 let mfInitErrors = [];
 let mfBranchReason = 'not routed yet';
+function mfSetBranchReason(reason) {
+  mfBranchReason = String(reason || '');
+  try { window.__mfBranchReason = mfBranchReason; } catch (e) {}
+}
 function mfLoadErrors(key) {
   try {
     const list = JSON.parse(localStorage.getItem(key || 'mf_errors') || '[]');
@@ -1988,7 +2022,8 @@ function mfRecordError(where, e) {
   try {
     const rec = mfMakeErrorRecord({ where,
       msg: e && e.message || e, stack: e && e.stack,
-      path: location.pathname, branch: mfBranchReason });
+      path: location.pathname,
+      branch: mfBranchReason || ('pre-route ' + location.pathname) });
     localStorage.setItem('mf_errors',
       JSON.stringify(mfPushErrorRecord(mfLoadErrors(), rec)));
     return rec;
@@ -2051,7 +2086,7 @@ function mfShowBootBar(msg, isError) {
         + 'border-radius:8px;padding:8px 10px;font:700 14px -apple-system,system-ui,sans-serif';
       copy.addEventListener('click', () => {
         const text = mfErrorDiagnosticsText();
-        if (navigator.clipboard) navigator.clipboard.writeText(text);
+        if (navigator.clipboard) navigator.clipboard.writeText(text).catch(() => {});
         copy.textContent = 'Copied';
       });
       el.appendChild(copy);
@@ -2350,6 +2385,32 @@ function main() {
   let mfDisabledPageControls = [];
   let mfEscapeLockUntil = 0;
 
+  /* Guarded entry: every async action (bar/pack/card/swipe/escape)
+     runs through here so a rejected promise can never surface as an
+     anonymous unhandledrejection. On failure: record with branch,
+     free busy + request lock, show a retry-safe status; the card is
+     NOT marked processed by the guard. */
+  function mfHandleGuardedError(label, e, statusEl) {
+    mfNoteInitError(label, e);
+    openingBusy = false;
+    try { mfSetBusy(mfPackCards, false); } catch (err) {}
+    if (!(mfCaptchaInfo && !mfCaptchaInfo.solved)) {
+      mfRequestDepth = 0; mfRequestLockActive = false;
+      try { mfUnlockBar(); } catch (err) {}
+    }
+    const msg = mfRequestFailureMessage(label, e);
+    if (statusEl) statusEl.textContent = msg;
+    else mfShowBootBar(msg, true);
+  }
+  function mfGuard(label, fn, statusEl) {
+    try {
+      const p = fn();
+      if (p && typeof p.catch === 'function')
+        p.catch(e => mfHandleGuardedError(label, e, statusEl));
+      return p;
+    } catch (e) { mfHandleGuardedError(label, e, statusEl); return null; }
+  }
+
   try { injectStyles(); } catch (e) { mfNoteInitError('styles', e); }
   try { installEasyInputs(); } catch (e) { mfNoteInitError('easy-inputs', e); }
   disableOtherSubmitsLater();
@@ -2385,15 +2446,15 @@ function main() {
   try { captchaPage = detectCaptchaPage(); }
   catch (e) { mfNoteInitError('captcha-detect', e); }
   if (captchaPage.detected) {
-    mfBranch = 'captcha'; mfBranchReason = 'captcha: ' + (captchaPage.reason || 'detected');
+    mfBranch = 'captcha'; mfSetBranchReason('captcha: ' + (captchaPage.reason || 'detected'));
     showCaptcha(captchaPage);
     showGear(); showDiag();
     return;
   }
 
-  if (needLogin && targetNation) { mfBranch = 'login'; mfBranchReason = 'login: need ' + targetNation; showLogin(targetNation); showDiag(); return; }
+  if (needLogin && targetNation) { mfBranch = 'login'; mfSetBranchReason('login: need ' + targetNation); showLogin(targetNation); showDiag(); return; }
 
-  if (isDilemma && hasDilemmaPaper) { mfBranch = 'dilemma'; mfBranchReason = 'dilemma: paper found'; compactDilemma(); showDiag(); return; }
+  if (isDilemma && hasDilemmaPaper) { mfBranch = 'dilemma'; mfSetBranchReason('dilemma: paper found'); compactDilemma(); showDiag(); return; }
 
   /* Deck BEFORE the loot-button branch: the deck page itself carries a
      .lootboxbutton, and routing it into the result-page branch sent the
@@ -2414,17 +2475,17 @@ function main() {
     const packLikely = mfkind === 'pack' || !!openPack
       || mfDeckIndicatesPacks(document.body && document.body.textContent);
     if (!mfShouldProcessPack(inlinePacks, sellMode) && justOpenedPack) {
-      mfBranchReason = 'deck: inline off, just opened — move on, no processing';
+      mfSetBranchReason('deck: inline off, just opened — move on, no processing');
       /* Inline OFF: pack opened, do NOT process — move right on. */
       showOpenedMoveOn(); showGear(); return;
     }
     if (inlineEffective && targetNation) {
       hidePack();
-      mfBranchReason = openPack
+      mfSetBranchReason(openPack
         ? 'deck: inline, open-pack control found'
         : (packLikely
           ? 'deck: inline, pack likely but NO open-pack control found'
-          : 'deck: inline, no packs indicated — stop finished');
+          : 'deck: inline, no packs indicated — stop finished'));
       if (openPack) {
         revealRealOpenButton(openPack.el);
         showPrimary(mfOneButtonLabel('open-pack'), 'mf-packgold',
@@ -2438,29 +2499,30 @@ function main() {
         showNextOrBack(); /* no packs here: stop finished */
       }
     } else if (openPack) {
-      mfBranchReason = 'deck: non-inline, open-pack control found'
-        + (inlineEffective ? '' : ' (inline off)');
+      mfSetBranchReason('deck: non-inline, open-pack control found'
+        + (inlineEffective ? '' : ' (inline off)'));
       revealRealOpenButton(openPack.el);
       showPack('Open pack', () => triggerOpenPack(openPack));
       showPrimary('⬅ Back to queue', 'mf-back', backButton(returnUrl, itemId).fn);
     } else if (mfDeckIndicatesPacks(document.body && document.body.textContent)) {
-      mfBranchReason = 'deck: packs indicated but NO open-pack control found'
-        + (targetNation ? '' : ' and no target nation');
+      mfSetBranchReason('deck: packs indicated but NO open-pack control found'
+        + (targetNation ? '' : ' and no target nation'));
       showNoOpenButton(targetNation);
       showPrimary('⬅ Back to queue', 'mf-back', backButton(returnUrl, itemId).fn);
     } else {
+      mfSetBranchReason('deck: no open-pack control, no packs indicated — stop finished');
       showNextOrBack(); /* no packs here: stop finished */
     }
     showGear(); showDiag();
     /* Pack processing only inline; inline OFF opens and moves on. */
     if (mfShouldProcessPack(inlinePacks, sellMode)) mfSafePackInit();
-    else mfBranchReason += '; pack processing not started (inline off, sell mode off)';
+    else mfSetBranchReason(mfBranchReason + '; pack processing not started (inline off, sell mode off)');
     return;
   }
 
   if (isEnact || lootBtn || openPack) {
     mfBranch = isEnact ? 'enact' : 'loot';
-    mfBranchReason = mfBranch + ': lootBtn=' + !!lootBtn + ' openPack=' + !!openPack + ' target=' + (targetNation || 'none');
+    mfSetBranchReason(mfBranch + ': lootBtn=' + !!lootBtn + ' openPack=' + !!openPack + ' target=' + (targetNation || 'none'));
     /* Issue answered. INLINE (one button): if a pack dropped and the
        page has its real open-pack button, the fixed RIGHT button is
        Open pack and pressing it clicks that real button. If a pack
@@ -2503,7 +2565,7 @@ function main() {
   document.querySelectorAll('a[href*="page=show_dilemma"]').forEach(carryParams);
   if (inlineEffective) hidePack();
   mfBranch = 'other';
-  mfBranchReason = 'other: no captcha/login/dilemma/deck/loot match on ' + url.pathname;
+  mfSetBranchReason('other: no captcha/login/dilemma/deck/loot match on ' + url.pathname);
   showPrimary('⬅ Back to queue', 'mf-back', backButton(returnUrl, itemId).fn);
   showBackEscape();
   showGear(); showDiag();
@@ -2511,7 +2573,7 @@ function main() {
   /* Pack processing failures must never take the big bar down:
      bar/escape/gear render first, processing is best-effort. */
   function mfSafePackInit(provided) {
-    mfBranchReason += '; pack processing started';
+    mfSetBranchReason(mfBranchReason + '; pack processing started');
     try {
       const p = initPackProcessing(provided);
       if (p && p.catch) p.catch(e => {
@@ -2988,7 +3050,7 @@ function main() {
         suppressClickUntil = Date.now() + 600;
         mfLastSweep = 'fired bar "' + (btn.textContent || '').trim()
           .slice(0, 40) + '" (on-bar sweep)';
-        fire(); /* no lock on the gesture; dispatch locks */
+        mfGuard('bar action "' + (btn.textContent || '').trim().slice(0, 40) + '"', fire);
       }
     });
     btn.addEventListener('pointerup', (e) => {
@@ -3002,7 +3064,7 @@ function main() {
           && isSwipeUp(dx, dy, ms)) {
         suppressClickUntil = Date.now() + 600;
         e.preventDefault();
-        fire(); /* no lock on the gesture; dispatch locks */
+        mfGuard('bar action "' + (btn.textContent || '').trim().slice(0, 40) + '"', fire);
       }
     });
     btn.addEventListener('pointercancel', reset);
@@ -3016,7 +3078,7 @@ function main() {
       /* No lock on tap: the action locks only if/when it actually
          dispatches a request. Native submit (login,
          handleClick=false) locks in its submit handler. */
-      if (handleClick) fire();
+      if (handleClick) mfGuard('bar action "' + (btn.textContent || '').trim().slice(0, 40) + '"', fire);
     });
   }
   /* Sweep-to-trigger: ANY swipe/scroll motion anywhere on the page
@@ -3106,9 +3168,9 @@ function main() {
         if (form && form.requestSubmit) form.requestSubmit(mfLoginSubmit);
         else mfLoginSubmit.click();
       } else if (decision.action === 'pack') {
-        btn = packBtn; packFn();
+        btn = packBtn; mfGuard('pack action "' + packLabel + '"', packFn);
       } else {
-        btn = primaryBtn; primaryFn();
+        btn = primaryBtn; mfGuard('bar action "' + primaryLabel + '"', primaryFn);
       }
       mfLastTrigger = 'fired ' + decision.action + ' "'
         + String(decision.label || '').slice(0, 40)
@@ -3273,7 +3335,7 @@ function main() {
         motionOverlayEl.querySelector('#mf-motion-enable')
           .addEventListener('click', (e) => {
             e.preventDefault(); e.stopPropagation();
-            window.mfEnableShake(true);
+            window.mfEnableShake(true).catch(() => {});
           });
         motionOverlayEl.querySelector('#mf-motion-dismiss')
           .addEventListener('click', (e) => {
@@ -3361,7 +3423,7 @@ function main() {
         if (e.target && e.target.closest && e.target.closest(
             '#mf-motion-overlay,#mf-settings,.mf-gear')) return;
         if (shake && !motionArmed && !motionDismissed())
-          window.mfEnableShake(false);
+          window.mfEnableShake(false).catch(() => {});
       }, { capture: true, passive: true }));
     setInterval(motionOverlaySync, 700);
     if (shake) {
@@ -3684,7 +3746,7 @@ function main() {
       esc.onclick = (e) => { try { fn(); e.preventDefault(); }
         catch (err) { /* let the anchor do its job */ } };
     } else {
-      esc.onclick = fn;
+      esc.onclick = () => mfGuard('escape "' + label + '"', fn);
     }
     return esc;
   }
@@ -3719,7 +3781,7 @@ function main() {
           + ' dpr ' + window.devicePixelRatio
           + '\nviewport meta: ' + (meta ? meta.getAttribute('content') : '(missing)');
       } catch (e) { /* diagnostics only */ }
-      const text = 'Mobile Farm v3.44.0\nbranch: ' + mfBranch
+      const text = 'Mobile Farm v3.45.0\nbranch: ' + mfBranch
         + '\nbranch reason: ' + mfBranchReason
         + '\npage: ' + location.pathname
         + '\nitem: ' + (itemId || '(none)')
@@ -3788,7 +3850,7 @@ function main() {
       const copy = document.createElement('button');
       copy.type = 'button'; copy.textContent = 'Copy diagnostics';
       copy.addEventListener('click', () => {
-        if (navigator.clipboard) navigator.clipboard.writeText(text);
+        if (navigator.clipboard) navigator.clipboard.writeText(text).catch(() => {});
         copy.textContent = 'Copied';
       });
       panel.appendChild(pre); panel.appendChild(copy);
@@ -4115,7 +4177,7 @@ function main() {
      the rules). Lock bar + page restricted controls from dispatch
      until the response body has fully returned, then unlock so
      the next press can fire. */
-  async function mfSpacedFetch(url, opts) {
+  async function mfSpacedFetch(url, opts, context) {
     mfLastFetchAt = Date.now();
     const noLock = !!(opts && opts.mfNoLock);
     if (opts) { opts = Object.assign({}, opts); delete opts.mfNoLock; }
@@ -4125,6 +4187,10 @@ function main() {
         { credentials: 'same-origin', redirect: 'follow' }, opts || {}));
       return { status: res.status, text: await res.text(),
         url: res.url || url, redirected: !!res.redirected };
+    } catch (e) {
+      /* Safari "Load failed": label which request died; caller shows
+         it, card stays unprocessed, bar unlocks in finally. */
+      throw mfLabelRequestError(context || 'page fetch', e);
     } finally {
       if (!noLock) mfEndRequestLock(); /* response returned: unlock now */
     }
@@ -4469,11 +4535,14 @@ function main() {
       else mfKeepCard(card, mfAllCards(), titleEl, statusEl);
     });
     card.giftBtn.addEventListener('click', () => {
-      mfGiftCard(card, mfAllCards(), titleEl, statusEl);
+      mfGuard('gift ' + card.info.name, () =>
+        mfGiftCard(card, mfAllCards(), titleEl, statusEl), statusEl);
     });
     card.sellBtn.addEventListener('click', () => {
-      if (card.confirm) mfSubmitSellConfirm(card, mfAllCards(), titleEl, statusEl);
-      else mfSellTap(card, mfAllCards(), titleEl, statusEl);
+      mfGuard((card.confirm ? 'sell submit ' : 'sell fetch ') + card.info.name,
+        () => card.confirm
+          ? mfSubmitSellConfirm(card, mfAllCards(), titleEl, statusEl)
+          : mfSellTap(card, mfAllCards(), titleEl, statusEl), statusEl);
     });
     /* Manual tap-to-flip where the deck swipe handler is not attached
        (grid, inline-sell, manual exit): DOM-forced face-up. */
@@ -4784,6 +4853,7 @@ function main() {
       setStamps(dx, dy);
     });
     el.addEventListener('pointerup', async (e) => {
+      try {
       if (!start || e.pointerId !== start.id) return;
       const dx = e.clientX - start.x, dy = e.clientY - start.y, ms = Date.now() - start.t;
       const onCard = start.onCard;
@@ -4839,6 +4909,10 @@ function main() {
       setStamps(0, 0);
       await mfSleep(ultraLight ? 0 : 310);
       mfKeepCard(card, cards, titleEl, statusEl);
+      } catch (err) {
+        el.style.transition = ''; el.style.transform = ''; el.style.opacity = '';
+        mfHandleGuardedError('card swipe ' + card.info.name, err, statusEl);
+      }
     });
     el.addEventListener('pointercancel', () => { start = null; reset(); });
     /* Click fallback: if pointer events get swallowed (iOS Safari /
@@ -4875,7 +4949,7 @@ function main() {
     }
     return { nation, password };
   }
-  async function mfApiPost(params, headers) {
+  async function mfApiPost(params, headers, context) {
     const apiUrl = 'https://www.nationstates.net/cgi-bin/api.cgi?script='
       + encodeURIComponent(mfScriptId(loadCreds().main))
       + '&userclick=' + Date.now()
@@ -4888,6 +4962,8 @@ function main() {
         body: new URLSearchParams(params).toString() });
       return { status: res.status, text: await res.text(),
         pin: res.headers.get('X-Pin') };
+    } catch (e) {
+      throw mfLabelRequestError(context || 'API request', e);
     } finally {
       mfEndRequestLock(); /* response returned (or errored): unlock now */
     }
@@ -4903,7 +4979,8 @@ function main() {
     try {
       const prep = await mfApiPost(mfApiCommandParams(command, nation,
         card.info.cardId, card.info.season, extra, 'prepare'),
-        { 'X-Password': password });
+        { 'X-Password': password },
+        command + ' prepare for ' + card.info.name + ' (' + nation + ')');
       const token = mfParseApiSuccess(prep.text);
       if (prep.status !== 200 || !token || !prep.pin) {
         return { ok: false, message: mfApiFailureMessage('prepare',
@@ -4919,13 +4996,19 @@ function main() {
     try {
       const exec = await mfApiPost(mfApiCommandParams(command, nation,
         card.info.cardId, card.info.season, extra, 'execute', prep.token),
-        { 'X-Pin': prep.pin });
+        { 'X-Pin': prep.pin },
+        command + ' execute for ' + card.info.name + ' (' + nation + ')');
       if (exec.status !== 200 || mfParseApiSuccess(exec.text) == null) {
         return { ok: false, message: mfApiFailureMessage('execute',
           exec.status, exec.text, 'no SUCCESS in API response') };
       }
       return { ok: true, message: '' };
-    } catch (e) { return { ok: false, message: e.message }; }
+    } catch (e) {
+      return { ok: false, message: e.message
+        + (mfIsLoadFailed(e)
+          ? ' — execute may have landed; verify the card before retrying'
+          : '') };
+    }
   }
   /* Manual junk/gift: prepare+execute in the one tap, as before. */
   async function mfApiCardCommand(command, card, extra) {
@@ -5069,7 +5152,8 @@ function main() {
     statusEl.textContent = 'Fetching current bid + localid for ' + card.info.name + '…';
     let form, freshBid;
     try {
-      const { status, text } = await mfSpacedFetch(mfIdentified(card.auctionUrl));
+      const { status, text } = await mfSpacedFetch(mfIdentified(card.auctionUrl), null,
+        'sell fetch for ' + card.info.name + ' (' + (loggedNation || targetNation || '') + ')');
       if (status >= 400) throw new Error('HTTP ' + status);
       freshBid = mfHighestBidFromHtml(text);
       form = mfExtractSellForm(text);
@@ -5146,7 +5230,7 @@ function main() {
         method: form.method || 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body: new URLSearchParams(fields).toString(),
-      });
+      }, 'sell submit for ' + card.info.name + ' (' + (loggedNation || targetNation || '') + ')');
       const state = mfSellResponseState(text, status);
       card.submitting = false;
       if (state === 'sold' || state === 'placed' || state === 'unknown') {
@@ -5416,14 +5500,16 @@ function main() {
     st.phase = 'fetching'; mfSetBusy(st.cards, true); mfSellModeRender();
     let form, freshBid;
     try {
-      const { status, text } = await mfSpacedFetch(mfIdentified(card.auctionUrl));
+      const { status, text } = await mfSpacedFetch(mfIdentified(card.auctionUrl), null,
+        'sell fetch for ' + card.info.name + ' (' + (loggedNation || targetNation || '') + ')');
       if (status >= 400) throw new Error('HTTP ' + status);
       freshBid = mfHighestBidFromHtml(text);
       form = mfExtractSellForm(text);
     } catch (e) {
       mfSetBusy(st.cards, false); st.phase = 'idle';
-      st.statusEl.textContent = 'Fetch failed (' + e.message
-        + ') — tap to re-fetch. Nothing auto-retried.';
+      st.statusEl.textContent = 'Fetch failed for ' + card.info.name
+        + ' (' + e.message + ') — card stays, tap to re-fetch. '
+        + 'Nothing auto-retried.';
       mfSellModeRender(); return;
     }
     mfSetBusy(st.cards, false);
@@ -5470,7 +5556,7 @@ function main() {
         method: form.method || 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body: new URLSearchParams(fields).toString(),
-      });
+      }, 'sell submit for ' + card.info.name + ' (' + (loggedNation || targetNation || '') + ')');
       const state = mfSellResponseState(text, status);
       card.submitting = false; st.pending = null; st.phase = 'idle';
       if (state === 'sold' || state === 'placed' || state === 'unknown') {
@@ -5724,7 +5810,11 @@ function main() {
     const easyStatus = overlay.querySelector('#mf-easy-status');
     easyStatus.textContent = 'Shake: ' + mfShakeStatus;
     overlay.querySelector('#mf-enable-shake').addEventListener('click', async () => {
-      easyStatus.textContent = 'Shake: ' + await window.mfEnableShake(true);
+      try {
+        easyStatus.textContent = 'Shake: ' + await window.mfEnableShake(true);
+      } catch (e) {
+        easyStatus.textContent = 'Shake: error: ' + (e && e.message || e);
+      }
     });
     overlay.querySelector('#mf-set-skipqueue').checked = skipQueue;
     overlay.querySelector('#mf-set-close').addEventListener('click', () => overlay.remove());

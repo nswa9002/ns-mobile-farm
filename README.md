@@ -426,3 +426,19 @@ error bar, diagnostics and `mfErr` return banner; foreign page
 errors are logged separately (`mf_page_errors`, shown in diagnostics
 as page errors) and never turn the dot red, replace the bar, or ride
 back to the sheet. The deck bar renders regardless of page rejections.
+
+## v3.45.0 — "Load failed" labelled, no unhandled rejections
+
+Safari reports a network failure as an anonymous `TypeError: Load
+failed`. Every fetch the userscript dispatches (sell fetch/submit,
+API gift/junk prepare/execute) now carries a context label — which
+request, which card, which nation — and failures show retry-safe
+status text: the card is not marked processed, the bar unlocks when
+the request errors, and nothing auto-retries. An execute/submit
+"Load failed" may have landed server-side, so that wording says
+verify the card before retrying. All async entry points (big bar,
+pack button, card Keep/Gift/Sell, card swipe, escape, clipboard,
+shake-enable) are guarded, so a rejection can no longer surface as
+an anonymous `unhandledrejection`. Error records always carry a
+branch: the branch reason syncs to the error capture the moment
+routing sets it, with a `pre-route <path>` fallback before routing.

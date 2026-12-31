@@ -49,7 +49,7 @@ assert(!pu.includes('open_loot_box'), 'pack URL has no open_loot_box');
 assert(!pu.includes('template-overall'), 'pack URL has no template-overall');
 assert(pu.includes('mfkind=pack'), 'pack URL carries mfkind=pack');
 assert(pu.includes('mobilefarm=1') && pu.includes('mfitem=' + apiItems[2].id));
-assert(pu.includes('script=MobileFarm_3_44_0__by_main_nation__usedBy_main_nation__contact_github.com%2Fnswa9002%2Fns-mobile-farm'));
+assert(pu.includes('script=MobileFarm_3_45_0__by_main_nation__usedBy_main_nation__contact_github.com%2Fnswa9002%2Fns-mobile-farm'));
 
 /* links-only queue: issues page then deck page per puppet, grouped by nation */
 const items = H.buildQueueItems(puppets);
@@ -65,7 +65,7 @@ assert.deepStrictEqual(H.buildQueueItems([]), []);
 const u = H.itemUrl(items[0], 'main_nation', 'https://example.com/farm/');
 assert(u.startsWith('https://www.nationstates.net/nation=puppet_one/page=dilemmas/template-overall=none/?'));
 assert(u.includes('mobilefarm=1') && u.includes('mfitem=' + items[0].id));
-assert(u.includes('script=MobileFarm_3_44_0__by_main_nation__usedBy_main_nation__contact_github.com%2Fnswa9002%2Fns-mobile-farm'));
+assert(u.includes('script=MobileFarm_3_45_0__by_main_nation__usedBy_main_nation__contact_github.com%2Fnswa9002%2Fns-mobile-farm'));
 assert(/userclick=\d+/.test(u));
 const du = H.itemUrl(items[1], 'main_nation', 'https://example.com/farm/');
 assert(du.startsWith('https://www.nationstates.net/page=deck/nation=puppet_one/?'));
@@ -383,7 +383,7 @@ for (const frag of ['initPackProcessing', 'mfFaceDownControl', 'mf-pack-panel',
   'mfAssembleSellFields', 'Junk', 'Sell @ ']) {
   assert(user.includes(frag), 'pack processing wiring: ' + frag);
 }
-assert(user.includes('@version      3.44.0'), 'userscript version bumped');
+assert(user.includes('@version      3.45.0'), 'userscript version bumped');
 
 /* bid badge labeling: NO automatic auction fetches (10/min rule).
    .deckcard-card-buyers is the pack-reveal badge community scripts read. */
@@ -483,7 +483,7 @@ console.log('test-queue.js: bid-badge assertions passed');
 console.log('test-queue.js: pack-processing assertions passed');
 
 /* ---- inline pack opening: toggle + literal real-button click ---- */
-assert(user.includes('@version      3.44.0'), 'userscript version bumped');
+assert(user.includes('@version      3.45.0'), 'userscript version bumped');
 /* no fetch-based opening left: no constructed open URL, no form copying,
    no retry ladder */
 for (const gone of ['mfInlineOpenUrl', 'mfPlainDeckUrl', 'mfExtractOpenPackAction',
@@ -1462,7 +1462,7 @@ console.log('test-queue.js: compact settings assertions passed');
   assert.strictEqual(nq.get('mfDoneChain'), 'i1');
   assert.deepStrictEqual(U7.mfDecodeResults(nq.get('mfResults')),
     { sold: 1, gifted: 2, kept: 0, junked: 0, placed: 0, skipped: 0, soldTotal: 0.5 });
-  assert(nq.get('script').includes('MobileFarm_3_44_0__by_main_nation'));
+  assert(nq.get('script').includes('MobileFarm_3_45_0__by_main_nation'));
   /* pack chain stop = plain deck (bare only ultra), login is its own tap there */
   const packUrl = U7.mfBuildChainItemUrl(dec[1],
     { main: 'main_nation', returnUrl: 'https://example.com/farm/' });
@@ -1602,8 +1602,8 @@ console.log('test-queue.js: compact settings assertions passed');
 /* ---- tap stats session + overall (v3.20.0) ---- */
 {
   const U10 = require(path.join(__dirname, 'ns-mobile-farm.user.js'));
-  assert(user.includes('@version      3.44.0'), 'userscript version bumped');
-  assert(html.includes('sheet v3.44.0'), 'sheet version bumped');
+  assert(user.includes('@version      3.45.0'), 'userscript version bumped');
+  assert(html.includes('sheet v3.45.0'), 'sheet version bumped');
   assert.deepStrictEqual(H.MF_TAP_ACTIONS, U10.MF_TAP_ACTIONS);
   assert.deepStrictEqual(H.MF_TAP_ACTIONS,
     ['login','answer','openPack','sellFetch','sellConfirm','gift','junk',
@@ -1818,7 +1818,7 @@ console.log('test-queue.js: compact settings assertions passed');
 /* ---- dark mode + minimal pack view (v3.26.0) ---- */
 {
   for (const frag of ['--bg:#0e1626','--card:#16233c','--ink:#f2e9d0','--gold-soft:#c9a227',
-    'color-scheme:dark',"font-family:Georgia,'Times New Roman',serif",'sheet v3.44.0'])
+    'color-scheme:dark',"font-family:Georgia,'Times New Roman',serif",'sheet v3.45.0'])
     assert(html.includes(frag), 'sheet dark theme: ' + frag);
   for (const frag of ['background:#24365e;color:#f2e9d0','border:2px solid #c9a227!important',
     "font-family:Georgia,'Times New Roman',serif",'height:120px!important',
@@ -1894,8 +1894,8 @@ console.log('test-queue.js: compact settings assertions passed');
   assert(!ret2.includes('mfBank='), 'stale mfBank stripped from return');
   assert.strictEqual((ret2.match(/mfTaps=/g) || []).length, 1,
     'exactly one mfTaps on return');
-  assert(user.includes('@version      3.44.0'), 'userscript version bumped');
-  assert(html.includes('sheet v3.44.0'), 'sheet version bumped');
+  assert(user.includes('@version      3.45.0'), 'userscript version bumped');
+  assert(html.includes('sheet v3.45.0'), 'sheet version bumped');
   console.log('test-queue.js: bank removal + robustness assertions passed');
 }
 
@@ -2057,8 +2057,8 @@ console.log('test-queue.js: compact settings assertions passed');
     'old whole-form/card exclusion gone');
   for (const frag of ['id="sweep"','mfSweep=','Sweep to trigger'])
     assert(html.includes(frag), 'sheet sweep wiring: ' + frag);
-  assert(user.includes('@version      3.44.0'), 'userscript version bumped');
-  assert(html.includes('sheet v3.44.0'), 'sheet version bumped');
+  assert(user.includes('@version      3.45.0'), 'userscript version bumped');
+  assert(html.includes('sheet v3.45.0'), 'sheet version bumped');
   console.log('test-queue.js: sweep-to-trigger assertions passed');
 }
 
@@ -2138,8 +2138,8 @@ console.log('test-queue.js: compact settings assertions passed');
     'mfSheetSweepAction','fireSheetSweep','sweepStatus','Last trigger: ',
     'touchmove',"'scroll'",'ignored start: '])
     assert(html.includes(frag), 'sheet queue sweep wiring: ' + frag);
-  assert(html.includes('sheet v3.44.0'), 'sheet version bumped');
-  assert(user.includes('@version      3.44.0'), 'userscript version bumped');
+  assert(html.includes('sheet v3.45.0'), 'sheet version bumped');
+  assert(user.includes('@version      3.45.0'), 'userscript version bumped');
   console.log('test-queue.js: sheet queue sweep assertions passed');
 }
 
@@ -2221,7 +2221,7 @@ console.log('test-queue.js: compact settings assertions passed');
     r = M.mfSweepStep(null,{type:'down',x:0,y:0,t:0});
     r = M.mfSweepStep(r.state,{type:'move',x:2,y:0,t:100});
     assert.strictEqual(r.reason, 'too-short', 'off: 2px does not fire');
-    /* shake sensitivity + single-motion/stop (v3.44.0) */
+    /* shake sensitivity + single-motion/stop (v3.45.0) */
     let sh = M.mfShakeStep(null,{x:0,y:0,z:9.8},0,{sensitivity:5});
     assert.strictEqual(sh.fire, false, 'resting: no fire');
     sh = M.mfShakeStep(sh.state,{x:5,y:0,z:9.8},100,{sensitivity:5});
@@ -2299,8 +2299,8 @@ console.log('test-queue.js: compact settings assertions passed');
     'mf-set-voice','enableVoice','id="voice"'])
     assert(!user.includes(frag) && !html.includes(frag),
       'voice/sound trigger removed: ' + frag);
-  assert(user.includes('@version      3.44.0'), 'userscript version bumped');
-  assert(html.includes('sheet v3.44.0'), 'sheet version bumped');
+  assert(user.includes('@version      3.45.0'), 'userscript version bumped');
+  assert(html.includes('sheet v3.45.0'), 'sheet version bumped');
   for (const frag of ['Dual-stream tracking','capture:true',
     'Click fallback','motion: tap overlay to enable','#sweepStatus{position:fixed'])
     assert(html.includes(frag), 'sheet queue any-input robust: ' + frag);
@@ -2330,8 +2330,8 @@ console.log('test-queue.js: compact settings assertions passed');
   /* every trigger path checks the gate */
   const gateChecks = (html.match(/triggerGate\(\)\.allowed/g) || []).length;
   assert(gateChecks >= 10, 'gear: gate checked on all paths (' + gateChecks + ')');
-  assert(html.includes('sheet v3.44.0'), 'sheet version bumped');
-  assert(user.includes('@version      3.44.0'), 'userscript version bumped');
+  assert(html.includes('sheet v3.45.0'), 'sheet version bumped');
+  assert(user.includes('@version      3.45.0'), 'userscript version bumped');
   console.log('test-queue.js: floating gear assertions passed');
 }
 
@@ -2352,8 +2352,8 @@ console.log('test-queue.js: compact settings assertions passed');
   for(const frag of ['motion: tap overlay to enable','mfEnableShake(false)','mfEnableShake(true)'])
     {assert(html.includes(frag),'sheet motion wiring: '+frag);
      assert(user.includes(frag),'userscript motion wiring: '+frag);}
-  assert(html.includes('sheet v3.44.0'),'sheet version bumped');
-  assert(user.includes('@version      3.44.0'),'userscript version bumped');
+  assert(html.includes('sheet v3.45.0'),'sheet version bumped');
+  assert(user.includes('@version      3.45.0'),'userscript version bumped');
   console.log('test-queue.js: motion auto-arm assertions passed');
 }
 
@@ -2385,7 +2385,7 @@ console.log('test-queue.js: compact settings assertions passed');
   console.log('test-queue.js: motion overlay assertions passed');
 }
 
-/* ---- v3.44.0 revert: v3.36 metadata + document-end boot ---- */
+/* ---- v3.45.0 revert: v3.36 metadata + document-end boot ---- */
 {
   assert(user.includes('@match        https://www.nationstates.net/*'), 'single www match restored');
   assert.strictEqual((user.match(/\/\/ @match/g) || []).length, 1, 'exactly one @match line');
@@ -2396,14 +2396,14 @@ console.log('test-queue.js: compact settings assertions passed');
     assert(!user.includes(frag), 'v3.37 wiring removed: ' + frag);
   assert(user.includes("location.search"), 'query params only');
   assert(!user.includes('mfBank='), 'bank carry-back param stays removed');
-  console.log('test-queue.js: v3.44.0 revert assertions passed');
+  console.log('test-queue.js: v3.45.0 revert assertions passed');
 }
 
-/* ---- v3.44.0 rules-audit fixes ---- */
+/* ---- v3.45.0 rules-audit fixes ---- */
 {
-  assert.strictEqual(U.MF_VERSION, '3.44.0', 'version constant');
+  assert.strictEqual(U.MF_VERSION, '3.45.0', 'version constant');
   assert.strictEqual(U.mfScriptId('9005'),
-    'MobileFarm_3_44_0__by_9005__usedBy_9005__contact_github.com/nswa9002/ns-mobile-farm',
+    'MobileFarm_3_45_0__by_9005__usedBy_9005__contact_github.com/nswa9002/ns-mobile-farm',
     'ID has version + contact + user');
   assert.strictEqual(U.mfActionClass('▶ Answer (highlighted)'), 'answer');
   for (const l of ['Open pack','Sell X @ 1.00','✓ Confirm sell @ 1.00',
@@ -2439,11 +2439,11 @@ console.log('test-queue.js: compact settings assertions passed');
       'mfStampIdentified(form.action, main)', 'answer-tap-or-shake-only',
       'restricted-discrete-only'])
     assert(user.includes(frag), 'audit fix wiring: ' + frag);
-  assert(html.includes('MobileFarm_3_44_0__by_'), 'sheet ID version+contact');
-  console.log('test-queue.js: v3.44.0 rules-audit assertions passed');
+  assert(html.includes('MobileFarm_3_45_0__by_'), 'sheet ID version+contact');
+  console.log('test-queue.js: v3.45.0 rules-audit assertions passed');
 }
 
-/* ---- v3.44.0 TDZ fix + shake sensitivity wiring ---- */
+/* ---- v3.45.0 TDZ fix + shake sensitivity wiring ---- */
 {
   const decl = user.indexOf('let mfDisabledPageControls');
   const routing = user.indexOf('installEasyInputs();');
@@ -2459,10 +2459,10 @@ console.log('test-queue.js: compact settings assertions passed');
     assert(user.includes(frag), 'userscript sensitivity wiring: ' + frag);
   for (const frag of ['mfShakeSens=', 'id="shakeSens"', 'shakeSens'])
     assert(html.includes(frag), 'sheet sensitivity wiring: ' + frag);
-  console.log('test-queue.js: v3.44.0 TDZ + shake sensitivity assertions passed');
+  console.log('test-queue.js: v3.45.0 TDZ + shake sensitivity assertions passed');
 }
 
-/* ---- v3.44.0 shake lockout setting + shake answers issues ---- */
+/* ---- v3.45.0 shake lockout setting + shake answers issues ---- */
 {
   for (const M of [U, H]) {
     assert.strictEqual(M.mfNormalizeShakeLockout(undefined), 300, 'lockout default 300');
@@ -2491,11 +2491,11 @@ console.log('test-queue.js: compact settings assertions passed');
     assert(user.includes(frag), 'userscript lockout wiring: ' + frag);
   for (const frag of ['mfShakeLock=', 'id="shakeLockout"', 'shakeLockout'])
     assert(html.includes(frag), 'sheet lockout wiring: ' + frag);
-  console.log('test-queue.js: v3.44.0 shake lockout assertions passed');
+  console.log('test-queue.js: v3.45.0 shake lockout assertions passed');
 }
 
 
-/* ---- v3.44.0 error visibility ---- */
+/* ---- v3.45.0 error visibility ---- */
 {
   const U = require('./ns-mobile-farm.user.js');
   const rec = U.mfMakeErrorRecord({ t: 1000, where: 'pack-processing',
@@ -2539,12 +2539,12 @@ console.log('test-queue.js: compact settings assertions passed');
   for (const frag of ['id="scriptError"', 'mf_last_script_error',
       'showScriptError', "q.get('mfErr')"])
     assert(html.includes(frag), 'sheet error wiring: ' + frag);
-  assert(user.includes('@version      3.44.0'), 'userscript version bumped');
-  assert(html.includes('sheet v3.44.0'), 'sheet version bumped');
-  console.log('test-queue.js: v3.44.0 error visibility assertions passed');
+  assert(user.includes('@version      3.45.0'), 'userscript version bumped');
+  assert(html.includes('sheet v3.45.0'), 'sheet version bumped');
+  console.log('test-queue.js: v3.45.0 error visibility assertions passed');
 }
 
-/* ---- v3.44.0 foreign page errors filtered ---- */
+/* ---- v3.45.0 foreign page errors filtered ---- */
 {
   const U = require('./ns-mobile-farm.user.js');
   /* Deck report: page JS, no stack -> page, not ours */
@@ -2592,5 +2592,57 @@ console.log('test-queue.js: compact settings assertions passed');
       "src === 'ours' && typeof window.__mfOnError"])
     assert(user.includes(frag), 'foreign-filter wiring: ' + frag);
   assert(html.includes("rec.src==='page'"), 'sheet banner suppresses page');
-  console.log('test-queue.js: v3.44.0 foreign error filter assertions passed');
+  console.log('test-queue.js: v3.45.0 foreign error filter assertions passed');
+}
+
+/* ---- v3.45.0 Load failed labelled, no unhandled rejections ---- */
+{
+  const U = require('./ns-mobile-farm.user.js');
+  const lf = new TypeError('Load failed');
+  assert.strictEqual(U.mfIsLoadFailed(lf), true, 'Safari Load failed detected');
+  assert.strictEqual(U.mfIsLoadFailed(new Error('Failed to fetch')), true);
+  assert.strictEqual(U.mfIsLoadFailed(new Error('HTTP 500')), false);
+  const msg = U.mfRequestFailureMessage('sell fetch for Foo (puppet_one)', lf);
+  assert(msg.includes('sell fetch for Foo (puppet_one)'), 'context named: ' + msg);
+  assert(msg.includes('Load failed (network)'), 'network named');
+  assert(msg.includes('nothing was marked processed'), 'retry-safe wording');
+  const labelled = U.mfLabelRequestError('giftcard prepare for Foo (puppet_one)', lf);
+  assert(labelled.message.includes('giftcard prepare for Foo'), 'labelled throw');
+  assert.strictEqual(labelled.mfContext, 'giftcard prepare for Foo (puppet_one)');
+  assert.strictEqual(U.mfClassifyErrorSource({ where: 'unhandledrejection',
+    msg: labelled.message, stack: labelled.stack }), 'ours',
+    'labelled error classifies ours, not foreign');
+  /* every fetch site is context-labelled; wrappers unlock in finally */
+  for (const frag of ["'sell fetch for ' + card.info.name",
+      "'sell submit for ' + card.info.name",
+      "command + ' prepare for ' + card.info.name",
+      "command + ' execute for ' + card.info.name",
+      'throw mfLabelRequestError(context', 'mfEndRequestLock()'])
+    assert(user.includes(frag), 'labelled fetch wiring: ' + frag);
+  assert.strictEqual((user.match(/await fetch\(/g) || []).length, 2,
+    'only the two labelled fetch wrappers dispatch fetch');
+  /* async entry points guarded: bar, pack, card buttons, swipe, escape */
+  for (const frag of ['function mfGuard(', 'function mfHandleGuardedError(',
+      "mfGuard('bar action", "mfGuard('pack action",
+      "mfGuard('gift ' + card.info.name",
+      "mfGuard((card.confirm ? 'sell submit ' : 'sell fetch ')",
+      "mfHandleGuardedError('card swipe ' + card.info.name",
+      "esc.onclick = () => mfGuard('escape",
+      'navigator.clipboard.writeText(text).catch(() => {})',
+      'window.mfEnableShake(false).catch(() => {})'])
+    assert(user.includes(frag), 'guarded entry wiring: ' + frag);
+  assert(!/primaryFn\(\);|packFn\(\);/.test(
+    user.replace("attachSwipe(primaryBtn, () => { if (primaryFn) primaryFn(); });", '')
+        .replace("attachSwipe(packBtn, () => { if (packFn) packFn(); });", '')),
+    'no unguarded primary/pack invocation outside attachSwipe guard');
+  /* branch populated at assignment + pre-route fallback, never empty */
+  for (const frag of ['function mfSetBranchReason(',
+      'window.__mfBranchReason = mfBranchReason',
+      "'pre-route ' + (location.pathname || '')",
+      "mfSetBranchReason('deck: no open-pack control"])
+    assert(user.includes(frag), 'branch wiring: ' + frag);
+  assert(!/mfBranchReason \+=/.test(user), 'no unsynced branch appends');
+  assert(user.includes('@version      3.45.0'), 'userscript version bumped');
+  assert(html.includes('sheet v3.45.0'), 'sheet version bumped');
+  console.log('test-queue.js: v3.45.0 load-failed assertions passed');
 }
