@@ -1,13 +1,62 @@
 // ==UserScript==
 // @name         NS Mobile Farm
 // @namespace    ns-mobile-farm
-// @version      3.42.0
+// @version      3.43.0
 // @description  Touch companion for the Mobile Farm tap-through sheet: ONE huge fixed right-side button (tap, swipe up, or any swipe/scroll motion anywhere on the page) drives everything in inline mode — Next, log in, answer, open pack, back to queue. Pack opening feels like a power-pack app: burst, cards dealt one at a time, highest value first, auto-flipped face-up as shown (toggleable, rarity glow); KEEP or SELL never locked — values read from the card before flipping — sell at the standing bid price only when bid >= MV (bid below MV never sells — gift rules or skip; manual Sell disabled) — the Sell button itself becomes Confirm — + localid, disabled with no MV/bid. Optional inline-sell mode: big bar two-tap sells and one-tap gifts pack cards by per-rarity thresholds (gift when value is over 1.00 by default, legendaries always gift, gift beats sell; bid below MV never sells), results pass back to queue. Captcha ("Paperwork Inspection") pages lock the big bar until you solve the captcha yourself, then the bar becomes Proceed and clicks the page's own Proceed control — never solved or bypassed for you. Tap stats count every action tap by type per session and overall (sheet panel + diagnostics). The big bar does NOT lock on tap or on page arrival/navigation; it locks only once a request has actually been dispatched (fetch sent, form submit fired, page ajax clicked) and unlocks immediately when that response returns or errors, with a 15s watchdog auto-release if a dispatched request never returns (captcha lock exempt); per-action spent flags prevent double-taps/double submits without a grey lockout. Skip-queue-between-puppets (default on): after a stop finishes the bar goes straight to the next puppet in the chain, Back to queue stays as the small escape; gift is API c=giftcard prepare+execute in one tap, no page form. Only acts on URLs carrying mobilefarm=1. Never auto-clicks a restricted action — every login/answer/open/sell is your gesture (card flips are display-only; auto-flip removes the page's "flipped" class (flipped+ready = back showing; ready alone = face showing) in the DOM, display-only, no clicks or requests).
 // @match        https://www.nationstates.net/*
 // @grant        GM_getValue
 // @grant        GM_setValue
 // @run-at       document-end
 // ==/UserScript==
+
+/* Error visibility (v3.43.0): capture errors from the first line, so a
+   page that shows a regular pack with no bar still leaves a record.
+   Only while a Mobile Farm session is active (sheet link or recent
+   active window) — normal browsing is untouched. Records persist in
+   localStorage (mf_errors, last 10) and surface in the i diagnostics,
+   the error bar, and back on the sheet via the mfErr return param. */
+(function mfInstallErrorCapture() {
+  try {
+    if (typeof window === 'undefined' || window.__mfErrCapture) return;
+    window.__mfErrCapture = true;
+    var active = function () {
+      try {
+        if (/[?&]mobilefarm=/.test(location.search)) return true;
+        var at = Number(localStorage.getItem('mf_active_at')) || 0;
+        return at > 0 && Date.now() - at <= 2 * 60 * 60 * 1000;
+      } catch (e) { return false; }
+    };
+    var record = function (where, msg, stack) {
+      try {
+        if (!active()) return;
+        var list = [];
+        try { list = JSON.parse(localStorage.getItem('mf_errors') || '[]'); } catch (e) {}
+        if (!Array.isArray(list)) list = [];
+        var rec = { t: Date.now(), v: '3.43.0', where: String(where || 'error').slice(0, 40),
+          msg: String(msg || 'unknown error').slice(0, 300),
+          stack: String(stack || '').split('\n').slice(0, 4).join('\n').slice(0, 500),
+          path: String(location.pathname || '').slice(0, 120), branch: '' };
+        var last = list[list.length - 1];
+        if (last && last.msg === rec.msg && last.where === rec.where)
+          { last.t = rec.t; last.n = (last.n || 1) + 1; }
+        else list.push(rec);
+        localStorage.setItem('mf_errors', JSON.stringify(list.slice(-10)));
+        if (typeof window.__mfOnError === 'function') window.__mfOnError(rec);
+      } catch (e) { /* never throw from the error handler */ }
+    };
+    window.__mfRecordError = record;
+    window.addEventListener('error', function (ev) {
+      record('window.onerror', ev && ev.message,
+        ev && ev.error && ev.error.stack);
+    });
+    window.addEventListener('unhandledrejection', function (ev) {
+      var reason = ev && ev.reason;
+      record('unhandledrejection',
+        reason && reason.message || reason,
+        reason && reason.stack);
+    });
+  } catch (e) { /* capture is best-effort */ }
+})();
 
 'use strict';
 
@@ -1292,15 +1341,76 @@ function mfResolveSkipSync(param, paramTs, stored, storedTs) {
   return { skipQueue: stored !== false, ts: sTs, source: 'stored' };
 }
 
+
+/* Error records (v3.43.0, pure; unit-tested): trimmed, capped, and a
+   short mfErr encoding so the last error rides the return URL back
+   to the sheet (different origin — localStorage can't cross). */
+function mfTrimErrorText(s, max) {
+  const str = String(s == null ? '' : s).replace(/\s+/g, ' ').trim();
+  const cap = Math.max(1, Number(max) || 300);
+  return str.length > cap ? str.slice(0, cap - 1) + '…' : str;
+}
+function mfMakeErrorRecord(o) {
+  o = o || {};
+  return {
+    t: Number(o.t) || Date.now(),
+    v: mfTrimErrorText(o.v || MF_VERSION, 20),
+    where: mfTrimErrorText(o.where || 'error', 40),
+    msg: mfTrimErrorText(o.msg || 'unknown error', 300),
+    stack: String(o.stack || '').split('\n').slice(0, 4).join('\n').slice(0, 500),
+    path: mfTrimErrorText(o.path || '', 120),
+    branch: mfTrimErrorText(o.branch || '', 40),
+    n: Math.max(1, Math.floor(Number(o.n) || 1)),
+  };
+}
+function mfPushErrorRecord(list, rec, max) {
+  const cap = Math.max(1, Number(max) || 10);
+  const out = (Array.isArray(list) ? list : []).map(r => mfMakeErrorRecord(r));
+  const clean = mfMakeErrorRecord(rec);
+  const last = out[out.length - 1];
+  if (last && last.msg === clean.msg && last.where === clean.where) {
+    last.t = clean.t; last.n += clean.n;
+    if (clean.branch) last.branch = clean.branch;
+  } else out.push(clean);
+  return out.slice(-cap);
+}
+function mfEncodeErrParam(rec) {
+  if (!rec) return '';
+  const r = mfMakeErrorRecord(rec);
+  const payload = JSON.stringify({ t: r.t, v: r.v, where: r.where,
+    msg: mfTrimErrorText(r.msg, 160), path: r.path, branch: r.branch });
+  try {
+    return btoa(unescape(encodeURIComponent(payload)))
+      .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  } catch (e) { return ''; }
+}
+function mfDecodeErrParam(str) {
+  if (!str || typeof str !== 'string' || str.length > 2000) return null;
+  try {
+    const b64 = str.replace(/-/g, '+').replace(/_/g, '/');
+    const parsed = JSON.parse(decodeURIComponent(escape(atob(b64))));
+    if (!parsed || !parsed.msg) return null;
+    return mfMakeErrorRecord(parsed);
+  } catch (e) { return null; }
+}
+function mfRecentError(list, now, maxAgeMs) {
+  const arr = Array.isArray(list) ? list : [];
+  const last = arr[arr.length - 1];
+  if (!last) return null;
+  const age = (Number(now) || Date.now()) - (Number(last.t) || 0);
+  return age >= 0 && age <= (Number(maxAgeMs) || 2 * 60 * 60 * 1000)
+    ? mfMakeErrorRecord(last) : null;
+}
+
 /* Build the Back-to-queue URL. Strips any stale done/mfResults already
    on the return URL so params never duplicate, and rejects non-http(s)
    return URLs (caller falls back to history). */
-function mfBuildReturnUrl(ret, item, results, doneChain, taps) {
+function mfBuildReturnUrl(ret, item, results, doneChain, taps, errRec) {
   if (!ret || !/^https?:\/\//i.test(ret)) return null;
   const hashAt = ret.indexOf('#');
   const hash = hashAt >= 0 ? ret.slice(hashAt) : '';
   let base = hashAt >= 0 ? ret.slice(0, hashAt) : ret;
-  base = base.replace(/([?&])(done|mfResults|mfDoneChain|mfTaps|mfBank)=[^&]*/g, '$1')
+  base = base.replace(/([?&])(done|mfResults|mfDoneChain|mfTaps|mfBank|mfErr)=[^&]*/g, '$1')
     .replace(/[?]&+/, '?').replace(/[?&]$/, '');
   let u = base + (base.includes('?') ? '&' : '?')
     + 'done=' + encodeURIComponent(item || '');
@@ -1308,6 +1418,8 @@ function mfBuildReturnUrl(ret, item, results, doneChain, taps) {
   if (done) u += '&mfDoneChain=' + encodeURIComponent(done);
   if (results) u += '&mfResults=' + encodeURIComponent(mfEncodeResults(results));
   if (taps) u += '&mfTaps=' + encodeURIComponent(mfEncodeTapStats(taps));
+  const errParam = mfEncodeErrParam(errRec);
+  if (errParam) u += '&mfErr=' + encodeURIComponent(errParam);
   return u + hash;
 }
 /* NationStates form submits and redirects can drop our query params.
@@ -1682,7 +1794,7 @@ function mfAnyInputEvent(kind, detail) {
    gesture (tap anywhere or a deliberate 48px alternating sweep);
    any-input tiny motion, key, wheel, mouse-move and momentum
    scroll fire ONLY non-restricted navigation states. */
-const MF_VERSION = '3.42.0';
+const MF_VERSION = '3.43.0';
 function mfScriptId(main) {
   const m = mfCanonNationName(main) || 'unknown';
   return 'MobileFarm_' + MF_VERSION.replace(/\./g, '_')
@@ -1801,6 +1913,8 @@ if (typeof module !== 'undefined' && module.exports) {
     mfTapTotal, mfTapRatios, mfNewTapSession, mfResetTapStats, mfCountTap,
     mfEncodeTapStats, mfDecodeTapStats, mfMergeTapStats,
     MF_LOCK_WATCHDOG_MS, mfLockWatchdogDue,
+    mfTrimErrorText, mfMakeErrorRecord, mfPushErrorRecord,
+    mfEncodeErrParam, mfDecodeErrParam, mfRecentError,
   };
 }
 
@@ -1816,8 +1930,53 @@ try { mfActiveAt = Math.max(mfActiveAt,
    error bar with a working Back-to-queue link if init throws.
    Plain inline styles, no dependencies on the rest of main(). */
 let mfInitErrors = [];
+let mfBranchReason = 'not routed yet';
+function mfLoadErrors() {
+  try {
+    const list = JSON.parse(localStorage.getItem('mf_errors') || '[]');
+    return Array.isArray(list) ? list.map(r => mfMakeErrorRecord(r)) : [];
+  } catch (e) { return []; }
+}
+function mfRecordError(where, e) {
+  try {
+    const rec = mfMakeErrorRecord({ where,
+      msg: e && e.message || e, stack: e && e.stack,
+      path: location.pathname, branch: mfBranchReason });
+    localStorage.setItem('mf_errors',
+      JSON.stringify(mfPushErrorRecord(mfLoadErrors(), rec)));
+    return rec;
+  } catch (err) { return null; }
+}
 function mfNoteInitError(where, e) {
   try { mfInitErrors.push(where + ': ' + (e && e.message || e)); } catch (err) {}
+  mfRecordError(where, e);
+}
+function mfErrorDiagnosticsText() {
+  const errs = mfLoadErrors();
+  return 'Mobile Farm v' + MF_VERSION + ' errors\nbranch: ' + mfBranchReason
+    + '\npage: ' + location.pathname
+    + '\nlast errors:\n' + (errs.length
+      ? errs.slice(-5).map(r => '- [' + new Date(r.t).toISOString() + '] '
+          + r.where + ': ' + r.msg + (r.n > 1 ? ' (x' + r.n + ')' : '')
+          + (r.branch ? ' [branch ' + r.branch + ']' : '')
+          + (r.stack ? '\n  ' + r.stack.split('\n').join('\n  ') : ''))
+          .join('\n')
+      : '(none recorded)');
+}
+function mfShowBootDot(isError) {
+  try {
+    let dot = document.getElementById('mf-boot-dot');
+    if (!dot) {
+      dot = document.createElement('div');
+      dot.id = 'mf-boot-dot';
+      dot.title = 'Mobile Farm loaded';
+      dot.style.cssText = 'position:fixed;top:calc(8px + env(safe-area-inset-top));'
+        + 'left:8px;width:14px;height:14px;border-radius:50%;z-index:99999;'
+        + 'border:2px solid #f2e9d0;pointer-events:none';
+      (document.documentElement || document.body).appendChild(dot);
+    }
+    dot.style.background = isError ? '#c0392b' : '#2e9e5b';
+  } catch (e) {}
 }
 function mfShowBootBar(msg, isError) {
   try {
@@ -1836,7 +1995,18 @@ function mfShowBootBar(msg, isError) {
       root.appendChild(el);
     }
     el.textContent = msg;
+    mfShowBootDot(!!isError);
     if (isError) {
+      const copy = document.createElement('button');
+      copy.type = 'button'; copy.textContent = 'Copy diagnostics';
+      copy.style.cssText = 'background:#c9a227;color:#1a2340;border:0;'
+        + 'border-radius:8px;padding:8px 10px;font:700 14px -apple-system,system-ui,sans-serif';
+      copy.addEventListener('click', () => {
+        const text = mfErrorDiagnosticsText();
+        if (navigator.clipboard) navigator.clipboard.writeText(text);
+        copy.textContent = 'Copied';
+      });
+      el.appendChild(copy);
       let ret = params.get('mfreturn') || '';
       if (!ret) { try { ret = localStorage.getItem('mf_return') || ''; } catch (e) {} }
       if (/^https?:\/\//i.test(ret)) {
@@ -1854,12 +2024,19 @@ function mfShowBootBar(msg, isError) {
 function mfClearBootBar() {
   try { const el = document.getElementById('mf-boot'); if (el) el.remove(); }
   catch (e) {}
+  mfShowBootDot(false); /* tiny green dot = script loaded and ran */
 }
 try {
   if (mfShouldActivate(params.has('mobilefarm'), mfActiveAt, Date.now())) {
     try { sessionStorage.setItem('mf_active_at', String(Date.now())); } catch (e) {}
     try { localStorage.setItem('mf_active_at', String(Date.now())); } catch (e) {}
     mfShowBootBar('Mobile Farm loading…');
+    try { window.__mfOnError = (rec) => {
+      mfShowBootDot(true);
+      if (!document.getElementById('mf-primary')
+          && !document.getElementById('mf-login'))
+        mfShowBootBar('Mobile Farm error: ' + rec.msg, true);
+    }; } catch (e) {}
     try {
       main();
       if (document.getElementById('mf-primary')
@@ -2158,15 +2335,15 @@ function main() {
   try { captchaPage = detectCaptchaPage(); }
   catch (e) { mfNoteInitError('captcha-detect', e); }
   if (captchaPage.detected) {
-    mfBranch = 'captcha';
+    mfBranch = 'captcha'; mfBranchReason = 'captcha: ' + (captchaPage.reason || 'detected');
     showCaptcha(captchaPage);
     showGear(); showDiag();
     return;
   }
 
-  if (needLogin && targetNation) { mfBranch = 'login'; showLogin(targetNation); showDiag(); return; }
+  if (needLogin && targetNation) { mfBranch = 'login'; mfBranchReason = 'login: need ' + targetNation; showLogin(targetNation); showDiag(); return; }
 
-  if (isDilemma && hasDilemmaPaper) { mfBranch = 'dilemma'; compactDilemma(); showDiag(); return; }
+  if (isDilemma && hasDilemmaPaper) { mfBranch = 'dilemma'; mfBranchReason = 'dilemma: paper found'; compactDilemma(); showDiag(); return; }
 
   /* Deck BEFORE the loot-button branch: the deck page itself carries a
      .lootboxbutton, and routing it into the result-page branch sent the
@@ -2187,11 +2364,17 @@ function main() {
     const packLikely = mfkind === 'pack' || !!openPack
       || mfDeckIndicatesPacks(document.body && document.body.textContent);
     if (!mfShouldProcessPack(inlinePacks, sellMode) && justOpenedPack) {
+      mfBranchReason = 'deck: inline off, just opened — move on, no processing';
       /* Inline OFF: pack opened, do NOT process — move right on. */
       showOpenedMoveOn(); showGear(); return;
     }
     if (inlineEffective && targetNation) {
       hidePack();
+      mfBranchReason = openPack
+        ? 'deck: inline, open-pack control found'
+        : (packLikely
+          ? 'deck: inline, pack likely but NO open-pack control found'
+          : 'deck: inline, no packs indicated — stop finished');
       if (openPack) {
         revealRealOpenButton(openPack.el);
         showPrimary(mfOneButtonLabel('open-pack'), 'mf-packgold',
@@ -2205,10 +2388,14 @@ function main() {
         showNextOrBack(); /* no packs here: stop finished */
       }
     } else if (openPack) {
+      mfBranchReason = 'deck: non-inline, open-pack control found'
+        + (inlineEffective ? '' : ' (inline off)');
       revealRealOpenButton(openPack.el);
       showPack('Open pack', () => triggerOpenPack(openPack));
       showPrimary('⬅ Back to queue', 'mf-back', backButton(returnUrl, itemId).fn);
     } else if (mfDeckIndicatesPacks(document.body && document.body.textContent)) {
+      mfBranchReason = 'deck: packs indicated but NO open-pack control found'
+        + (targetNation ? '' : ' and no target nation');
       showNoOpenButton(targetNation);
       showPrimary('⬅ Back to queue', 'mf-back', backButton(returnUrl, itemId).fn);
     } else {
@@ -2217,11 +2404,13 @@ function main() {
     showGear(); showDiag();
     /* Pack processing only inline; inline OFF opens and moves on. */
     if (mfShouldProcessPack(inlinePacks, sellMode)) mfSafePackInit();
+    else mfBranchReason += '; pack processing not started (inline off, sell mode off)';
     return;
   }
 
   if (isEnact || lootBtn || openPack) {
     mfBranch = isEnact ? 'enact' : 'loot';
+    mfBranchReason = mfBranch + ': lootBtn=' + !!lootBtn + ' openPack=' + !!openPack + ' target=' + (targetNation || 'none');
     /* Issue answered. INLINE (one button): if a pack dropped and the
        page has its real open-pack button, the fixed RIGHT button is
        Open pack and pressing it clicks that real button. If a pack
@@ -2264,6 +2453,7 @@ function main() {
   document.querySelectorAll('a[href*="page=show_dilemma"]').forEach(carryParams);
   if (inlineEffective) hidePack();
   mfBranch = 'other';
+  mfBranchReason = 'other: no captcha/login/dilemma/deck/loot match on ' + url.pathname;
   showPrimary('⬅ Back to queue', 'mf-back', backButton(returnUrl, itemId).fn);
   showBackEscape();
   showGear(); showDiag();
@@ -2271,6 +2461,7 @@ function main() {
   /* Pack processing failures must never take the big bar down:
      bar/escape/gear render first, processing is best-effort. */
   function mfSafePackInit(provided) {
+    mfBranchReason += '; pack processing started';
     try {
       const p = initPackProcessing(provided);
       if (p && p.catch) p.catch(e => {
@@ -2604,7 +2795,8 @@ function main() {
 
   function backButton(ret, item) {
     const doneChain = mfDoneChainPrior.concat(item ? [item] : []);
-    const href = mfBuildReturnUrl(ret, item, null, doneChain, tapState);
+    const href = mfBuildReturnUrl(ret, item, null, doneChain, tapState,
+      mfRecentError(mfLoadErrors(), Date.now()));
     let spent = false; /* double-tap guard without a lockout */
     return {
       label: '⬅ Back to queue', cls: 'mf-back', href,
@@ -2617,7 +2809,8 @@ function main() {
         try {
           const results = (mfPackCards.length || mfSessionResults)
             ? mfCurrentResults() : null;
-          u = mfBuildReturnUrl(ret, item, results, doneChain, tapState) || href;
+          u = mfBuildReturnUrl(ret, item, results, doneChain, tapState,
+            mfRecentError(mfLoadErrors(), Date.now())) || href;
         } catch (e) { /* results are a bonus; never block going back */ }
         try { sessionStorage.removeItem('mf_active_at'); } catch (e) {}
         try {
@@ -3476,7 +3669,8 @@ function main() {
           + ' dpr ' + window.devicePixelRatio
           + '\nviewport meta: ' + (meta ? meta.getAttribute('content') : '(missing)');
       } catch (e) { /* diagnostics only */ }
-      const text = 'Mobile Farm v3.42.0\nbranch: ' + mfBranch
+      const text = 'Mobile Farm v3.43.0\nbranch: ' + mfBranch
+        + '\nbranch reason: ' + mfBranchReason
         + '\npage: ' + location.pathname
         + '\nitem: ' + (itemId || '(none)')
         + '\nreturn: ' + ret
@@ -3520,6 +3714,12 @@ function main() {
         + MF_TAP_ACTIONS.map(a => a + ' ' + tapState.session.counts[a]
             + '/' + tapState.overall.counts[a]).join(', ')
         + '\ninit errors: ' + (mfInitErrors.length ? mfInitErrors.join(' | ') : 'none')
+        + '\nlast errors: ' + (mfLoadErrors().length
+            ? mfLoadErrors().slice(-5).map(r => '['
+                + new Date(r.t).toISOString() + '] ' + r.where + ': ' + r.msg
+                + (r.n > 1 ? ' (x' + r.n + ')' : '')
+                + (r.branch ? ' [branch ' + r.branch + ']' : '')).join(' | ')
+            : 'none recorded')
         + '\nurl length: ' + location.href.length
         + '\npack cards: ' + mfPackCards.length
         + '\nsettings backend: ' + mfStorageBackend()

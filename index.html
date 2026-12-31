@@ -8,7 +8,7 @@
      extensions (the Userscripts app) do not run inside standalone
      home-screen web apps. -->
 <title>NS Mobile Farm</title>
-<!-- sheet v3.42.0 (NationStates dark theme) -->
+<!-- sheet v3.43.0 (NationStates dark theme) -->
 <style>
   /* NationStates dark theme: deep navy/charcoal, gold, cream text. Simple and flat. */
   :root{--bg:#0e1626;--card:#16233c;--ink:#f2e9d0;--mut:#b3a888;--navy:#f2e9d0;
@@ -80,6 +80,11 @@
     bottom:calc(var(--mf-btn-bottom) + var(--mf-btn-h) + 6px);z-index:99998;
     background:rgba(14,22,38,.92);border:1px solid var(--line);border-radius:8px;
     padding:4px 10px;font-size:13px;pointer-events:none}
+  #scriptError{position:fixed;left:var(--mf-btn-left);right:var(--mf-btn-right);
+    bottom:calc(196px + env(safe-area-inset-bottom));z-index:60;
+    background:#5e2432;color:#f2e9d0;border:2px solid #c0392b;border-radius:12px;
+    padding:10px 12px;font-size:14px}
+  #scriptError button{margin-left:8px}
   /* Floating settings gear (v3.33.0): always visible top-right,
      above the bar/status; opens Setup as a full-screen overlay
      while every trigger is paused (see mfTriggerGate). */
@@ -373,6 +378,7 @@ Every issue, pack and login is your own gesture — nothing fires on its own.</d
     <button type="button" id="motionDismiss">Not now</button>
   </div>
 </div>
+<div id="scriptError" class="hidden" role="alert"></div>
 <div id="sweepStatus" class="small">Last trigger: (none yet)</div>
 <!-- One primary button for every state; only its label/action change, never its spot. -->
 <button id="primary" class="blue">Build queue</button>
@@ -414,7 +420,7 @@ function parseIssuesPacks(xml){
   var pm=String(xml||'').match(/<PACKS>(\d+)<\/PACKS>/);
   return {issues:issues,packs:pm?parseInt(pm[1],10):0};
 }
-function scriptId(main){var m=canonNation(main)||'unknown';return 'MobileFarm_3_42_0__by_'+m+'__usedBy_'+m+'__contact_github.com/nswa9002/ns-mobile-farm';}
+function scriptId(main){var m=canonNation(main)||'unknown';return 'MobileFarm_3_43_0__by_'+m+'__usedBy_'+m+'__contact_github.com/nswa9002/ns-mobile-farm';}
 function itemUrl(item, main, returnUrl, inlinePacks, swipeDeck, opts){
   var base, n=encodeURIComponent(item.nation);
   if(item.type==='issue')
@@ -869,6 +875,25 @@ function mfDecodeResults(str){
     else if(m[1]==='t')out.soldTotal=v/100;});
   return out;}
 
+
+/* Last userscript error (v3.43.0): rides back in mfErr (base64url JSON,
+   trimmed) because the userscript's localStorage is on another origin. */
+function mfDecodeErrParam(str){
+  if(!str||typeof str!=='string'||str.length>2000)return null;
+  try{
+    var b64=str.replace(/-/g,'+').replace(/_/g,'/');
+    var p=JSON.parse(decodeURIComponent(escape(atob(b64))));
+    if(!p||!p.msg)return null;
+    return {t:Number(p.t)||0,v:String(p.v||'').slice(0,20),
+      where:String(p.where||'error').slice(0,40),
+      msg:String(p.msg).slice(0,300),path:String(p.path||'').slice(0,120),
+      branch:String(p.branch||'').slice(0,40)};
+  }catch(e){return null;}}
+function mfScriptErrorRecent(rec,now,maxAgeMs){
+  if(!rec||!rec.t)return false;
+  var age=(Number(now)||Date.now())-rec.t;
+  return age>=0&&age<=(Number(maxAgeMs)||24*60*60*1000);}
+
 /* ---- tap stats (mirrored in sheet + userscript; unit-tested) ----
    Every big-bar/action tap is counted by type, per farming session
    and overall (lifetime). A session is one run: sheet Build or the
@@ -1143,7 +1168,7 @@ function mfApplyReturn(queue,doneId,doneChain){
 }
 
 if(typeof module!=='undefined'&&module.exports){
-  module.exports={canonNation:canonNation,isStandalone:isStandalone,parsePuppets:parsePuppets,passwordFor:passwordFor,
+  module.exports={mfDecodeErrParam:mfDecodeErrParam,mfScriptErrorRecent:mfScriptErrorRecent,canonNation:canonNation,isStandalone:isStandalone,parsePuppets:parsePuppets,passwordFor:passwordFor,
     parseIssuesPacks:parseIssuesPacks,itemUrl:itemUrl,
     buildQueueItems:buildQueueItems,buildApiQueueItems:buildApiQueueItems,
     itemsForResult:itemsForResult,itemsForLinksPuppet:itemsForLinksPuppet,
@@ -2018,6 +2043,34 @@ async function openCurrent(){
   location.href=itemUrl(cur,setup.main,returnUrl(),setup.inlinePacks,setup.swipeDeck,{sellMode:setup.sellMode,sellCfg:setup.sellCfg,sellTs:setup.sellTs,autoFlip:setup.autoFlip,autoFlipTs:setup.autoFlipTs,ultraLight:setup.ultraLight,ultraLightTs:setup.ultraLightTs,sweep:setup.sweep,sweepTs:setup.sweepTs,tapAnywhere:setup.tapAnywhere,tapAnywhereTs:setup.tapAnywhereTs,shake:setup.shake,shakeTs:setup.shakeTs,shakeSens:setup.shakeSens,shakeSensTs:setup.shakeSensTs,shakeLockout:setup.shakeLockout,shakeLockoutTs:setup.shakeLockoutTs,anyInput:setup.anyInput,anyInputTs:setup.anyInputTs,skipQueue:setup.skipQueue,skipTs:setup.skipTs,chain:chain,tapSession:tapStats.session.id,tapSessionTs:tapStats.session.startedAt,tapResetTs:tapStats.resetTs});
 }
 
+
+/* Show the last userscript error (from mfErr / stored) if recent. */
+function showScriptError(){
+  var el=$('scriptError');if(!el)return;
+  var rec=null;
+  try{rec=JSON.parse(localStorage.getItem('mf_last_script_error')||'null');}catch(e){}
+  if(!mfScriptErrorRecent(rec,Date.now())){
+    el.classList.add('hidden');el.textContent='';return;}
+  el.classList.remove('hidden');el.textContent='';
+  var span=document.createElement('span');
+  span.textContent='⚠ Userscript error (v'+(rec.v||'?')+', '
+    +new Date(rec.t).toLocaleTimeString()+'): '+rec.where+': '+rec.msg
+    +(rec.branch?' [branch '+rec.branch+']':'')
+    +(rec.path?' on '+rec.path:'');
+  var copy=document.createElement('button');copy.type='button';
+  copy.textContent='Copy';
+  copy.addEventListener('click',function(){
+    if(navigator.clipboard)navigator.clipboard.writeText(
+      'Mobile Farm userscript error '+JSON.stringify(rec));
+    copy.textContent='Copied';});
+  var dismiss=document.createElement('button');dismiss.type='button';
+  dismiss.textContent='Dismiss';
+  dismiss.addEventListener('click',function(){
+    try{localStorage.removeItem('mf_last_script_error');}catch(e){}
+    el.classList.add('hidden');});
+  el.appendChild(span);el.appendChild(copy);el.appendChild(dismiss);
+}
+
 /* return flow: userscript links back with ?done=<itemid> */
 (function handleReturn(){
   var q=new URLSearchParams(location.search), doneId=q.get('done');
@@ -2050,13 +2103,19 @@ async function openCurrent(){
     stats.sellTotal=(stats.sellTotal||0)+res.soldTotal;
     lsSet(LS.stats,stats);
   }
-  if(doneId||doneChain||q.get('mfResults')||q.get('mfTaps'))
+  if(q.get('mfErr')){
+    var errRec=mfDecodeErrParam(q.get('mfErr'));
+    if(errRec){try{localStorage.setItem('mf_last_script_error',
+      JSON.stringify(errRec));}catch(e){}}
+  }
+  if(doneId||doneChain||q.get('mfResults')||q.get('mfTaps')||q.get('mfErr'))
     history.replaceState(null,'',returnUrl());
 })();
 /* Back-button return: bfcache restore re-renders and shows the pending prompt. */
 window.addEventListener('pageshow',function(){
-  navigatingAway=false;render();maybeResumeBuild();
+  navigatingAway=false;render();maybeResumeBuild();showScriptError();
 });
+showScriptError();
 window.addEventListener('pagehide',function(){pauseBuildNow();});
 document.addEventListener('visibilitychange',function(){
   if(document.hidden)pauseBuildNow();

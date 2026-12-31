@@ -401,3 +401,17 @@ A single intentional shake (threshold crossing, then stop for the
 lockout) now also fires **Answer** on dilemma pages; sweep,
 tap-anywhere and any-input remain denied on issues — tap the bar or
 shake once.
+
+## v3.43.0 — error visibility
+
+When the script fails and a regular pack shows, the reason is now
+recorded: `window.onerror` + `unhandledrejection` are captured from
+the first line (only during a Mobile Farm session), the last 10
+errors persist in localStorage with message, stack snippet, page
+path, branch/reason, version and timestamp. A tiny dot (green =
+loaded, red = error) marks that the script ran; the error bar shows
+the reason with a **Copy diagnostics** button. The **i** panel lists
+the last errors and the branch reason (including why pack processing
+didn't start on a deck page). The most recent error also rides the
+Back-to-queue return URL as `mfErr` and shows as a dismissible
+banner on the queue page.
