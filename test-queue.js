@@ -2689,7 +2689,7 @@ console.log('test-queue.js: compact settings assertions passed');
   assert.strictEqual(CA.caResponseState('<p>x</p>', 500, 'ask'), 'error');
   /* identification stamped at tap */
   const stamped = CA.caStampIdentified(target, 1234567890);
-  assert(stamped.includes('script=CardAskBid_1_3_0__card_6271913_s4'));
+  assert(stamped.includes('script=CardAskBid_1_4_0__card_6271913_s4'));
   assert(stamped.includes('userclick=1234567890'));
   console.log('test-queue.js: card ask/bid + farm exclusion assertions passed');
   /* exact page labels Jeremy read: ask "Submit offer to sell",
@@ -2733,7 +2733,7 @@ console.log('test-queue.js: compact settings assertions passed');
   /* UI wiring present in source */
   assert(cardSrc.includes('button.click()'), 'clicks page own button literally');
   assert(cardSrc.includes('ca_pending_6271913_s4'), 'pending persisted across reload');
-  assert(cardSrc.includes('@version      1.3.0'), 'card script version bumped');
+  assert(cardSrc.includes('@version      1.4.0'), 'card script version bumped');
   console.log('test-queue.js: card exact-label wiring assertions passed');
 
 }
@@ -2778,7 +2778,7 @@ console.log('test-queue.js: compact settings assertions passed');
   assert(src.includes("primaryAction('shake')"), 'shake submits');
   assert(src.includes('ca-motion-overlay'), 'motion overlay');
   assert(src.includes('id="ca-shakesens"') || src.includes('ca-shakesens'), 'sens setting');
-  assert(src.includes('@version      1.3.0'), 'version bumped');
+  assert(src.includes('@version      1.4.0'), 'version bumped');
   console.log('test-queue.js: card shake + hard-lock assertions passed');
 }
 
@@ -2867,4 +2867,32 @@ console.log('test-queue.js: compact settings assertions passed');
   assert(!/^\/\/ @match\s+https:\/\/www\.nationstates\.net\/\*$/m.test(src),
     'card script still no broad match (login posts from card page)');
   console.log('test-queue.js: card transfer mode assertions passed');
+}
+
+/* ---- card settings per mode v1.4.0 ---- */
+{
+  const CA = require('./card-askbid.user.js');
+  const fs = require('fs'), path = require('path');
+  const src = fs.readFileSync(path.join(__dirname, 'card-askbid.user.js'), 'utf8');
+  /* ask/bid: price/count + motion, no transfer fields */
+  for (const m of ['ask', 'bid', 'junk', undefined]) {
+    const sec = CA.caSettingsSections(m);
+    assert.deepStrictEqual(sec,
+      { mode: true, askbid: true, transfer: false, motion: true }, 'sections ' + m);
+  }
+  /* transfer: main/puppets/password + motion, no price/count */
+  assert.deepStrictEqual(CA.caSettingsSections('transfer'),
+    { mode: true, askbid: false, transfer: true, motion: true });
+  /* wiring: sections exist, mode change + panel fill sync them,
+     save still reads every field so hidden settings are preserved */
+  for (const frag of ['id="ca-sec-askbid"', 'id="ca-sec-transfer"',
+      'id="ca-sec-motion"', 'function syncPanelSections()',
+      "addEventListener('change', syncPanelSections)",
+      "panel.querySelector('#ca-price').value",
+      "panel.querySelector('#ca-puppets').value",
+      "panel.querySelector('#ca-shakesens').value",
+      '@version      1.4.0'])
+    assert(src.includes(frag), 'per-mode settings wiring: ' + frag);
+  assert(!src.includes('Price (ask/bid modes)'), 'no mode suffix needed');
+  console.log('test-queue.js: card per-mode settings assertions passed');
 }

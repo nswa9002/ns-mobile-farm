@@ -529,3 +529,12 @@ count — retry it or skip it (skipping reduces the final ask count to
 bids actually placed). If the API phase is interrupted, **Resume
 transfer scan** rescans owners/decks first so copies are not
 double-gifted.
+
+### Card ask/bid v1.4.0 — only relevant settings per mode
+
+⚙ now shows only the settings for the selected mode (mode selector
+always visible; switching it updates the panel immediately, before
+saving): **Ask/Bid** show price, number to add, and Motion;
+**Transfer** shows main nation, puppets, passwords, skip/reset/log,
+and Motion. Hidden fields keep their values, so saving in one mode
+never wipes another mode's settings.

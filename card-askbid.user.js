@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Card Ask/Bid 6271913 S4
 // @namespace    ns-mobile-farm
-// @version      1.3.0
+// @version      1.4.0
 // @description  One-card ask/bid tapper for NationStates card 6271913 season 4 only. Settings for mode (ask/bid/transfer), price and how many to add; transfer mode API-gifts puppet copies to main, then tap-through 10-value puppet bids and main asks; each tap sets the page's own price box and literally clicks its own submit button (ask: 'Submit offer to sell', bid: 'Submit Bid to Buy'). One tap = one submission; count persists across the reload. Shake motion (sensitivity + stop lockout) can trigger one submission; hard lock until previous request returns. Never auto-submits.
 // @match        https://www.nationstates.net/page=deck/card=6271913/season=4*
 // @match        https://www.nationstates.net/*/page=deck/card=6271913/season=4*
@@ -13,7 +13,7 @@
 'use strict';
 
 /* ---- pure helpers (unit-tested in test-queue.js) ---- */
-const CA_VERSION = '1.3.0';
+const CA_VERSION = '1.4.0';
 const CA_CARD = '6271913';
 const CA_SEASON = '4';
 
@@ -81,6 +81,16 @@ function caNormalizeSettings(raw) {
 function caPasswordFor(settings, nation) {
   const s = caNormalizeSettings(settings);
   return s.overrides[caCanonNation(nation)] || s.sharedPassword || '';
+}
+
+/* Which settings sections a mode shows: mode selector always;
+   ask/bid -> price/count; transfer -> main/puppets/password;
+   motion (shake) in every mode. Hidden fields keep their values,
+   so saving in one mode never wipes another mode's settings. */
+function caSettingsSections(mode) {
+  const m = ['bid', 'transfer'].includes(mode) ? mode : 'ask';
+  return { mode: true, askbid: m !== 'transfer',
+    transfer: m === 'transfer', motion: true };
 }
 
 /* Shake motion, same model as NS Mobile Farm: sensitivity is an
@@ -565,7 +575,7 @@ if (typeof module !== 'undefined' && module.exports) {
     caParseOverrides, caPasswordFor, CA_TRANSFER_PRICE, caParseOwners,
     caCountDeckCopies, caParseBank, caParseApiSuccess, caParseApiError,
     caBidsForBank, caShuffle, caBuildBidQueue, caTransferNextAction,
-    caApplyTransferOutcome, caSkipTransferCurrent,
+    caApplyTransferOutcome, caSkipTransferCurrent, caSettingsSections,
   };
 }
 
@@ -680,11 +690,14 @@ if (typeof document !== 'undefined' &&
     '<option value="ask">Ask (sell)</option>' +
     '<option value="bid">Bid (buy)</option>' +
     '<option value="transfer">Transfer</option></select></label><br><br>' +
-    '<label>Price (ask/bid modes)<br><input id="ca-price" type="number" step="0.01" min="0" ' +
+    '<div id="ca-sec-askbid">' +
+    '<label>Price<br><input id="ca-price" type="number" step="0.01" min="0" ' +
     'inputmode="decimal" style="' + inputCss + '"></label><br><br>' +
-    '<label>Number to add (ask/bid modes)<br><input id="ca-count" type="number" step="1" ' +
+    '<label>Number to add<br><input id="ca-count" type="number" step="1" ' +
     'min="0" max="999" inputmode="numeric" style="' + inputCss + '"></label>' +
-    '<h3 style="font-family:Georgia,serif">Transfer</h3>' +
+    '<p>Each tap fills the page\'s own price box and clicks its own ' +
+    'submit button.</p></div>' +
+    '<div id="ca-sec-transfer">' +
     '<label>Main nation<br><input id="ca-main" type="text" style="' + inputCss + '"></label><br><br>' +
     '<label>Puppets (one per line)<br><textarea id="ca-puppets" rows="6" style="' + inputCss + '"></textarea></label><br><br>' +
     '<label>Shared password (this phone only)<br><input id="ca-sharedpw" type="password" style="' + inputCss + '"></label><br><br>' +
@@ -693,18 +706,19 @@ if (typeof document !== 'undefined' &&
     '<button id="ca-transfer-skip" style="width:100%;height:52px;font-size:17px;background:#24365e;color:#f5ecd7;border:1px solid #c9a227;margin-bottom:10px">Skip current transfer bid/ask</button>' +
     '<button id="ca-transfer-reset" style="width:100%;height:52px;font-size:17px;background:#4a2430;color:#f5ecd7;border:1px solid #c9a227;margin-bottom:14px">Cancel / reset transfer</button>' +
     '<div id="ca-transfer-log" style="white-space:pre-wrap;font-size:13px;background:#101c30;padding:10px;margin-bottom:14px"></div>' +
+    '<p>API phase gifts every puppet copy to main with a progress bar ' +
+    '(no taps), then each puppet bid and main ask at 10 is your ' +
+    'tap/shake — log in, bid/ask, never sending the next until the ' +
+    'last returned.</p></div>' +
+    '<div id="ca-sec-motion">' +
+    '<h3 style="font-family:Georgia,serif">Motion</h3>' +
     '<label><input id="ca-shake" type="checkbox"> Shake motion triggers</label><br><br>' +
     '<label>Shake sensitivity (lower = gentler)<br><input id="ca-shakesens" type="number" step="0.5" min="1" max="30" inputmode="decimal" style="' + inputCss + '"></label><br><br>' +
     '<label>Shake lockout / stop time (ms)<br><input id="ca-shakelock" type="number" step="50" min="0" max="2000" inputmode="numeric" style="' + inputCss + '"></label><br><br>' +
-    '<button id="ca-enable-motion" style="width:100%;height:56px;font-size:18px;background:#24365e;color:#f5ecd7;border:2px solid #c9a227;margin-bottom:12px">Enable motion</button>' +
+    '<button id="ca-enable-motion" style="width:100%;height:56px;font-size:18px;background:#24365e;color:#f5ecd7;border:2px solid #c9a227;margin-bottom:12px">Enable motion</button></div>' +
     '<button id="ca-save" style="width:100%;height:64px;font-size:20px;' +
     'background:#1d3a5f;color:#f5ecd7;border:2px solid #c9a227">' +
-    'Save &amp; close</button>' +
-    '<p>Ask/bid: each tap fills the page\'s own price box and clicks ' +
-    'its own submit button. Transfer: API phase gifts every puppet copy ' +
-    'to main with a progress bar (no taps), then each puppet bid and ' +
-    'main ask at 10 is your tap/shake — log in, bid/ask, never sending ' +
-    'the next until the last returned.</p>';
+    'Save &amp; close</button>';
 
   let locked = false, apiRunning = false, cancelApi = false;
   function transferSummary() {
@@ -841,8 +855,19 @@ if (typeof document !== 'undefined' &&
     return controlsStatus();
   }
 
+  function syncPanelSections() {
+    const sec = caSettingsSections(panel.querySelector('#ca-mode').value);
+    panel.querySelector('#ca-sec-askbid').style.display =
+      sec.askbid ? 'block' : 'none';
+    panel.querySelector('#ca-sec-transfer').style.display =
+      sec.transfer ? 'block' : 'none';
+    panel.querySelector('#ca-sec-motion').style.display =
+      sec.motion ? 'block' : 'none';
+  }
+  panel.querySelector('#ca-mode').addEventListener('change', syncPanelSections);
   function fillPanel() {
     panel.querySelector('#ca-mode').value = settings.mode;
+    syncPanelSections();
     panel.querySelector('#ca-price').value =
       settings.price > 0 ? caFormatPrice(settings.price) : '';
     panel.querySelector('#ca-count').value = String(settings.count);
