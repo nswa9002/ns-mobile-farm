@@ -598,8 +598,8 @@ Bank reads were using the wrong API form. Compared against Gold
 Retriever's endpoint, requests now use the NationStates form
 `api.cgi?q=cards+info;nationname=<puppet>`: semicolon separators,
 `nationname=` (not `nation=`), and the `+` shard separator left
-unencoded (URLSearchParams was turning it into `%2B`). The same
-form now applies to deck, owners, and gift commands. If a bank
+unencoded (URLSearchParams was turning it into `%2B`). Deck and owners reads use the same form; gift commands were
+switched too in v1.9.0, which broke them (see v1.11.0). If a bank
 still can't be read, the log shows the response tags, length, and
 any API error.
 
@@ -623,6 +623,20 @@ errors, and the bar/status always shows the error plus the next step
 (retry-safe vs may-have-landed). ⚙ has **Copy diagnostics**
 (version, path, mode/phase, recent errors, transfer log — no
 passwords) for reporting a repeat failure.
+
+
+### Card ask/bid v1.11.0 — gift command fix
+
+Transfer gifting failed with `gift prepare HTTP 400`. The v1.9.0
+endpoint change had also switched gift commands to `nationname=`
+with semicolon encoding, but commands take the farm script's
+working shape: `nation=<puppet>`, `c=giftcard`, `cardid`, `season`,
+`to=<main>`, `mode=prepare`/`execute` (plus `token` on execute),
+URLSearchParams-encoded in both the URL query (after
+`script=`/`userclick=`) and the POST body, with `X-Password` on
+prepare and `X-Pin` on execute. Reads (bank/deck/owners) keep
+`nationname=`. A failed gift now logs the response error/body
+snippet after the HTTP status, so the next failure says why.
 
 
 ## Card market default v1.1.0 — opposite-best box defaults

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Card Ask/Bid 6271913 S4
 // @namespace    ns-mobile-farm
-// @version      1.10.0
+// @version      1.11.0
 // @description  One-card ask/bid tapper for NationStates card 6271913 season 4 only. Settings for mode (ask/bid/transfer), price and how many to add; transfer mode API-gifts puppet copies to main, then tap-through 10-value puppet bids and main asks; each tap sets the page's own price box and literally clicks its own submit button (ask: 'Submit offer to sell', bid: 'Submit Bid to Buy'). One tap = one submission; count persists across the reload. Shake motion (sensitivity + stop lockout) can trigger one ask/bid submission (never start/resume/login in transfer — tap only); hard lock until previous request returns. Never auto-submits.
 // @match        https://www.nationstates.net/page=deck/card=6271913/season=4*
 // @match        https://www.nationstates.net/*/page=deck/card=6271913/season=4*
@@ -13,7 +13,7 @@
 'use strict';
 
 /* ---- pure helpers (unit-tested in test-queue.js) ---- */
-const CA_VERSION = '1.10.0';
+const CA_VERSION = '1.11.0';
 const CA_CARD = '6271913';
 const CA_SEASON = '4';
 
@@ -558,11 +558,11 @@ function caParseBank(xml) {
   const v = Number(raw);
   return Number.isFinite(v) ? v : null;
 }
-/* NS API query form (Gold Retriever / Jeremy's endpoint):
+/* NS API read query form (Gold Retriever / Jeremy's endpoint):
    api.cgi?q=cards+info;nationname=<nation> — semicolon separators,
    '+' in q is the shard separator (must NOT be %2B-encoded, which
-   URLSearchParams does), and the nation param is nationname=,
-   not nation=. */
+   URLSearchParams does), and the read nation param is nationname=.
+   Commands are different: see caApiCommandParams below. */
 function caApiQuery(params) {
   const order = ['q', 'c', 'nationname', 'cardid', 'season', 'to',
     'mode', 'token', 'script'];
@@ -573,6 +573,29 @@ function caApiQuery(params) {
   return keys.map((k) => k + '=' + (k === 'q'
     ? String(params[k]).replace(/[^A-Za-z0-9+]/g, '')
     : encodeURIComponent(String(params[k])))).join(';');
+}
+/* API card commands (giftcard) match the farm script's working
+   mfApiCommandParams shape exactly: nation= (NOT nationname= — that
+   gave gift prepare HTTP 400), c, cardid, season, to, mode, and
+   token on execute. Sent URLSearchParams-encoded in both the URL
+   query (after script=/userclick=) and the POST body, like the
+   farm's mfApiPost. Reads keep nationname= via caApiQuery. */
+function caApiCommandParams(command, nation, cardId, season, extra, mode, token) {
+  const params = { nation: caCanonNation(nation), c: command,
+    cardid: String(cardId), season: String(season) };
+  for (const k of Object.keys(extra || {})) {
+    params[k] = k === 'to' ? caCanonNation(extra[k]) : extra[k];
+  }
+  params.mode = mode;
+  if (mode === 'execute') params.token = token || '';
+  return params;
+}
+function caApiBodySnippet(text) {
+  const err = caParseApiError(text);
+  if (err) return err.slice(0, 200);
+  const clean = caDecodeEntities(String(text || '')
+    .replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim();
+  return clean ? clean.slice(0, 200) : '(empty response body)';
 }
 function caParseApiSuccess(text) {
   const m = String(text || '').match(/<SUCCESS>([^<]*)<\/SUCCESS>/i);
@@ -803,7 +826,8 @@ if (typeof module !== 'undefined' && module.exports) {
     caCanonNation, caParsePuppets,
     caParseOverrides, caPasswordFor, CA_TRANSFER_PRICE, caParseOwners,
     caParseOwnersDetailed, caOwnersUsable, caOwnersCount, caCountDeckCopies, caDeckCountDetailed,
-    caXmlTagNames, caParseBank, caApiQuery, caParseApiSuccess, caParseApiError,
+    caXmlTagNames, caParseBank, caApiQuery, caApiCommandParams,
+    caApiBodySnippet, caParseApiSuccess, caParseApiError,
     caBidsForBank, caBidCapacity, caBankScanDone, caTransferTotalsLine, caShuffle,
     caBuildBidQueue, caTransferNextAction,
     caApplyTransferOutcome, caSkipTransferCurrent, caSettingsSections,
@@ -1398,8 +1422,14 @@ if (typeof document !== 'undefined' &&
     for (let attempt = 0; attempt < 2; attempt++) {
       const wait = Math.max(0, 700 - (Date.now() - lastApiAt));
       if (wait) await sleep(wait);
-      const qs = caApiQuery(Object.assign(
-        { script: caScriptId() }, params));
+      /* Commands (gift) use the farm's mfApiPost shape:
+         ?script=..&userclick=..&<URLSearchParams> + same body.
+         Reads keep the semicolon nationname= form. */
+      const qs = opts.command
+        ? 'script=' + encodeURIComponent(caScriptId()) +
+          '&userclick=' + Date.now() + '&' +
+          new URLSearchParams(params).toString()
+        : caApiQuery(Object.assign({ script: caScriptId() }, params));
       lastApiAt = Date.now();
       const res = await fetch(
         'https://www.nationstates.net/cgi-bin/api.cgi?' + qs, {
@@ -1410,7 +1440,9 @@ if (typeof document !== 'undefined' &&
               ? { 'Content-Type': 'application/x-www-form-urlencoded' } : {},
             opts.headers || {}),
           body: opts.method === 'POST'
-            ? caApiQuery(params) : undefined,
+            ? (opts.command
+              ? new URLSearchParams(params).toString()
+              : caApiQuery(params)) : undefined,
         });
       const text = await res.text();
       if (res.status === 429 && attempt === 0) {
@@ -1439,20 +1471,27 @@ if (typeof document !== 'undefined' &&
   async function apiGiftCopy(nation, main) {
     const password = caPasswordFor(settings, nation);
     if (!password) return { ok: false, message: 'no password for ' + nation };
-    const base = { nationname: nation, c: 'giftcard', cardid: CA_CARD,
-      season: CA_SEASON, to: main };
-    const prep = await apiFetch(Object.assign({}, base, { mode: 'prepare' }),
-      { method: 'POST', headers: { 'X-Password': password } });
+    const prep = await apiFetch(
+      caApiCommandParams('giftcard', nation, CA_CARD, CA_SEASON,
+        { to: main }, 'prepare'),
+      { method: 'POST', command: true,
+        headers: { 'X-Password': password } });
     const token = caParseApiSuccess(prep.text);
     if (prep.status !== 200 || !token || !prep.pin)
-      return { ok: false, stage: 'prepare', mayHaveLanded: false, message: 'gift prepare HTTP ' + prep.status +
-        (caParseApiError(prep.text) ? ': ' + caParseApiError(prep.text) : '') };
+      return { ok: false, stage: 'prepare', mayHaveLanded: false,
+        message: 'gift prepare HTTP ' + prep.status + ': ' +
+          caApiBodySnippet(prep.text) +
+          (prep.status === 200 && !token ? ' (no token in response)'
+            : prep.status === 200 && !prep.pin
+              ? ' (no X-Pin header)' : '') };
     const exec = await apiFetch(
-      Object.assign({}, base, { mode: 'execute', token }),
-      { method: 'POST', headers: { 'X-Pin': prep.pin } });
+      caApiCommandParams('giftcard', nation, CA_CARD, CA_SEASON,
+        { to: main }, 'execute', token),
+      { method: 'POST', command: true, headers: { 'X-Pin': prep.pin } });
     if (exec.status !== 200 || caParseApiSuccess(exec.text) == null)
-      return { ok: false, stage: 'execute', mayHaveLanded: true, message: 'gift execute HTTP ' + exec.status +
-        (caParseApiError(exec.text) ? ': ' + caParseApiError(exec.text) : '') };
+      return { ok: false, stage: 'execute', mayHaveLanded: true,
+        message: 'gift execute HTTP ' + exec.status + ': ' +
+          caApiBodySnippet(exec.text) };
     return { ok: true };
   }
 
