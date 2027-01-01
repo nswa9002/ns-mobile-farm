@@ -24,6 +24,7 @@ swipe up on it.
 |---|---|
 | `index.html` | The tap-through sheet. Single self-contained page. |
 | `ns-mobile-farm.user.js` | Companion userscript for the iOS Safari Userscripts extension. |
+| `card-askbid.user.js` | Standalone one-card ask/bid tapper (card 6271913 S4 only). |
 | `test-queue.js` | Local unit tests (`node test-queue.js`, no network). |
 
 ## Setup
@@ -455,3 +456,22 @@ prefs are ignored. Manual pack-processing card swipe
 an advance trigger. Junk, Keep and Proceed are also removed from
 tap-stats tracking and display (encoding v2; v1 snapshots still
 decode, dropping those three counts).
+
+## v3.47.0 — card ask/bid script; farm excluded there
+
+`card-askbid.user.js` is a separate standalone userscript that matches
+**only** card 6271913 season 4
+(`page=deck/card=6271913/season=4`, including nation/template
+variants). Mobile Farm explicitly does not trigger on that page
+(`@exclude` plus a runtime activation gate).
+
+Install it as its own script in the Userscripts app alongside Mobile
+Farm. On that card page: ⚙ opens settings — mode (**Ask**/**Bid**),
+price, and number to add — persisted on the phone. The big bottom
+button reads e.g. "Add Ask @ 1.20 (3 left)". Each tap submits exactly
+one ask/bid using the page's own form and the `localid` already on
+the page (no fetch first), locks until the response fully returns,
+refreshes the localid from that response so the next tap is ready,
+and counts down to zero. `script=`/`userclick=` are stamped at tap
+time. Nothing ever auto-submits; an unclear result counts against
+the number (no overshoot) and is never auto-retried.

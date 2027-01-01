@@ -1,15 +1,17 @@
 // ==UserScript==
 // @name         NS Mobile Farm
 // @namespace    ns-mobile-farm
-// @version      3.46.0
+// @version      3.47.0
 // @description  Touch companion for the Mobile Farm tap-through sheet: ONE huge fixed right-side button (tap, swipe up, or any swipe/scroll motion anywhere on the page) drives everything in inline mode — Next, log in, answer, open pack, back to queue. Pack opening feels like a power-pack app: burst, cards dealt one at a time, highest value first, auto-flipped face-up as shown (toggleable, rarity glow); KEEP or SELL never locked — values read from the card before flipping — sell at the standing bid price only when bid >= MV (bid below MV never sells — gift rules or skip; manual Sell disabled) — the Sell button itself becomes Confirm — + localid, disabled with no MV/bid. Optional inline-sell mode: big bar two-tap sells and one-tap gifts pack cards by per-rarity thresholds (gift when value is over 1.00 by default, legendaries always gift, gift beats sell; bid below MV never sells), results pass back to queue. Captcha ("Paperwork Inspection") pages lock the big bar until you solve the captcha yourself, then the bar becomes Proceed and clicks the page's own Proceed control — never solved or bypassed for you. Tap stats count every action tap by type per session and overall (sheet panel + diagnostics). The big bar does NOT lock on tap or on page arrival/navigation; it locks only once a request has actually been dispatched (fetch sent, form submit fired, page ajax clicked) and unlocks immediately when that response returns or errors, with a 15s watchdog auto-release if a dispatched request never returns (captcha lock exempt); per-action spent flags prevent double-taps/double submits without a grey lockout. Skip-queue-between-puppets (default on): after a stop finishes the bar goes straight to the next puppet in the chain, Back to queue stays as the small escape; gift is API c=giftcard prepare+execute in one tap, no page form. Only acts on URLs carrying mobilefarm=1. Never auto-clicks a restricted action — every login/answer/open/sell is your gesture (card flips are display-only; auto-flip removes the page's "flipped" class (flipped+ready = back showing; ready alone = face showing) in the DOM, display-only, no clicks or requests).
 // @match        https://www.nationstates.net/*
+// @exclude      https://www.nationstates.net/page=deck/card=6271913/season=4*
+// @exclude      https://www.nationstates.net/*/page=deck/card=6271913/season=4*
 // @grant        GM_getValue
 // @grant        GM_setValue
 // @run-at       document-end
 // ==/UserScript==
 
-/* Error visibility (v3.46.0): capture errors from the first line, so a
+/* Error visibility (v3.47.0): capture errors from the first line, so a
    page that shows a regular pack with no bar still leaves a record.
    Only while a Mobile Farm session is active (sheet link or recent
    active window) — normal browsing is untouched. Global handlers also
@@ -26,6 +28,8 @@
     window.__mfErrCapture = true;
     var active = function () {
       try {
+        if (/card=6271913\b/.test(location.href) &&
+            /season=4\b/.test(location.href)) return false;
         if (/[?&]mobilefarm=/.test(location.search)) return true;
         var at = Number(localStorage.getItem('mf_active_at')) || 0;
         return at > 0 && Date.now() - at <= 2 * 60 * 60 * 1000;
@@ -51,7 +55,7 @@
         var list = [];
         try { list = JSON.parse(localStorage.getItem(key) || '[]'); } catch (e) {}
         if (!Array.isArray(list)) list = [];
-        var rec = { t: Date.now(), v: '3.46.0', src: src,
+        var rec = { t: Date.now(), v: '3.47.0', src: src,
           where: String(where || 'error').slice(0, 40),
           msg: String(msg || 'unknown error').slice(0, 300),
           stack: String(stack || '').split('\n').slice(0, 4).join('\n').slice(0, 500),
@@ -1053,7 +1057,7 @@ function mfDecodeResults(str){
    NationStates origin) and passes a snapshot back in mfTaps on
    return/chain links; the sheet merges snapshots by session id +
    applied counts, so a revisited return URL never double-counts. */
-/* v3.46.0: junk/keep/proceed removed from tap stats */
+/* v3.47.0: junk/keep/proceed removed from tap stats */
 var MF_TAP_ACTIONS=['login','answer','openPack','sellFetch','sellConfirm',
   'gift','nextPuppet','backToQueue'];
 var MF_TAP_LABELS={login:'Log in',answer:'Answer',openPack:'Open pack',
@@ -1367,7 +1371,7 @@ function mfResolveSkipSync(param, paramTs, stored, storedTs) {
 }
 
 
-/* Error records (v3.46.0, pure; unit-tested): trimmed, capped, and a
+/* Error records (v3.47.0, pure; unit-tested): trimmed, capped, and a
    short mfErr encoding so the last error rides the return URL back
    to the sheet (different origin — localStorage can't cross). */
 function mfTrimErrorText(s, max) {
@@ -1450,7 +1454,7 @@ function mfRecentError(list, now, maxAgeMs) {
   return null;
 }
 
-/* Request failure labelling (v3.46.0): Safari surfaces a network
+/* Request failure labelling (v3.47.0): Safari surfaces a network
    failure as TypeError "Load failed" with no context and often no
    stack — the v3.43.0 deck report. Every fetch we dispatch is
    labelled with which request / card / nation it was, so a failure
@@ -1503,6 +1507,15 @@ function mfBuildReturnUrl(ret, item, results, doneChain, taps, errRec) {
    while after the last sheet-generated link, so landing pages without
    params still get the flow buttons (incl. Back to queue). */
 const MF_ACTIVE_WINDOW_MS = 2 * 60 * 60 * 1000;
+/* Card 6271913 season 4 has its own ask/bid userscript
+   (card-askbid.user.js); Mobile Farm must never trigger there. */
+function mfIsAskBidCardPage(href) {
+  const s = String(href || '');
+  const card = s.match(/card=(\d+)/);
+  const season = s.match(/season=(\d+)/);
+  return /page=deck\b/.test(s) && !!card && card[1] === '6271913' &&
+    !!season && season[1] === '4';
+}
 function mfShouldActivate(hasParam, activeAt, now) {
   if (hasParam) return true;
   const t = Number(activeAt) || 0;
@@ -1714,7 +1727,7 @@ function mfTriggerCooldownOk(lastAt, now) {
   return (Number(now) || 0) - (Number(lastAt) || -Infinity)
     >= MF_TRIGGER_COOLDOWN_MS;
 }
-/* Tap gesture (pure helper; trigger removed v3.46.0): short, near-stationary touch on a non-interactive
+/* Tap gesture (pure helper; trigger removed v3.47.0): short, near-stationary touch on a non-interactive
    surface (mfSweepStart exclusions). A sweep is not a tap. */
 function mfTapGesture(start, end) {
   if (!start || !end) return { fire: false, reason: 'no-touch' };
@@ -1870,7 +1883,7 @@ function mfAnyInputEvent(kind, detail) {
    gesture (tap anywhere or a deliberate 48px alternating sweep);
    any-input tiny motion, key, wheel, mouse-move and momentum
    scroll fire ONLY non-restricted navigation states. */
-const MF_VERSION = '3.46.0';
+const MF_VERSION = '3.47.0';
 function mfScriptId(main) {
   const m = mfCanonNationName(main) || 'unknown';
   return 'MobileFarm_' + MF_VERSION.replace(/\./g, '_')
@@ -1887,7 +1900,7 @@ function mfActionClass(label, current) {
   return 'navigation';
 }
 function mfRulesTriggerGate(via, actionClass) {
-  /* v3.46.0: swipe/sweep, tap-anywhere and any-input triggers are
+  /* v3.47.0: swipe/sweep, tap-anywhere and any-input triggers are
      REMOVED. The only inputs are tapping the big button itself
      (direct click, never through this gate) or motion mode: one
      discrete shake (single motion + stop lockout). */
@@ -1970,7 +1983,7 @@ if (typeof module !== 'undefined' && module.exports) {
     MF_RARITIES, MF_JUNK_VALUES, mfCanonRarity, mfDefaultSellCfg,
     mfNormalizeSellCfg, mfEncodeSellCfg, mfDecodeSellCfg,
     mfInlineSellDecision, mfEncodeResults, mfDecodeResults,
-    mfBuildReturnUrl, mfShouldActivate, MF_ACTIVE_WINDOW_MS,
+    mfBuildReturnUrl, mfShouldActivate, mfIsAskBidCardPage, MF_ACTIVE_WINDOW_MS,
     mfWrapStored, mfUnwrapStored, mfPickStored, mfStripSyncParams, mfResolveSellSync, mfResolveAutoFlipSync,
     mfResolveUltraLightSync, mfResolveSweepSync, mfApplyTemplateNone,
     MF_SWEEP_PX, MF_SWEEP_COOLDOWN_MS, mfSweepStep,
@@ -2112,7 +2125,8 @@ function mfClearBootBar() {
   mfShowBootDot(false); /* tiny green dot = script loaded and ran */
 }
 try {
-  if (mfShouldActivate(params.has('mobilefarm'), mfActiveAt, Date.now())) {
+  if (!mfIsAskBidCardPage(location.href) &&
+      mfShouldActivate(params.has('mobilefarm'), mfActiveAt, Date.now())) {
     try { sessionStorage.setItem('mf_active_at', String(Date.now())); } catch (e) {}
     try { localStorage.setItem('mf_active_at', String(Date.now())); } catch (e) {}
     mfShowBootBar('Mobile Farm loading…');
@@ -2203,7 +2217,7 @@ function main() {
   const ultraLight = ultraSync.ultraLight;
   const ultraLightTs = ultraSync.ts;
   savePrefs({ ultraLight, ultraLightTs });
-  /* v3.46.0: swipe/sweep + tap-anywhere triggers REMOVED — tap the
+  /* v3.47.0: swipe/sweep + tap-anywhere triggers REMOVED — tap the
      big button or use motion (shake). Stale params/prefs ignored. */
   const sweep = false, sweepTs = 0;
   const tapAnywhere = false, tapAnywhereTs = 0;
@@ -2218,7 +2232,7 @@ function main() {
     params.get('mfShakeLockTs'), loadPrefs().shakeLockout,
     loadPrefs().shakeLockoutTs);
   const shakeLockout = shakeLockSync.value, shakeLockoutTs = shakeLockSync.ts;
-  const anyInput = false, anyInputTs = 0; /* removed v3.46.0 */
+  const anyInput = false, anyInputTs = 0; /* removed v3.47.0 */
   savePrefs({ tapAnywhere, tapAnywhereTs, shake, shakeTs,
     shakeSens, shakeSensTs, shakeLockout, shakeLockoutTs,
     anyInput, anyInputTs });
@@ -3016,7 +3030,7 @@ function main() {
      native form-submit behavior; a swipe fires `fire` and suppresses the
      click so the form submits exactly once. */
   function attachSwipe(btn, fire, handleClick = true) {
-    /* v3.46.0: tap the big button only — no swipe/sweep on the bar.
+    /* v3.47.0: tap the big button only — no swipe/sweep on the bar.
        handleClick=false (login submit): plain tap keeps native
        form-submit behavior. */
     btn.addEventListener('click', (e) => {
@@ -3567,7 +3581,7 @@ function main() {
           + ' dpr ' + window.devicePixelRatio
           + '\nviewport meta: ' + (meta ? meta.getAttribute('content') : '(missing)');
       } catch (e) { /* diagnostics only */ }
-      const text = 'Mobile Farm v3.46.0\nbranch: ' + mfBranch
+      const text = 'Mobile Farm v3.47.0\nbranch: ' + mfBranch
         + '\nbranch reason: ' + mfBranchReason
         + '\npage: ' + location.pathname
         + '\nitem: ' + (itemId || '(none)')
