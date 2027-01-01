@@ -468,10 +468,17 @@ variants). Mobile Farm explicitly does not trigger on that page
 Install it as its own script in the Userscripts app alongside Mobile
 Farm. On that card page: ⚙ opens settings — mode (**Ask**/**Bid**),
 price, and number to add — persisted on the phone. The big bottom
-button reads e.g. "Add Ask @ 1.20 (3 left)". Each tap submits exactly
-one ask/bid using the page's own form and the `localid` already on
-the page (no fetch first), locks until the response fully returns,
-refreshes the localid from that response so the next tap is ready,
-and counts down to zero. `script=`/`userclick=` are stamped at tap
-time. Nothing ever auto-submits; an unclear result counts against
-the number (no overshoot) and is never auto-retried.
+button reads e.g. "Add Ask @ 1.20 (3 left)". Each tap fills the
+page's own price box (`auction_ask`/`auction_bid`) with the settings
+price and literally clicks the page's own submit button — ask:
+**"Submit offer to sell"**, bid: **"Submit Bid to Buy"** — so the
+submission goes through NationStates' own pathway with its form and
+`localid` untouched. The found box and button are outlined in gold
+and named in the status line; if neither is found, the status line
+lists every input/button label on the page for reporting. A pending
+record is saved before the click, so when the click navigates/reloads
+the count drops exactly once on return (an error page does not
+count; an unclear result counts once, never overshoots, never
+auto-retries). `script=`/`userclick=` are stamped on the form at tap
+time. Nothing ever auto-submits. (Card script v1.1.0; the v1.0.0
+fetch-the-form approach did not place the bid/ask.)

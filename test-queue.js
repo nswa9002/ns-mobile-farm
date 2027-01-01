@@ -2687,7 +2687,51 @@ console.log('test-queue.js: compact settings assertions passed');
   assert.strictEqual(CA.caResponseState('<p>x</p>', 500, 'ask'), 'error');
   /* identification stamped at tap */
   const stamped = CA.caStampIdentified(target, 1234567890);
-  assert(stamped.includes('script=CardAskBid_1_0_0__card_6271913_s4'));
+  assert(stamped.includes('script=CardAskBid_1_1_0__card_6271913_s4'));
   assert(stamped.includes('userclick=1234567890'));
   console.log('test-queue.js: card ask/bid + farm exclusion assertions passed');
+  /* exact page labels Jeremy read: ask "Submit offer to sell",
+     bid "Submit Bid to Buy" — wired literally, boxes paired by form */
+  const pageControls = [
+    { tag: 'INPUT', type: 'hidden', name: 'localid', label: 'lid9', formKey: 0 },
+    { tag: 'INPUT', type: 'text', name: 'auction_ask', className: 'auctionbid', label: '9.99', visible: true, formKey: 0 },
+    { tag: 'INPUT', type: 'submit', name: 'sell_submit', label: 'Submit offer to sell', visible: true, formKey: 0 },
+    { tag: 'INPUT', type: 'hidden', name: 'localid', label: 'lid9', formKey: 1 },
+    { tag: 'INPUT', type: 'text', name: 'auction_bid', className: 'auctionbid', label: '8.88', visible: true, formKey: 1 },
+    { tag: 'BUTTON', type: 'submit', name: '', label: 'Submit Bid to Buy', visible: true, formKey: 1 },
+    { tag: 'BUTTON', type: 'button', name: '', label: 'Cancel', visible: true, formKey: 1 },
+    { tag: 'BUTTON', type: 'button', id: 'ca-primary', label: 'Add Ask @ 1.00 (3 left)', visible: true, formKey: null, ours: true },
+  ];
+  const askPick = CA.caPickPageControls(pageControls, 'ask');
+  assert.strictEqual(askPick.buttonIndex, 2, 'ask button is Submit offer to sell');
+  assert.strictEqual(askPick.inputIndex, 1, 'ask box paired in same form');
+  const bidPick = CA.caPickPageControls(pageControls, 'bid');
+  assert.strictEqual(bidPick.buttonIndex, 5, 'bid button is Submit Bid to Buy');
+  assert.strictEqual(bidPick.inputIndex, 4, 'bid box paired in same form');
+  assert(askPick.buttonLabel.includes('Submit offer to sell'));
+  assert(bidPick.buttonLabel.includes('Submit Bid to Buy'));
+  /* exact label beats a generic same-mode button */
+  assert(CA.caButtonScore(pageControls[5], 'bid') >
+    CA.caButtonScore({ tag: 'BUTTON', type: 'submit', label: 'Buy' }, 'bid'));
+  assert.strictEqual(CA.caButtonScore(pageControls[2], 'bid') < 30, true,
+    'ask button never picked for bid');
+  assert.strictEqual(CA.caButtonScore(pageControls[5], 'ask') < 30, true,
+    'bid button never picked for ask');
+  /* no match -> diagnostics list labels */
+  assert.strictEqual(CA.caPickPageControls(
+    [{ tag: 'BUTTON', type: 'button', label: 'Gift' }], 'bid'), null);
+  assert(CA.caDescribeControls(pageControls).includes('Submit Bid to Buy'));
+  assert(CA.caDescribeControls(pageControls).includes('auction_ask'));
+  assert(!CA.caDescribeControls(pageControls).includes('ca-primary'),
+    'our own controls excluded from diagnostics');
+  /* pending resolution on return */
+  assert.strictEqual(CA.caPendingOutcome('Your bid has been placed', 'bid'), 'placed');
+  assert.strictEqual(CA.caPendingOutcome('Security error', 'ask'), 'error');
+  assert.strictEqual(CA.caPendingOutcome('card page', 'ask'), 'unknown');
+  /* UI wiring present in source */
+  assert(cardSrc.includes('button.click()'), 'clicks page own button literally');
+  assert(cardSrc.includes('ca_pending_6271913_s4'), 'pending persisted across reload');
+  assert(cardSrc.includes('@version      1.1.0'), 'card script version bumped');
+  console.log('test-queue.js: card exact-label wiring assertions passed');
+
 }

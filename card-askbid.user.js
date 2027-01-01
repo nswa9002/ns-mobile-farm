@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Card Ask/Bid 6271913 S4
 // @namespace    ns-mobile-farm
-// @version      1.0.0
-// @description  One-card ask/bid tapper for NationStates card 6271913 season 4 only. Settings for mode (ask/bid), price and how many to add; each tap of the big button submits exactly one ask/bid using the page's own form and the localid already on the page, then refreshes the localid from the response so the next tap is ready. Never auto-submits.
+// @version      1.1.0
+// @description  One-card ask/bid tapper for NationStates card 6271913 season 4 only. Settings for mode (ask/bid), price and how many to add; each tap sets the page's own price box and literally clicks its own submit button (ask: 'Submit offer to sell', bid: 'Submit Bid to Buy'). One tap = one submission; count persists across the reload. Never auto-submits.
 // @match        https://www.nationstates.net/page=deck/card=6271913/season=4*
 // @match        https://www.nationstates.net/*/page=deck/card=6271913/season=4*
 // @grant        GM_getValue
@@ -13,7 +13,7 @@
 'use strict';
 
 /* ---- pure helpers (unit-tested in test-queue.js) ---- */
-const CA_VERSION = '1.0.0';
+const CA_VERSION = '1.1.0';
 const CA_CARD = '6271913';
 const CA_SEASON = '4';
 
@@ -158,12 +158,121 @@ function caButtonLabel(settings, locked) {
     ' (' + s.count + ' left)';
 }
 
+
+/* ---- page-control picking (pure, unit-tested) ----
+   Jeremy's exact page labels: ask = "Submit offer to sell",
+   bid = "Submit Bid to Buy". Those exact labels win outright;
+   looser label/name scoring is only a fallback, and diagnostics
+   list every control label when nothing matches. */
+function caNormalizeLabel(s) {
+  return String(s == null ? '' : s).replace(/\s+/g, ' ').trim().toLowerCase();
+}
+function caControlLabel(d) {
+  if (!d) return '(none)';
+  const tag = String(d.tag || '?').toLowerCase();
+  const bits = [tag];
+  if (d.type) bits.push('type=' + d.type);
+  if (d.name) bits.push('name=' + d.name);
+  if (d.id) bits.push('id=' + d.id);
+  const label = String(d.label || '').replace(/\s+/g, ' ').trim();
+  return bits.join(' ') + (label ? ' "' + label.slice(0, 60) + '"' : '');
+}
+function caDescribeControls(descs, limit) {
+  const list = (descs || []).filter((d) => d && !d.ours)
+    .slice(0, limit || 24).map(caControlLabel);
+  return list.length ? list.join(' · ') : '(no inputs/buttons found)';
+}
+function caInputScore(d, mode) {
+  if (!d || d.ours || d.disabled) return -999;
+  const tag = String(d.tag || '').toLowerCase();
+  const type = String(d.type || 'text').toLowerCase();
+  if (tag !== 'input') return -999;
+  if (!['text', 'number', 'tel', ''].includes(type)) return -999;
+  const name = String(d.name || '').toLowerCase();
+  const cls = String(d.className || '').toLowerCase();
+  const want = mode === 'bid' ? 'auction_bid' : 'auction_ask';
+  const other = mode === 'bid' ? 'auction_ask' : 'auction_bid';
+  if (name === other) return -999;
+  let score = 10;
+  if (name === want) score += 100;
+  if (name.includes(mode)) score += 50;
+  if (name.includes('price') || name.includes('offer')) score += 35;
+  if (cls.includes('auctionbid')) score += 45;
+  if (d.visible === false) score -= 60;
+  return score;
+}
+function caButtonScore(d, mode) {
+  if (!d || d.ours || d.disabled) return -999;
+  const tag = String(d.tag || '').toLowerCase();
+  const type = String(d.type || '').toLowerCase();
+  const isButton = tag === 'button' ||
+    (tag === 'input' && ['submit', 'button', 'image'].includes(type));
+  if (!isButton) return -999;
+  const label = caNormalizeLabel(d.label || d.value || '');
+  if (!label) return -999;
+  if (/cancel|remove|withdraw|gift|junk|delete/.test(label)) return -999;
+  /* Exact labels Jeremy read off the page win outright. */
+  if (mode === 'bid' && label === 'submit bid to buy') return 200;
+  if (mode === 'ask' && label === 'submit offer to sell') return 200;
+  let score = 0;
+  if (mode === 'bid') {
+    if (label.includes('submit') && label.includes('bid')) score += 90;
+    if (label.includes('bid to buy')) score += 90;
+    if (label.includes('place bid')) score += 80;
+    if (/\bbuy\b/.test(label)) score += 30;
+    if (label.includes('sell') || label.includes('offer')) score -= 80;
+  } else {
+    if (label.includes('submit') && label.includes('offer')) score += 90;
+    if (label.includes('offer to sell')) score += 90;
+    if (label.includes('submit') && label.includes('ask')) score += 85;
+    if (label.includes('place ask')) score += 80;
+    if (/\bsell\b/.test(label)) score += 30;
+    if (label.includes('bid') || label.includes('buy')) score -= 80;
+  }
+  if (d.visible === false) score -= 60;
+  return score;
+}
+/* Pick the price box + submit button for the mode. Same-form pairs
+   get a bonus so the bid box pairs with the bid button even when
+   both forms are on the page. Returns indexes into descs. */
+function caPickPageControls(descs, mode) {
+  const list = descs || [];
+  let best = null;
+  list.forEach((btn, bi) => {
+    const bs = caButtonScore(btn, mode);
+    if (bs < 30) return;
+    list.forEach((inp, ii) => {
+      const is = caInputScore(inp, mode);
+      if (is < 10) return;
+      let total = bs + is;
+      if (btn.formKey != null && inp.formKey != null &&
+          btn.formKey === inp.formKey) total += 40;
+      if (!best || total > best.total)
+        best = { inputIndex: ii, buttonIndex: bi, total,
+          inputLabel: caControlLabel(inp),
+          buttonLabel: caControlLabel(btn) };
+    });
+  });
+  return best;
+}
+/* Pending-submit resolution on return/reload: an error page does
+   not count; success or unclear counts once (never overshoot). */
+function caPendingOutcome(pageText, mode) {
+  const s = String(pageText || '');
+  if (/security error|invalid localid|insufficient|not enough|an error occurred|could not (?:sell|buy|complete)|invalid (?:price|bid|ask|offer)|please enter/i.test(s))
+    return 'error';
+  if (/bid (?:has been |is )?(?:placed|listed)|ask (?:has been |is )?(?:placed|listed)|offer (?:has been |is )?(?:placed|listed)|listed for sale|matched|you (?:have )?bought|sold your card/i.test(s))
+    return 'placed';
+  return 'unknown';
+}
+
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     CA_VERSION, CA_CARD, CA_SEASON, caIsTargetCard, caFormatPrice,
     caNormalizeSettings, caExtractLocalId, caExtractForm,
     caAssembleFields, caResponseState, caScriptId, caStampIdentified,
-    caButtonLabel,
+    caButtonLabel, caNormalizeLabel, caControlLabel, caDescribeControls,
+    caInputScore, caButtonScore, caPickPageControls, caPendingOutcome,
   };
 }
 
@@ -171,35 +280,51 @@ if (typeof module !== 'undefined' && module.exports) {
 if (typeof document !== 'undefined' &&
     typeof location !== 'undefined' && caIsTargetCard(location.href)) {
   const LS_KEY = 'ca_settings_6271913_s4';
+  const PENDING_KEY = 'ca_pending_6271913_s4';
   let settings = caNormalizeSettings(null);
-  try {
-    const raw = (typeof GM_getValue === 'function' &&
-      GM_getValue(LS_KEY, null)) || localStorage.getItem(LS_KEY);
-    if (raw) settings = caNormalizeSettings(JSON.parse(raw));
-  } catch (e) { /* defaults */ }
-  function save() {
-    try { localStorage.setItem(LS_KEY, JSON.stringify(settings)); } catch (e) {}
+  function readStored(key) {
     try {
-      if (typeof GM_setValue === 'function')
-        GM_setValue(LS_KEY, JSON.stringify(settings));
+      const raw = (typeof GM_getValue === 'function' &&
+        GM_getValue(key, null)) || localStorage.getItem(key);
+      return raw ? JSON.parse(raw) : null;
+    } catch (e) { return null; }
+  }
+  function writeStored(key, value) {
+    const raw = value == null ? null : JSON.stringify(value);
+    try {
+      if (raw == null) localStorage.removeItem(key);
+      else localStorage.setItem(key, raw);
+    } catch (e) {}
+    try {
+      if (typeof GM_setValue === 'function') GM_setValue(key, raw);
     } catch (e) {}
   }
+  const storedSettings = readStored(LS_KEY);
+  if (storedSettings) settings = caNormalizeSettings(storedSettings);
+  function save() { writeStored(LS_KEY, settings); }
 
-  /* Forms + localid already on the page: one tap submits, no fetch
-     first. After each response the localid/forms refresh from the
-     returned HTML so the next tap is ready immediately. */
-  let forms = { ask: null, bid: null };
-  let localid = null;
-  function harvestFromHtml(html) {
-    const ask = caExtractForm(html, 'ask');
-    const bid = caExtractForm(html, 'bid');
-    if (ask) forms.ask = ask;
-    if (bid) forms.bid = bid;
-    const lid = (forms[settings.mode] && forms[settings.mode].localid) ||
-      caExtractLocalId(html);
-    if (lid) localid = lid;
+  /* Pending submit: set right before clicking the page's own
+     button, resolved on the return/reload so the count drops
+     exactly once even though the click navigates away. */
+  let pending = readStored(PENDING_KEY);
+  let returnMsg = null;
+  if (pending && pending.mode) {
+    const outcome = caPendingOutcome(
+      document.body ? document.body.innerText : '', pending.mode);
+    if (outcome === 'error') {
+      returnMsg = 'Last ' + pending.mode + ' was rejected by the page ' +
+        '(error shown) — count unchanged.';
+    } else {
+      settings.count = Math.max(0, settings.count - 1);
+      save();
+      returnMsg = (outcome === 'placed' ? 'Placed' : 'Submitted') +
+        ' one ' + pending.mode + ' @ ' +
+        caFormatPrice(pending.price) + ' — counted. ' +
+        settings.count + ' left.';
+    }
+    pending = null;
+    writeStored(PENDING_KEY, null);
   }
-  harvestFromHtml(document.documentElement.outerHTML);
 
   const bar = document.createElement('button');
   bar.id = 'ca-primary';
@@ -210,14 +335,16 @@ if (typeof document !== 'undefined' &&
   const status = document.createElement('div');
   status.style.cssText = 'position:fixed;left:0;right:0;' +
     'bottom:calc(120px + env(safe-area-inset-bottom));z-index:99999;' +
-    'background:rgba(10,18,32,.92);color:#f5ecd7;padding:8px 12px;' +
-    'font:15px sans-serif;text-align:center';
+    'background:rgba(10,18,32,.94);color:#f5ecd7;padding:8px 12px;' +
+    'font:14px sans-serif;text-align:center;max-height:32vh;overflow:auto';
   const gear = document.createElement('button');
+  gear.id = 'ca-gear';
   gear.textContent = '⚙';
   gear.style.cssText = 'position:fixed;top:calc(10px + env(safe-area-inset-top));' +
     'right:10px;z-index:100000;width:56px;height:56px;border-radius:50%;' +
     'background:#1d3a5f;color:#f5ecd7;border:2px solid #c9a227;font-size:26px';
   const panel = document.createElement('div');
+  panel.id = 'ca-panel';
   panel.style.cssText = 'position:fixed;inset:0;z-index:100001;display:none;' +
     'background:#0a1220;color:#f5ecd7;padding:70px 20px 20px;' +
     'font:17px sans-serif;overflow:auto';
@@ -234,9 +361,10 @@ if (typeof document !== 'undefined' &&
     '<button id="ca-save" style="width:100%;height:64px;font-size:20px;' +
     'background:#1d3a5f;color:#f5ecd7;border:2px solid #c9a227">' +
     'Save &amp; close</button>' +
-    '<p>Each tap of the big button adds exactly one ask/bid at this ' +
-    'price, using the localid already on the page. Nothing submits ' +
-    'on its own.</p>';
+    '<p>Each tap of the big button fills the page\'s own price box ' +
+    'and clicks its own submit button — ask: "Submit offer to ' +
+    'sell", bid: "Submit Bid to Buy". One tap = one submission. ' +
+    'Nothing submits on its own.</p>';
 
   let locked = false;
   function render(msg) {
@@ -245,13 +373,54 @@ if (typeof document !== 'undefined' &&
     bar.style.opacity = bar.disabled ? '0.55' : '1';
     if (msg != null) status.textContent = msg;
   }
-  function formStatus() {
-    const f = forms[settings.mode];
-    if (!f) return 'No ' + settings.mode + ' form found on this page — ' +
-      'are you logged in as a nation that can ' +
-      (settings.mode === 'bid' ? 'bid?' : 'ask (owns the card)?');
-    if (!localid) return 'No localid on this page — reload the card page.';
-    return 'Ready: localid on page, one tap = one ' + settings.mode + '.';
+
+  /* Gather the page's controls (never ours) as descriptors. */
+  function collectControls() {
+    const forms = Array.from(document.querySelectorAll('form'));
+    const els = Array.from(document.querySelectorAll('input,button'));
+    const descs = els.map((el) => {
+      const form = el.closest ? el.closest('form') : null;
+      const rect = el.getBoundingClientRect
+        ? el.getBoundingClientRect() : { width: 0, height: 0 };
+      return {
+        tag: el.tagName, type: el.type || '', name: el.name || '',
+        id: el.id || '', className: String(el.className || ''),
+        label: (el.tagName === 'BUTTON'
+          ? (el.textContent || '') : (el.value || '')).trim(),
+        value: el.value || '', disabled: !!el.disabled,
+        visible: rect.width > 0 && rect.height > 0,
+        formKey: form ? forms.indexOf(form) : null,
+        ours: !!(el.closest && el.closest('#ca-panel')) ||
+          el.id === 'ca-primary' || el.id === 'ca-gear',
+      };
+    });
+    return { els, descs };
+  }
+  function findControls() {
+    const { els, descs } = collectControls();
+    const pick = caPickPageControls(descs, settings.mode);
+    if (!pick) return { pick: null, descs };
+    const input = els[pick.inputIndex];
+    const button = els[pick.buttonIndex];
+    [input, button].forEach((el) => {
+      try { el.style.outline = '3px solid #c9a227'; } catch (e) {}
+    });
+    const form = button.closest ? button.closest('form') : null;
+    const lidEl = form
+      ? form.querySelector('input[name="localid"]') : null;
+    return { pick, descs, input, button, form,
+      hasLocalId: !!(lidEl && lidEl.value) };
+  }
+  function controlsStatus(found) {
+    const f = found || findControls();
+    if (!f.pick) {
+      return 'No ' + settings.mode + ' box/button found. Page ' +
+        'controls: ' + caDescribeControls(f.descs);
+    }
+    return 'Wired: box ' + f.pick.inputLabel + ' + button ' +
+      f.pick.buttonLabel + (f.hasLocalId
+        ? ' · localid on page' : ' · NO localid in that form') +
+      '. One tap = one ' + settings.mode + '.';
   }
 
   gear.addEventListener('click', () => {
@@ -268,69 +437,104 @@ if (typeof document !== 'undefined' &&
       count: panel.querySelector('#ca-count').value,
     });
     save();
+    pending = null;              /* user reset the count: clear pending */
+    writeStored(PENDING_KEY, null);
     panel.style.display = 'none';
-    render(formStatus());
+    render(controlsStatus());
   });
 
-  /* Simultaneity: page's own auction submits disabled in flight. */
-  function setPageControls(disabled) {
+  /* Simultaneity: other page submits disabled while ours is in
+     flight; the target button stays enabled for its own click. */
+  function setOtherSubmits(disabled, except) {
     document.querySelectorAll(
-      'input[name="auction_ask"],input[name="auction_bid"]')
-      .forEach((el) => {
-        const form = el.closest('form');
-        if (!form) return;
-        form.querySelectorAll('input[type="submit"],button[type="submit"]')
-          .forEach((b) => { b.disabled = disabled; });
+      'input[type="submit"],button[type="submit"],button:not([type])')
+      .forEach((b) => {
+        if (b === except || b.id === 'ca-primary' || b.id === 'ca-gear' ||
+            (b.closest && b.closest('#ca-panel'))) return;
+        b.disabled = disabled;
       });
   }
+  function setInputValue(input, value) {
+    try {
+      const proto = Object.getPrototypeOf(input);
+      const desc = Object.getOwnPropertyDescriptor(proto, 'value');
+      if (desc && desc.set) desc.set.call(input, value);
+      else input.value = value;
+    } catch (e) { input.value = value; }
+    ['input', 'change', 'keyup'].forEach((type) => {
+      try {
+        input.dispatchEvent(new Event(type, { bubbles: true }));
+      } catch (e) {}
+    });
+  }
 
-  bar.addEventListener('click', async () => {
+  bar.addEventListener('click', () => {
     if (locked || panel.style.display !== 'none') return;
     settings = caNormalizeSettings(settings);
     if (settings.price <= 0 || settings.count <= 0) { render(); return; }
-    const form = forms[settings.mode];
-    if (!form || !localid) { render(formStatus()); return; }
-    locked = true;               /* lock until response fully back */
-    setPageControls(true);
-    render('Adding ' + settings.mode + ' @ ' +
-      caFormatPrice(settings.price) + '…');
-    try {
-      const action = caStampIdentified(
-        new URL(form.action || location.href, location.href).href);
-      const fields = caAssembleFields(form, settings.mode,
-        settings.price, localid);
-      const res = await fetch(action, {
-        method: form.method || 'POST',
-        credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: new URLSearchParams(fields).toString(),
-      });
-      const text = await res.text();   /* fully back before unlock */
-      harvestFromHtml(text);           /* fresh localid for next tap */
-      const state = caResponseState(text, res.status, settings.mode);
-      if (state === 'placed' || state === 'matched') {
-        settings.count = Math.max(0, settings.count - 1);
-        save();
-        render((state === 'matched' ? 'Matched' : 'Placed') + ' ' +
-          settings.mode + ' @ ' + caFormatPrice(settings.price) + '. ' +
-          (settings.count > 0 ? formStatus() : 'All done.'));
-      } else if (state === 'unknown') {
-        settings.count = Math.max(0, settings.count - 1);
-        save();
-        render('Submitted but result unclear — counted it so we do ' +
-          'not overshoot; verify on the page before adding more.');
-      } else {
-        render('Rejected (stale localid / security / insufficient). ' +
-          'Nothing auto-retried — ' + formStatus());
-      }
-    } catch (e) {
-      render('Submit failed (' + (e && e.message || e) + ') — it may ' +
-        'have landed; verify before retrying. Nothing auto-retried.');
-    } finally {
-      locked = false;
-      setPageControls(false);
-      render();
+    if (pending) {
+      render('A submit is already pending — reload the page or ' +
+        'reset the count in ⚙ before adding more.');
+      return;
     }
+    const found = findControls();
+    if (!found.pick) { render(controlsStatus(found)); return; }
+    const { input, button, form } = found;
+    locked = true;
+    setOtherSubmits(true, button);
+    render('Filling ' + found.pick.inputLabel + ' @ ' +
+      caFormatPrice(settings.price) + ', clicking ' +
+      found.pick.buttonLabel + '…');
+
+    /* Identification stamped at tap time on the page's own form. */
+    if (form) {
+      try {
+        form.action = caStampIdentified(
+          new URL(form.action || location.href, location.href).href);
+      } catch (e) {}
+    }
+    /* Persist pending BEFORE the click: the click navigates, and
+       the count must drop exactly once on return. */
+    pending = { mode: settings.mode, price: settings.price,
+      at: Date.now() };
+    writeStored(PENDING_KEY, pending);
+    const beforeText = document.body ? document.body.innerText : '';
+
+    setInputValue(input, caFormatPrice(settings.price));
+    button.click();            /* literally the page's own button */
+
+    /* If the click navigates, the pending record resolves on the
+       next load. If it stays in-page (ajax/validation), watch for
+       a fresh success/error message; silence after the watchdog
+       counts as unclear (counts once, never overshoots). */
+    let waited = 0;
+    const timer = setInterval(() => {
+      waited += 500;
+      const text = document.body ? document.body.innerText : '';
+      const fresh = text !== beforeText;
+      const outcome = fresh ? caPendingOutcome(text, settings.mode) : null;
+      const settled = outcome === 'error' || outcome === 'placed';
+      if (!settled && waited < 20000) return;
+      clearInterval(timer);
+      if (outcome === 'error') {
+        pending = null;
+        writeStored(PENDING_KEY, null);
+        render('Page rejected it (error shown) — count unchanged. ' +
+          controlsStatus());
+      } else {
+        settings.count = Math.max(0, settings.count - 1);
+        save();
+        pending = null;
+        writeStored(PENDING_KEY, null);
+        render((outcome === 'placed' ? 'Placed' : 'Submitted') +
+          ' one ' + settings.mode + ' @ ' +
+          caFormatPrice(settings.price) + ' — counted. ' +
+          settings.count + ' left.');
+      }
+      locked = false;
+      setOtherSubmits(false, button);
+      render();
+    }, 500);
   });
 
   document.body.appendChild(status);
@@ -338,5 +542,6 @@ if (typeof document !== 'undefined' &&
   document.body.appendChild(gear);
   document.body.appendChild(panel);
   document.body.style.paddingBottom = '190px';
-  render(formStatus());
+  render(returnMsg ? returnMsg + ' ' + controlsStatus()
+    : controlsStatus());
 }
