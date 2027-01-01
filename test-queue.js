@@ -2689,7 +2689,7 @@ console.log('test-queue.js: compact settings assertions passed');
   assert.strictEqual(CA.caResponseState('<p>x</p>', 500, 'ask'), 'error');
   /* identification stamped at tap */
   const stamped = CA.caStampIdentified(target, 1234567890);
-  assert(stamped.includes('script=CardAskBid_1_12_0__by_unknown__usedBy_unknown__card_6271913_s4'));
+  assert(stamped.includes('script=CardAskBid_1_13_0__by_unknown__usedBy_unknown__card_6271913_s4'));
   assert(stamped.includes('userclick=1234567890'));
   console.log('test-queue.js: card ask/bid + farm exclusion assertions passed');
   /* exact page labels Jeremy read: ask "Submit offer to sell",
@@ -2733,7 +2733,7 @@ console.log('test-queue.js: compact settings assertions passed');
   /* UI wiring present in source */
   assert(cardSrc.includes('button.click()'), 'clicks page own button literally');
   assert(cardSrc.includes('ca_pending_6271913_s4'), 'pending persisted across reload');
-  assert(cardSrc.includes('@version      1.12.0'), 'card script version bumped');
+  assert(cardSrc.includes('@version      1.13.0'), 'card script version bumped');
   console.log('test-queue.js: card exact-label wiring assertions passed');
 
 }
@@ -2778,7 +2778,7 @@ console.log('test-queue.js: compact settings assertions passed');
   assert(src.includes("primaryAction('shake')"), 'shake submits');
   assert(src.includes('ca-motion-overlay'), 'motion overlay');
   assert(src.includes('id="ca-shakesens"') || src.includes('ca-shakesens'), 'sens setting');
-  assert(src.includes('@version      1.12.0'), 'version bumped');
+  assert(src.includes('@version      1.13.0'), 'version bumped');
   console.log('test-queue.js: card shake + hard-lock assertions passed');
 }
 
@@ -2905,7 +2905,7 @@ console.log('test-queue.js: compact settings assertions passed');
       "panel.querySelector('#ca-price').value",
       "panel.querySelector('#ca-puppets').value",
       "panel.querySelector('#ca-shakesens').value",
-      '@version      1.12.0'])
+      '@version      1.13.0'])
     assert(src.includes(frag), 'per-mode settings wiring: ' + frag);
   assert(!src.includes('Price (ask/bid modes)'), 'no mode suffix needed');
   console.log('test-queue.js: card per-mode settings assertions passed');
@@ -2998,7 +2998,7 @@ console.log('test-queue.js: compact settings assertions passed');
   for (const frag of ["fetchOwners('before')", "fetchOwners('after')",
       'already has ', '(owners endpoint)', 'now has ',
       'owners endpoint missing/zero', 'owners recount missing/zero',
-      '@version      1.12.0'])
+      '@version      1.13.0'])
     assert(src.includes(frag), 'v1.7 wiring: ' + frag);
   assert(!src.includes('copy sources differ'),
     'deck no longer overrides owners puppet counts');
@@ -3026,7 +3026,7 @@ console.log('test-queue.js: compact settings assertions passed');
   for (const frag of ['ca-progress-totals', 'caTransferTotalsLine(transfer.totals',
       'bank source: NationStates API q=cards+info per puppet',
       'reading the <BANK> value', 'setTotals({ bidsQueued: queued',
-      '@version      1.12.0'])
+      '@version      1.13.0'])
     assert(src.includes(frag), 'v1.8 wiring: ' + frag);
   console.log('test-queue.js: card running-totals assertions passed');
 }
@@ -3065,7 +3065,7 @@ console.log('test-queue.js: compact settings assertions passed');
   const entry = CA.caErrorEntry('bank read x', new Error('net'),
     { path: '/page=deck', mode: 'transfer', phase: 'api' });
   assert.strictEqual(entry.context, 'bank read x');
-  assert.strictEqual(entry.version, '1.12.0');
+  assert.strictEqual(entry.version, '1.13.0');
   assert.strictEqual(CA.caAppendErrorLog([1,2], 3, 2).join(','), '2,3');
   assert(CA.caRetryAdvice('owners read', false).includes('safe to tap Resume'));
   assert(CA.caRetryAdvice('gift execute', true).includes('may have landed'));
@@ -3079,7 +3079,7 @@ console.log('test-queue.js: compact settings assertions passed');
   assert.strictEqual(CA.caNormalizeTransferState('junk'), null);
   const diag = CA.caDiagnosticsText({ path: '/p', mode: 'transfer',
     phase: 'api-error', errors: [entry], transferLog: ['gifted 1'] });
-  assert(diag.includes('version: 1.12.0') && diag.includes('bank read x'));
+  assert(diag.includes('version: 1.13.0') && diag.includes('bank read x'));
   assert(!diag.toLowerCase().includes('password'), 'no credentials in diag');
   for (const frag of ["window.addEventListener('error'",
       "window.addEventListener('unhandledrejection'",
@@ -3088,7 +3088,7 @@ console.log('test-queue.js: compact settings assertions passed');
       'Copy diagnostics', 'caNormalizeTransferState(readStored',
       'continuing with next puppet', 'may have landed; not auto-retried',
       'owners read failed', 'state preserved',
-      "runTransferApi().catch", '@version      1.12.0'])
+      "runTransferApi().catch", '@version      1.13.0'])
     assert(src.includes(frag), 'v1.10 wiring: ' + frag);
   console.log('test-queue.js: card error-handling assertions passed');
 }
@@ -3227,7 +3227,7 @@ console.log('test-queue.js: compact settings assertions passed');
       'new URLSearchParams(params).toString()',
       'caApiFullError(prep.text)', 'caApiFullError(exec.text)',
       "nationname: nation, q: 'cards+info'",
-      '@version      1.12.0'])
+      '@version      1.13.0'])
     assert(src.includes(frag), 'v1.11 wiring: ' + frag);
   assert(!src.includes("nationname: nation, c: 'giftcard'"),
     'gift command no longer uses nationname=');
@@ -3243,7 +3243,7 @@ console.log('test-queue.js: compact settings assertions passed');
      commands omit the logged-in session cookie, settings inputs
      cannot autocapitalize a password, preflight + full error. */
   assert.strictEqual(CA.caScriptId('9005'),
-    'CardAskBid_1_12_0__by_9005__usedBy_9005__card_6271913_s4' +
+    'CardAskBid_1_13_0__by_9005__usedBy_9005__card_6271913_s4' +
     '__contact_github.com/nswa9002/ns-mobile-farm');
   assert(CA.caScriptId().includes('__by_unknown__usedBy_unknown__'));
   /* numeric-nation overrides, both separators, = inside password */
@@ -3280,9 +3280,9 @@ console.log('test-queue.js: compact settings assertions passed');
   for (const frag of ["credentials: opts.command ? 'omit' : 'same-origin'",
       'caScriptId(settings.mainNation)',
       'caGiftPreflightLine(nation, main, password,',
-      'caPasswordSource(settings, nation), loggedNation())',
+      'caPasswordSource(settings, nation), loggedNation(),',
       'autocapitalize="none" autocorrect="off"',
-      '@version      1.12.0'])
+      '@version      1.13.0'])
     assert(src.includes(frag), 'v1.12 wiring: ' + frag);
   assert.strictEqual((src.match(/autocapitalize="none"/g) || []).length, 4,
     'main/puppets/shared/overrides all autocapitalize-none');
@@ -3301,4 +3301,80 @@ console.log('test-queue.js: compact settings assertions passed');
   for (const frag of ['caApiBodyDiag(prep.text)', 'caApiBodyDiag(exec.text)'])
     assert(src.includes(frag), 'body diag wiring: ' + frag);
   console.log('test-queue.js: gift body-diag assertions passed');
+}
+
+{
+  /* ---- v1.13.0: per-puppet X-Pin reuse for gifting ---- */
+  const CA = require('./card-askbid.user.js');
+  const fs = require('fs'), path = require('path');
+  const src = fs.readFileSync(path.join(__dirname, 'card-askbid.user.js'), 'utf8');
+  const cache = CA.caCreatePinCache();
+  /* first gift from a puppet: password prepare */
+  assert.deepStrictEqual(CA.caGiftAuth(cache, '90042', 'pw'),
+    { method: 'password', headers: { 'X-Password': 'pw' } },
+    'first gift per puppet uses X-Password');
+  /* prepare returns X-Pin -> cached; every later request for that
+     puppet (prepare and execute) uses the pin, no password resent */
+  assert.strictEqual(CA.caPinCacheSet(cache, '90042', 'pin-a1'), true);
+  const second = CA.caGiftAuth(cache, '90042', 'pw');
+  assert.strictEqual(second.method, 'pin');
+  assert.deepStrictEqual(second.headers, { 'X-Pin': 'pin-a1' });
+  assert(!('X-Password' in second.headers),
+    'password not resent once a pin is cached');
+  assert.strictEqual(CA.caPinCacheGet(cache, ' 90042 '), 'pin-a1',
+    'pin cache keyed by canonical nation');
+  /* a different puppet still starts on password */
+  assert.strictEqual(CA.caGiftAuth(cache, '90036', 'pw').method,
+    'password', 'pin cache is per puppet');
+  /* pin rotation: a fresher X-Pin replaces the cached one */
+  CA.caPinCacheSet(cache, '90042', 'pin-a2');
+  assert.deepStrictEqual(CA.caGiftAuth(cache, '90042', 'pw').headers,
+    { 'X-Pin': 'pin-a2' });
+  /* empty pin never stored; no password + no pin = no auth */
+  assert.strictEqual(CA.caPinCacheSet(cache, '90036', ''), false);
+  assert.deepStrictEqual(CA.caGiftAuth(cache, '90036', ''),
+    { method: 'none', headers: {} });
+  /* cached pin alone is enough auth (password only needed first) */
+  assert.strictEqual(CA.caGiftAuth(cache, '90042', '').method, 'pin');
+  /* auth-failure detection drives the one password refresh */
+  assert.strictEqual(CA.caIsAuthFailure(401, ''), true);
+  assert.strictEqual(CA.caIsAuthFailure(403, ''), true);
+  assert.strictEqual(
+    CA.caIsAuthFailure(400, '<ERROR>Invalid PIN</ERROR>'), true);
+  assert.strictEqual(
+    CA.caIsAuthFailure(400, '<ERROR>Bad password</ERROR>'), true);
+  assert.strictEqual(CA.caIsAuthFailure(400, ''), false,
+    'bare 400 is not proof the pin is stale');
+  assert.strictEqual(CA.caIsAuthFailure(400,
+    '<ERROR>Insufficient funds</ERROR>'), false);
+  /* refresh: clearing the pin puts the puppet back on password */
+  assert.strictEqual(CA.caPinCacheClear(cache, '90042'), true);
+  assert.strictEqual(CA.caPinCacheClear(cache, '90042'), false);
+  assert.strictEqual(CA.caGiftAuth(cache, '90042', 'pw').method,
+    'password', 'after clear, next gift re-auths with password');
+  /* preflight logs auth method, never password or pin values */
+  const prePin = CA.caGiftPreflightLine('90042', '9005', 'secret',
+    'shared', '9005', 'pin');
+  assert(prePin.includes('auth=pin (cached X-Pin, password not sent)'));
+  assert(!prePin.includes('secret') && !prePin.includes('pin-a'),
+    'preflight never leaks password or pin');
+  assert(CA.caGiftPreflightLine('90042', '9005', 'secret', 'shared',
+    '9005', 'password').includes('auth=password (X-Password)'));
+  /* wiring: in-memory cache, pin capture, one refresh, pin execute */
+  for (const frag of ['const giftPinCache = caCreatePinCache();',
+      'let auth = caGiftAuth(giftPinCache, nation, password);',
+      'auth.method));',
+      'caPinCacheSet(giftPinCache, nation, prep.pin)',
+      'caPinCacheSet(giftPinCache, nation, exec.pin)',
+      'const execPin = prep.pin || caPinCacheGet(giftPinCache, nation);',
+      "headers: { 'X-Pin': execPin }",
+      'refreshing once with password',
+      "tLog('gift auth ' + nation + ': prepare=' + auth.method +",
+      '@version      1.13.0'])
+    assert(src.includes(frag), 'v1.13 pin-reuse wiring: ' + frag);
+  assert(!/localStorage[^\n]*[Pp]in/.test(src) &&
+    !/writeStored\([^\n]*pin/i.test(src) &&
+    !/GM_setValue\([^\n]*pin/i.test(src),
+    'pin cache is memory-only, never persisted');
+  console.log('test-queue.js: card gift X-Pin reuse assertions passed');
 }

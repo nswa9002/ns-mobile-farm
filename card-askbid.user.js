@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Card Ask/Bid 6271913 S4
 // @namespace    ns-mobile-farm
-// @version      1.12.0
+// @version      1.13.0
 // @description  One-card ask/bid tapper for NationStates card 6271913 season 4 only. Settings for mode (ask/bid/transfer), price and how many to add; transfer mode API-gifts puppet copies to main, then tap-through 10-value puppet bids and main asks; each tap sets the page's own price box and literally clicks its own submit button (ask: 'Submit offer to sell', bid: 'Submit Bid to Buy'). One tap = one submission; count persists across the reload. Shake motion (sensitivity + stop lockout) can trigger one ask/bid submission (never start/resume/login in transfer — tap only); hard lock until previous request returns. Never auto-submits.
 // @match        https://www.nationstates.net/page=deck/card=6271913/season=4*
 // @match        https://www.nationstates.net/*/page=deck/card=6271913/season=4*
@@ -13,7 +13,7 @@
 'use strict';
 
 /* ---- pure helpers (unit-tested in test-queue.js) ---- */
-const CA_VERSION = '1.12.0';
+const CA_VERSION = '1.13.0';
 const CA_CARD = '6271913';
 const CA_SEASON = '4';
 
@@ -621,22 +621,74 @@ function caPasswordSource(settings, nation) {
   if (s.sharedPassword) return 'shared';
   return 'none';
 }
+/* Per-puppet X-Pin cache (Jeremy, v1.13.0): the first gift
+   prepare for a puppet authenticates with X-Password and the
+   API returns an X-Pin; every later request for that puppet —
+   prepare and execute alike — uses X-Pin instead of resending
+   the password. In memory only: never persisted to storage,
+   transfer state, or diagnostics, so a page reload starts each
+   puppet back on password auth. */
+function caCreatePinCache() { return {}; }
+function caPinCacheGet(cache, nation) {
+  if (!cache || typeof cache !== 'object') return '';
+  return cache[caCanonNation(nation)] || '';
+}
+function caPinCacheSet(cache, nation, pin) {
+  const n = caCanonNation(nation);
+  const p = String(pin || '');
+  if (!cache || typeof cache !== 'object' || !n || !p) return false;
+  cache[n] = p;
+  return true;
+}
+function caPinCacheClear(cache, nation) {
+  if (!cache || typeof cache !== 'object') return false;
+  const n = caCanonNation(nation);
+  if (!Object.prototype.hasOwnProperty.call(cache, n)) return false;
+  delete cache[n];
+  return true;
+}
+/* Auth for the next gift request to a puppet: cached X-Pin wins,
+   else X-Password, else none. Method name is safe to log; the
+   header values are not. */
+function caGiftAuth(cache, nation, password) {
+  const pin = caPinCacheGet(cache, nation);
+  if (pin) return { method: 'pin', headers: { 'X-Pin': pin } };
+  if (password)
+    return { method: 'password',
+      headers: { 'X-Password': String(password) } };
+  return { method: 'none', headers: {} };
+}
+/* Did the API reject our auth (vs the gift itself)? Only then is
+   a stale cached pin worth refreshing with the password. A bare
+   HTTP 400 with no auth wording is not proof the pin is bad. */
+function caIsAuthFailure(status, text) {
+  if (status === 401 || status === 403) return true;
+  const err = caParseApiError(text) || String(text || '');
+  return /password|auth|login|credential|\bpin\b/i.test(err);
+}
 /* Preflight line logged before every gift prepare: exactly what
-   will be sent (param names, no password value) plus the context
-   that differs from the farm's working gift — which nation the
-   browser is logged in as vs the puppet being gifted from. */
-function caGiftPreflightLine(nation, main, password, source, logged) {
+   will be sent (param names, auth method, no password/pin value)
+   plus the context that differs from the farm's working gift —
+   which nation the browser is logged in as vs the puppet being
+   gifted from. */
+function caGiftPreflightLine(nation, main, password, source, logged,
+    authMethod) {
   const pw = String(password || '');
+  const auth = authMethod === 'pin' ? 'pin (cached X-Pin, ' +
+      'password not sent)'
+    : authMethod === 'none' ? 'none'
+    : 'password (X-Password)';
   const params = caApiCommandParams('giftcard', nation, CA_CARD,
     CA_SEASON, { to: main }, 'prepare');
   return 'gift preflight: nation=' + params.nation +
     ' to=' + params.to + ' cardid=' + params.cardid +
     ' season=' + params.season +
     ' params=[' + Object.keys(params).join(',') + ']' +
+    ' auth=' + auth +
     ' password=' + (pw ? source + ' len ' + pw.length : 'MISSING') +
     (pw && pw !== pw.trim() ? ' (has leading/trailing space!)' : '') +
     ' logged-in=' + (caCanonNation(logged) || 'unknown') +
-    ' credentials=omit (X-Password auth, no session cookie)';
+    ' credentials=omit (header auth, no session cookie)';
 }
 /* Plain-language hint for known gift rejection causes. */
 /* Body length/tags for a failed gift response, so an empty or
@@ -893,6 +945,8 @@ if (typeof module !== 'undefined' && module.exports) {
     caParseOwnersDetailed, caOwnersUsable, caOwnersCount, caCountDeckCopies, caDeckCountDetailed,
     caXmlTagNames, caParseBank, caApiQuery, caApiCommandParams,
     caApiBodySnippet, caApiFullError, caPasswordSource,
+    caCreatePinCache, caPinCacheGet, caPinCacheSet, caPinCacheClear,
+    caGiftAuth, caIsAuthFailure,
     caGiftPreflightLine, caGiftErrorHint, caApiBodyDiag,
     caParseApiSuccess, caParseApiError,
     caBidsForBank, caBidCapacity, caBankScanDone, caTransferTotalsLine, caShuffle,
@@ -1483,6 +1537,10 @@ if (typeof document !== 'undefined' &&
 
   /* ---- transfer API phase (no taps, progress bar) ---- */
   let lastApiAt = 0;
+  /* X-Pin per puppet, this page session only (see caGiftAuth):
+     first gift prepare per puppet uses X-Password, everything
+     after that uses the cached X-Pin. Not persisted anywhere. */
+  const giftPinCache = caCreatePinCache();
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   async function apiFetch(params, opts) {
     opts = opts || {};
@@ -1546,39 +1604,71 @@ if (typeof document !== 'undefined' &&
   }
   async function apiGiftCopy(nation, main) {
     const password = caPasswordFor(settings, nation);
+    /* First gift per puppet: X-Password prepare, capture X-Pin.
+       Every request after that for the same puppet (prepare and
+       execute) uses the cached X-Pin, password not resent. */
+    let auth = caGiftAuth(giftPinCache, nation, password);
     tLog(caGiftPreflightLine(nation, main, password,
-      caPasswordSource(settings, nation), loggedNation()));
-    if (!password) return { ok: false, message: 'no password for ' + nation };
-    const prep = await apiFetch(
+      caPasswordSource(settings, nation), loggedNation(),
+      auth.method));
+    if (auth.method === 'none')
+      return { ok: false, message: 'no password for ' + nation };
+    const giftPrepare = (headers) => apiFetch(
       caApiCommandParams('giftcard', nation, CA_CARD, CA_SEASON,
         { to: main }, 'prepare'),
-      { method: 'POST', command: true,
-        headers: { 'X-Password': password } });
-    const token = caParseApiSuccess(prep.text);
-    if (prep.status !== 200 || !token || !prep.pin) {
+      { method: 'POST', command: true, headers });
+    let prep = await giftPrepare(auth.headers);
+    let token = caParseApiSuccess(prep.text);
+    /* Stale cached pin: refresh once with the password. Prepare
+       has not landed anything, so this retry is safe; an execute
+       is never auto-retried. */
+    if (auth.method === 'pin' && password &&
+        (prep.status !== 200 || !token) &&
+        caIsAuthFailure(prep.status, prep.text)) {
+      caPinCacheClear(giftPinCache, nation);
+      tLog('gift auth: cached X-Pin rejected for ' + nation +
+        ' — refreshing once with password');
+      auth = caGiftAuth(giftPinCache, nation, password);
+      prep = await giftPrepare(auth.headers);
+      token = caParseApiSuccess(prep.text);
+    }
+    if (prep.pin) caPinCacheSet(giftPinCache, nation, prep.pin);
+    const execPin = prep.pin || caPinCacheGet(giftPinCache, nation);
+    if (prep.status !== 200 || !token || !execPin) {
       const prepErr = caApiFullError(prep.text);
       const prepHint = caGiftErrorHint(prepErr);
       return { ok: false, stage: 'prepare', mayHaveLanded: false,
-        message: 'gift prepare HTTP ' + prep.status + ': ' + prepErr +
+        auth: auth.method,
+        message: 'gift prepare (auth=' + auth.method + ') HTTP ' +
+          prep.status + ': ' + prepErr +
           caApiBodyDiag(prep.text) +
           (prep.status === 200 && !token ? ' (no token in response)'
-            : prep.status === 200 && !prep.pin
+            : prep.status === 200 && !execPin
               ? ' (no X-Pin header)' : '') +
           (prepHint ? ' — ' + prepHint : '') };
     }
     const exec = await apiFetch(
       caApiCommandParams('giftcard', nation, CA_CARD, CA_SEASON,
         { to: main }, 'execute', token),
-      { method: 'POST', command: true, headers: { 'X-Pin': prep.pin } });
+      { method: 'POST', command: true, headers: { 'X-Pin': execPin } });
+    if (exec.pin) caPinCacheSet(giftPinCache, nation, exec.pin);
     if (exec.status !== 200 || caParseApiSuccess(exec.text) == null) {
       const execErr = caApiFullError(exec.text);
       const execHint = caGiftErrorHint(execErr);
+      let pinNote = '';
+      if (caIsAuthFailure(exec.status, exec.text) &&
+          caPinCacheClear(giftPinCache, nation))
+        pinNote = ' (cached X-Pin cleared; next gift for ' + nation +
+          ' re-auths with password — execute not auto-retried)';
       return { ok: false, stage: 'execute', mayHaveLanded: true,
-        message: 'gift execute HTTP ' + exec.status + ': ' + execErr +
-          caApiBodyDiag(exec.text) +
+        auth: auth.method,
+        message: 'gift execute (auth=pin) HTTP ' + exec.status +
+          ': ' + execErr + caApiBodyDiag(exec.text) + pinNote +
           (execHint ? ' — ' + execHint : '') };
     }
-    return { ok: true };
+    tLog('gift auth ' + nation + ': prepare=' + auth.method +
+      ' execute=pin');
+    return { ok: true, auth: auth.method };
   }
 
   async function runTransferApi() {

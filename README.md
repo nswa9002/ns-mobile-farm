@@ -662,6 +662,28 @@ a plain-language hint (password / bank-vs-fee / not-owned /
 recipient), so a repeat failure identifies itself.
 
 
+### Card ask/bid v1.13.0 — X-Pin reuse per puppet
+
+Transfer gifting now authenticates per puppet the way the API
+expects for repeated commands: the **first** gift prepare for a
+puppet sends `X-Password` and captures the returned `X-Pin`;
+**every request after that for the same puppet — prepare and
+execute alike — uses the cached `X-Pin`** and does not resend
+the password. A fresher `X-Pin` returned by any response
+replaces the cached one. The cache is **in memory only** (never
+written to storage, transfer state, or diagnostics), so a page
+reload starts each puppet back on password auth. If a cached
+pin is rejected as an auth failure (401/403 or password/pin
+wording in the API error), it is cleared and that prepare is
+refreshed **once** with the password — prepare has landed
+nothing, so the retry is safe; an execute is never auto-retried
+(its cached pin is cleared so the next gift re-auths). A bare
+HTTP 400 with no auth wording does not trigger a refresh. The
+preflight log line now shows `auth=password` or `auth=pin
+(cached X-Pin, password not sent)`, and each successful gift
+logs `gift auth <puppet>: prepare=… execute=pin` — method only,
+never the password or pin value.
+
 ## Card market default v1.1.0 — opposite-best box defaults
 
 `card-market-default.user.js` is a small standalone userscript for
