@@ -26,6 +26,7 @@ swipe up on it.
 | `ns-mobile-farm.user.js` | Companion userscript for the iOS Safari Userscripts extension. |
 | `card-askbid.user.js` | Standalone one-card ask/bid tapper (card 6271913 S4 only). |
 | `card-market-default.user.js` | Opposite-best ask/bid box defaults on all other card pages. |
+| `puppet-maker.user.js` | Tap-only puppet founding helper (prefix + number). |
 | `test-queue.js` | Local unit tests (`node test-queue.js`, no network). |
 
 ## Setup
@@ -780,3 +781,27 @@ makes no API calls.
 Shake can trigger transfer login steps and bid/ask steps (ask/bid
 modes already could). Starting or resuming the transfer API phase
 remains tap-only.
+
+## Puppet Maker Helper v1.0.0 — tap-only founding
+
+`puppet-maker.user.js` is a separate standalone userscript. **Tap
+only — no motion input.** ⚙ settings (stored only on the phone):
+prefix, current number, password, email, currency, national animal,
+motto.
+
+Flow, one big-button tap per page: on `page=create_nation` the tap
+presses the page's own **Next** button; on the founding form the tap
+fills Name (`prefix` + current number, the "Nation Name..." box),
+currency, national animal, motto, email, password and confirm
+password, ticks "I agree to the NationStates Terms & Conditions",
+and clicks the page's own **Create Nation** button. Nothing submits
+on load; a captcha locks the button for you to solve yourself.
+
+The number counts up **only** when the landing URL is
+`nation=<name>?founded=new`, and only once per founding (reloading
+that page does not recount). A failed attempt that returns to the
+form does not count up and says so. On success the button offers the
+next puppet (`prefix` + new number) and links back to
+`page=create_nation`. If a field or button is not found, it fills
+what it can, does not submit, and lists the fields it saw; ⚙ also
+has Copy diagnostics.

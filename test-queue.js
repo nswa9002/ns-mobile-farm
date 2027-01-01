@@ -3592,3 +3592,34 @@ console.log('test-queue.js: compact settings assertions passed');
     'chain hop increments handled');
   console.log('test-queue.js: live progress/ETA assertions passed');
 }
+
+/* puppet-maker.user.js — tap-only founding helper */
+{
+  const PM = require('./puppet-maker.user.js');
+  const src = fs.readFileSync(path.join(__dirname,
+    'puppet-maker.user.js'), 'utf8');
+  assert.strictEqual(PM.pmNextName('western_dra_palex', 3),
+    'western_dra_palex3');
+  assert(PM.pmParseUrl('https://www.nationstates.net/page=create_nation')
+    .isCreate);
+  const ok = PM.pmApplyOutcome({ number: 3 },
+    { name: 'pup3', number: 3 },
+    'https://www.nationstates.net/nation=pup3?founded=new', null);
+  assert.strictEqual(ok.counted, true); assert.strictEqual(ok.number, 4);
+  const again = PM.pmApplyOutcome({ number: 4 }, null,
+    'https://www.nationstates.net/nation=pup3?founded=new',
+    ok.lastCounted);
+  assert.strictEqual(again.counted, false);
+  assert.strictEqual(again.number, 4, 'reload does not recount');
+  const fail = PM.pmApplyOutcome({ number: 3 },
+    { name: 'pup3', number: 3 },
+    'https://www.nationstates.net/page=create_nation', null);
+  assert.strictEqual(fail.counted, false);
+  assert.strictEqual(fail.number, 3, 'failure does not count up');
+  assert.strictEqual(PM.pmFieldKind('Nation Name...'), 'name');
+  assert.strictEqual(PM.pmFieldKind('Confirm password'), 'confirm');
+  assert(!/DeviceMotion|devicemotion|requestPermission/.test(src),
+    'puppet maker tap only, no motion');
+  assert(src.includes('page=create_nation'));
+  console.log('test-queue.js: puppet-maker assertions passed');
+}
