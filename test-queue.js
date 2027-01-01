@@ -2689,7 +2689,7 @@ console.log('test-queue.js: compact settings assertions passed');
   assert.strictEqual(CA.caResponseState('<p>x</p>', 500, 'ask'), 'error');
   /* identification stamped at tap */
   const stamped = CA.caStampIdentified(target, 1234567890);
-  assert(stamped.includes('script=CardAskBid_1_5_0__card_6271913_s4'));
+  assert(stamped.includes('script=CardAskBid_1_6_0__card_6271913_s4'));
   assert(stamped.includes('userclick=1234567890'));
   console.log('test-queue.js: card ask/bid + farm exclusion assertions passed');
   /* exact page labels Jeremy read: ask "Submit offer to sell",
@@ -2733,7 +2733,7 @@ console.log('test-queue.js: compact settings assertions passed');
   /* UI wiring present in source */
   assert(cardSrc.includes('button.click()'), 'clicks page own button literally');
   assert(cardSrc.includes('ca_pending_6271913_s4'), 'pending persisted across reload');
-  assert(cardSrc.includes('@version      1.5.0'), 'card script version bumped');
+  assert(cardSrc.includes('@version      1.6.0'), 'card script version bumped');
   console.log('test-queue.js: card exact-label wiring assertions passed');
 
 }
@@ -2778,7 +2778,7 @@ console.log('test-queue.js: compact settings assertions passed');
   assert(src.includes("primaryAction('shake')"), 'shake submits');
   assert(src.includes('ca-motion-overlay'), 'motion overlay');
   assert(src.includes('id="ca-shakesens"') || src.includes('ca-shakesens'), 'sens setting');
-  assert(src.includes('@version      1.5.0'), 'version bumped');
+  assert(src.includes('@version      1.6.0'), 'version bumped');
   console.log('test-queue.js: card shake + hard-lock assertions passed');
 }
 
@@ -2905,8 +2905,74 @@ console.log('test-queue.js: compact settings assertions passed');
       "panel.querySelector('#ca-price').value",
       "panel.querySelector('#ca-puppets').value",
       "panel.querySelector('#ca-shakesens').value",
-      '@version      1.5.0'])
+      '@version      1.6.0'])
     assert(src.includes(frag), 'per-mode settings wiring: ' + frag);
   assert(!src.includes('Price (ask/bid modes)'), 'no mode suffix needed');
   console.log('test-queue.js: card per-mode settings assertions passed');
+}
+
+
+/* ---- card transfer tap-only start + count detection v1.6.0 ---- */
+{
+  const CA = require('./card-askbid.user.js');
+  const fs = require('fs'), path = require('path');
+  const src = fs.readFileSync(path.join(__dirname, 'card-askbid.user.js'), 'utf8');
+  /* shake never starts/resumes/logs in during transfer; bid/ask ok */
+  for (const kind of ['start', 'resume-api', 'login', 'advance', 'done'])
+    assert.strictEqual(CA.caPrimarySourceAllowed('shake', 'transfer', kind),
+      false, 'shake blocked: ' + kind);
+  for (const kind of ['bid', 'ask'])
+    assert.strictEqual(CA.caPrimarySourceAllowed('shake', 'transfer', kind),
+      true, 'shake allowed: ' + kind);
+  assert.strictEqual(CA.caPrimarySourceAllowed('tap', 'transfer', 'start'), true);
+  assert.strictEqual(CA.caPrimarySourceAllowed('shake', 'ask', 'ask'), true);
+  assert.strictEqual(CA.caPrimarySourceAllowed('shake', 'bid', 'bid'), true);
+  assert(src.includes('Shake will not'), 'tap-only status wired');
+  /* owners variants: attrs, bare list, NUM_OWNERS, explicit zero */
+  assert.deepStrictEqual(CA.caParseOwners(
+    '<CARD><NUM_OWNERS>3</NUM_OWNERS><OWNERS>' +
+    '<OWNER nation="9005" copies="2"/><OWNER id="puppet_one" count="3"/>' +
+    '<OWNER><NAME>Puppet Two</NAME><NUM_COPIES>4</NUM_COPIES></OWNER>' +
+    '</OWNERS></CARD>'),
+    { '9005': 2, puppet_one: 3, puppet_two: 4 });
+  assert.deepStrictEqual(CA.caParseOwners(
+    '<OWNERS>9005,puppet_one puppet_one</OWNERS>'),
+    { '9005': 1, puppet_one: 2 }, 'bare comma/space owners list');
+  assert.deepStrictEqual(CA.caParseOwners(
+    '<OWNERS><OWNER>puppet_one (3)</OWNER></OWNERS>'),
+    { puppet_one: 3 }, 'trailing copy count');
+  assert.deepStrictEqual(CA.caParseOwners(
+    '<OWNERS><OWNER><NATION>puppet_one</NATION><COPIES>0</COPIES></OWNER></OWNERS>'),
+    {}, 'explicit zero copies stays zero');
+  const od = CA.caParseOwnersDetailed(
+    '<CARD><NUM_OWNERS>12</NUM_OWNERS><OWNERS><OWNER>9005</OWNER>' +
+    '<OWNER>9005</OWNER></OWNERS></CARD>');
+  assert.strictEqual(od.entries, 2);
+  assert.strictEqual(od.numOwners, 12);
+  assert.strictEqual(od.distinct, 1);
+  assert.strictEqual(od.totalCopies, 2);
+  assert(od.tags.includes('NUM_OWNERS') && od.tags.includes('OWNERS'));
+  /* deck variants: attrs, missing season, copy spellings, diag counts */
+  const deck2 = '<CARDS><DECK>' +
+    '<CARD cardid="6271913" season="4" copies="2"/>' +
+    '<CARD><ID>6271913</ID></CARD>' +
+    '<CARD><CARD_ID>6271913</CARD_ID><SEASON>4</SEASON><QTY>3</QTY></CARD>' +
+    '<CARD><CARDID>6271913</CARDID><SEASON>3</SEASON><COPIES>9</COPIES></CARD>' +
+    '<CARD><CARDID>55</CARDID><SEASON>4</SEASON></CARD>' +
+    '</DECK></CARDS>';
+  const dd = CA.caDeckCountDetailed(deck2, '6271913', '4');
+  assert.strictEqual(dd.copies, 6, 'attr + no-season + qty copies');
+  assert.strictEqual(dd.entries, 5);
+  assert.strictEqual(dd.idMatches, 4);
+  assert.strictEqual(dd.seasonMatches, 2);
+  assert.strictEqual(dd.seasonMissing, 1);
+  assert.strictEqual(dd.otherSeason, 1);
+  assert.strictEqual(CA.caCountDeckCopies(deck2, '6271913', '4'), 6);
+  /* wiring: diagnostics + owners fallback + deck-scan fallback */
+  for (const frag of ['owners diag:', 'deck diag ', 'NUM_OWNERS ',
+      'owners list named no puppets', 'using owners count',
+      'owners+gifted', 'caPrimarySourceAllowed(source, settings.mode',
+      '@version      1.6.0'])
+    assert(src.includes(frag), 'v1.6 wiring: ' + frag);
+  console.log('test-queue.js: card tap-only start + count detection assertions passed');
 }

@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Card Ask/Bid 6271913 S4
 // @namespace    ns-mobile-farm
-// @version      1.5.0
-// @description  One-card ask/bid tapper for NationStates card 6271913 season 4 only. Settings for mode (ask/bid/transfer), price and how many to add; transfer mode API-gifts puppet copies to main, then tap-through 10-value puppet bids and main asks; each tap sets the page's own price box and literally clicks its own submit button (ask: 'Submit offer to sell', bid: 'Submit Bid to Buy'). One tap = one submission; count persists across the reload. Shake motion (sensitivity + stop lockout) can trigger one submission; hard lock until previous request returns. Never auto-submits.
+// @version      1.6.0
+// @description  One-card ask/bid tapper for NationStates card 6271913 season 4 only. Settings for mode (ask/bid/transfer), price and how many to add; transfer mode API-gifts puppet copies to main, then tap-through 10-value puppet bids and main asks; each tap sets the page's own price box and literally clicks its own submit button (ask: 'Submit offer to sell', bid: 'Submit Bid to Buy'). One tap = one submission; count persists across the reload. Shake motion (sensitivity + stop lockout) can trigger one ask/bid submission (never start/resume/login in transfer — tap only); hard lock until previous request returns. Never auto-submits.
 // @match        https://www.nationstates.net/page=deck/card=6271913/season=4*
 // @match        https://www.nationstates.net/*/page=deck/card=6271913/season=4*
 // @grant        GM_getValue
@@ -13,7 +13,7 @@
 'use strict';
 
 /* ---- pure helpers (unit-tested in test-queue.js) ---- */
-const CA_VERSION = '1.5.0';
+const CA_VERSION = '1.6.0';
 const CA_CARD = '6271913';
 const CA_SEASON = '4';
 
@@ -151,6 +151,14 @@ function caCanSubmit(st) {
   if (!(Number(st.price) > 0)) return { ok: false, reason: 'no-price' };
   if (!(Number(st.count) > 0)) return { ok: false, reason: 'no-count' };
   return { ok: true, reason: 'ready' };
+}
+/* Transfer start/resume/login are tap-only: shake may fire only the
+   bid/ask steps once the transfer is already started. Ask/bid modes
+   keep shake for their single submission. */
+function caPrimarySourceAllowed(source, mode, actionKind) {
+  if (source !== 'shake') return true;
+  if (mode !== 'transfer') return true;
+  return actionKind === 'bid' || actionKind === 'ask';
 }
 function caMotionOverlayDecision(st) {
   st = st || {};
@@ -398,47 +406,140 @@ function caXmlText(block, tag) {
     new RegExp('<' + tag + '\\b[^>]*>([\\s\\S]*?)</' + tag + '>', 'i'));
   return m ? caDecodeEntities(m[1].replace(/<[^>]+>/g, '')).trim() : null;
 }
-function caParseOwners(xml) {
+function caFirstXmlText(block, tags) {
+  for (const tag of tags) {
+    const v = caXmlText(block, tag);
+    if (v != null && v !== '') return v;
+  }
+  return null;
+}
+function caFirstAttr(tag, names) {
+  for (const name of names) {
+    const v = caAttr(tag, name);
+    if (v != null && v !== '') return v;
+  }
+  return null;
+}
+/* Explicit copy count from child tags or attributes; null when the
+   entry carries none (one entry then means one copy). An explicit
+   zero stays zero. */
+function caExplicitCopies(block, openTag) {
+  const raw = caFirstXmlText(block,
+    ['COPIES', 'COPY', 'NUM_COPIES', 'NUMCOPIES', 'COUNT',
+     'QUANTITY', 'QTY', 'AMOUNT']) ||
+    caFirstAttr(openTag,
+      ['copies', 'num_copies', 'numcopies', 'count', 'quantity', 'qty', 'amount']);
+  if (raw == null) return null;
+  const n = Number(String(raw).replace(/[^0-9.]/g, ''));
+  return Number.isFinite(n) ? Math.max(0, Math.floor(n)) : null;
+}
+function caXmlTagNames(xml, limit) {
+  const seen = [];
+  for (const m of String(xml || '').matchAll(/<([A-Za-z][\w-]*)\b/g)) {
+    const t = m[1].toUpperCase();
+    if (!seen.includes(t)) seen.push(t);
+    if (seen.length >= (limit || 24)) break;
+  }
+  return seen;
+}
+/* Owners, tolerant of the shapes the API has used: OWNER blocks
+   (plain text, NATION/NAME child, or nation/name/id attribute, with
+   optional copies), NATION blocks, or a bare comma/space list inside
+   OWNERS. Detailed form carries raw counts for diagnostics. */
+function caParseOwnersDetailed(xml) {
   const s = String(xml || '');
-  const section = (s.match(/<OWNERS\b[^>]*>([\s\S]*?)<\/OWNERS>/i) || [null, s])[1];
-  const out = {};
+  const ownersOpen = (s.match(/<OWNERS\b[^>]*>/i) || [''])[0];
+  const section = (s.match(/<OWNERS\b[^>]*>([\s\S]*?)<\/OWNERS>/i) ||
+    [null, s])[1];
+  const numRaw = caFirstXmlText(s,
+    ['NUM_OWNERS', 'NUMOWNERS', 'OWNER_COUNT', 'OWNERS_COUNT']) ||
+    caFirstAttr(ownersOpen, ['num_owners', 'numowners', 'count']);
+  const numOwners = numRaw == null ? null :
+    (Number.isFinite(Number(numRaw)) ? Math.floor(Number(numRaw)) : null);
+  const owners = {};
+  let entries = 0;
   const add = (nation, copies) => {
     const n = caCanonNation(nation);
-    if (!n) return;
-    const c = Number(copies);
-    out[n] = (out[n] || 0) + (Number.isFinite(c) && c > 0 ? Math.floor(c) : 1);
+    if (!n) return; /* numeric nations (e.g. main) are valid */
+    const c = copies == null ? 1 : Math.max(0, Math.floor(copies));
+    if (c > 0) owners[n] = (owners[n] || 0) + c;
   };
-  const ownerBlocks = section.match(/<OWNER\b[^>]*(?:\/>|>[\s\S]*?<\/OWNER>)/gi) || [];
+  const ownerBlocks =
+    section.match(/<OWNER\b[^>]*?(?:\/>|>[\s\S]*?<\/OWNER>)/gi) || [];
   if (ownerBlocks.length) {
+    entries = ownerBlocks.length;
     for (const block of ownerBlocks) {
       const open = (block.match(/<OWNER\b[^>]*>/i) || [''])[0];
-      const nation = caXmlText(block, 'NATION') || caAttr(open, 'nation') ||
-        caAttr(open, 'name') || block.replace(/<[^>]+>/g, ' ').trim();
-      const copies = caXmlText(block, 'COPIES') || caXmlText(block, 'COUNT') ||
-        caAttr(open, 'copies') || caAttr(open, 'count');
+      let nation = caFirstXmlText(block, ['NATION', 'NAME', 'OWNER_NAME']) ||
+        caFirstAttr(open, ['nation', 'name', 'id', 'owner']);
+      let copies = caExplicitCopies(block, open);
+      if (!nation) {
+        const text = caDecodeEntities(
+          block.replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim();
+        const trailing = text.match(/^(.+?)[\s(]+(\d+)\)?$/);
+        if (trailing && copies == null) {
+          nation = trailing[1]; copies = Number(trailing[2]);
+        } else nation = text;
+      }
       add(nation, copies);
     }
-    return out;
+  } else {
+    const nationBlocks =
+      section.match(/<NATION\b[^>]*?(?:\/>|>[\s\S]*?<\/NATION>)/gi) || [];
+    if (nationBlocks.length) {
+      entries = nationBlocks.length;
+      for (const block of nationBlocks) {
+        const open = (block.match(/<NATION\b[^>]*>/i) || [''])[0];
+        add(caDecodeEntities(block.replace(/<[^>]+>/g, ' ')).trim() ||
+          caFirstAttr(open, ['id', 'name']),
+          caExplicitCopies(block, open));
+      }
+    } else if (ownersOpen) {
+      /* Bare list: <OWNERS>9005,puppet_one puppet_two</OWNERS> */
+      const tokens = caDecodeEntities(section.replace(/<[^>]+>/g, ' '))
+        .split(/[,;|\n]+/).flatMap((part) => part.trim().split(/\s+/))
+        .filter(Boolean);
+      entries = tokens.length;
+      for (const token of tokens) add(token, 1);
+    }
   }
-  for (const m of section.matchAll(/<NATION\b[^>]*>([\s\S]*?)<\/NATION>/gi))
-    add(m[1], 1);
-  return out;
+  const nations = Object.keys(owners);
+  return { owners, entries, numOwners,
+    distinct: nations.length,
+    totalCopies: nations.reduce((a, n) => a + owners[n], 0),
+    tags: caXmlTagNames(s) };
+}
+function caParseOwners(xml) {
+  return caParseOwnersDetailed(xml).owners;
+}
+/* Deck copies, tolerant: CARD entries with CARDID/CARD_ID/ID/DBID
+   child or attribute, SEASON child/attribute (absent season still
+   counts, flagged), explicit copies in several spellings. Detailed
+   form carries raw entry/match counts for diagnostics. */
+function caDeckCountDetailed(xml, cardId, season) {
+  const s = String(xml || '');
+  const blocks = s.match(/<CARD\b[^>]*?(?:\/>|>[\s\S]*?<\/CARD>)/gi) || [];
+  let copies = 0, idMatches = 0, seasonMatches = 0,
+    seasonMissing = 0, otherSeason = 0;
+  for (const block of blocks) {
+    const open = (block.match(/<CARD\b[^>]*>/i) || [''])[0];
+    const id = caFirstXmlText(block, ['CARDID', 'CARD_ID', 'ID', 'DBID']) ||
+      caFirstAttr(open, ['cardid', 'card_id', 'id', 'dbid']);
+    if (id == null || Number(id) !== Number(cardId)) continue;
+    idMatches += 1;
+    const seas = caFirstXmlText(block, ['SEASON']) ||
+      caFirstAttr(open, ['season']);
+    if (seas == null || seas === '') seasonMissing += 1;
+    else if (Number(seas) !== Number(season)) { otherSeason += 1; continue; }
+    else seasonMatches += 1;
+    const explicit = caExplicitCopies(block, open);
+    copies += explicit == null ? 1 : explicit;
+  }
+  return { copies, entries: blocks.length, idMatches, seasonMatches,
+    seasonMissing, otherSeason, tags: caXmlTagNames(s) };
 }
 function caCountDeckCopies(xml, cardId, season) {
-  const s = String(xml || '');
-  let total = 0, sawCard = false;
-  for (const block of s.match(/<CARD\b[^>]*(?:\/>|>[\s\S]*?<\/CARD>)/gi) || []) {
-    const open = (block.match(/<CARD\b[^>]*>/i) || [''])[0];
-    const id = caXmlText(block, 'CARDID') || caXmlText(block, 'ID') ||
-      caAttr(open, 'cardid') || caAttr(open, 'id');
-    const seas = caXmlText(block, 'SEASON') || caAttr(open, 'season');
-    if (String(id) !== String(cardId) || String(seas) !== String(season)) continue;
-    sawCard = true;
-    const copies = Number(caXmlText(block, 'COPIES') ||
-      caXmlText(block, 'COUNT') || caAttr(open, 'copies') || 1);
-    total += Number.isFinite(copies) && copies > 0 ? Math.floor(copies) : 1;
-  }
-  return sawCard ? total : 0;
+  return caDeckCountDetailed(xml, cardId, season).copies;
 }
 function caParseBank(xml) {
   const raw = caXmlText(xml, 'BANK');
@@ -582,9 +683,11 @@ if (typeof module !== 'undefined' && module.exports) {
     caButtonLabel, caNormalizeLabel, caControlLabel, caDescribeControls,
     caInputScore, caButtonScore, caPickPageControls, caPendingOutcome,
     caNormalizeShakeSens, caNormalizeShakeLockout, caShakeStep,
-    caCanSubmit, caMotionOverlayDecision, caCanonNation, caParsePuppets,
+    caCanSubmit, caPrimarySourceAllowed, caMotionOverlayDecision,
+    caCanonNation, caParsePuppets,
     caParseOverrides, caPasswordFor, CA_TRANSFER_PRICE, caParseOwners,
-    caCountDeckCopies, caParseBank, caParseApiSuccess, caParseApiError,
+    caParseOwnersDetailed, caCountDeckCopies, caDeckCountDetailed,
+    caXmlTagNames, caParseBank, caParseApiSuccess, caParseApiError,
     caBidsForBank, caBidCapacity, caBankScanDone, caShuffle,
     caBuildBidQueue, caTransferNextAction,
     caApplyTransferOutcome, caSkipTransferCurrent, caSettingsSections,
@@ -719,8 +822,9 @@ if (typeof document !== 'undefined' &&
     '<button id="ca-transfer-reset" style="width:100%;height:52px;font-size:17px;background:#4a2430;color:#f5ecd7;border:1px solid #c9a227;margin-bottom:14px">Cancel / reset transfer</button>' +
     '<div id="ca-transfer-log" style="white-space:pre-wrap;font-size:13px;background:#101c30;padding:10px;margin-bottom:14px"></div>' +
     '<p>API phase gifts every puppet copy to main with a progress bar ' +
-    '(no taps), then each puppet bid and main ask at 10 is your ' +
-    'tap/shake — log in, bid/ask, never sending the next until the ' +
+    '(tap Start only — shake never starts it), then each puppet bid ' +
+    'and main ask at 10 is your tap/shake (login is tap-only) — ' +
+    'never sending the next until the ' +
     'last returned.</p></div>' +
     '<div id="ca-sec-motion">' +
     '<h3 style="font-family:Georgia,serif">Motion</h3>' +
@@ -1110,10 +1214,17 @@ if (typeof document !== 'undefined' &&
     }
     throw new Error('API rate limited');
   }
-  async function apiDeckCopies(nation) {
+  async function apiDeckCount(nation) {
     const r = await apiFetch({ nation, q: 'cards+deck' });
-    if (r.status !== 200) throw new Error('deck HTTP ' + r.status);
-    return caCountDeckCopies(r.text, CA_CARD, CA_SEASON);
+    if (r.status !== 200) throw new Error('deck HTTP ' + r.status +
+      (caParseApiError(r.text) ? ': ' + caParseApiError(r.text) : ''));
+    const d = caDeckCountDetailed(r.text, CA_CARD, CA_SEASON);
+    tLog('deck diag ' + nation + ': entries ' + d.entries +
+      ', id matches ' + d.idMatches + ', season matches ' +
+      d.seasonMatches + ', season missing ' + d.seasonMissing +
+      ', other season ' + d.otherSeason + ', copies ' + d.copies +
+      ' (tags ' + d.tags.join('/') + ')');
+    return d;
   }
   async function apiGiftCopy(nation, main) {
     const password = caPasswordFor(settings, nation);
@@ -1170,16 +1281,42 @@ if (typeof document !== 'undefined' &&
         throw new Error('owners HTTP ' + ownersRes.status +
           (caParseApiError(ownersRes.text)
             ? ': ' + caParseApiError(ownersRes.text) : ''));
-      const owners = caParseOwners(ownersRes.text);
-      const puppetOwners = settings.puppets.filter(
+      const ownersDiag = caParseOwnersDetailed(ownersRes.text);
+      const owners = ownersDiag.owners;
+      const apiErr = caParseApiError(ownersRes.text);
+      tLog('owners diag: entries ' + ownersDiag.entries +
+        ', NUM_OWNERS ' + (ownersDiag.numOwners == null
+          ? '?' : ownersDiag.numOwners) +
+        ', parsed ' + ownersDiag.distinct + ' nations / ' +
+        ownersDiag.totalCopies + ' copies, ' + main + ' owners count ' +
+        (owners[main] || 0) + ' (tags ' + ownersDiag.tags.join('/') +
+        ', ' + ownersRes.text.length + ' chars' +
+        (apiErr ? ', API error: ' + apiErr : '') + ')');
+      let puppetOwners = settings.puppets.filter(
         (n) => n !== main && owners[n] > 0);
       tLog('owners scan: ' + puppetOwners.length +
         ' puppets own copies (' + puppetOwners.join(', ') + ')');
+      if (!puppetOwners.length) {
+        /* Owners list may carry only a count, or a shape we still
+           miss — deck-scan every puppet instead of giving up. */
+        puppetOwners = settings.puppets.filter((n) => n !== main);
+        tLog('owners list named no puppets — deck-scanning all ' +
+          puppetOwners.length + ' puppets for copies');
+      }
       let mainBefore = null;
-      try { mainBefore = await apiDeckCopies(main); }
-      catch (e) { tLog('main deck count failed: ' + e.message); }
-      if (mainBefore != null)
-        tLog(main + ' already has ' + mainBefore + ' copies');
+      try {
+        const d = await apiDeckCount(main);
+        mainBefore = Math.max(d.copies, owners[main] || 0);
+        if (d.copies !== (owners[main] || 0))
+          tLog('main count sources differ: deck ' + d.copies +
+            ' vs owners ' + (owners[main] || 0) +
+            ' — using ' + mainBefore);
+      } catch (e) {
+        mainBefore = owners[main] || 0;
+        tLog('main deck count failed: ' + e.message +
+          ' — using owners count ' + mainBefore);
+      }
+      tLog(main + ' already has ' + mainBefore + ' copies');
 
       /* Gift every copy, sequential. Deck count per puppet is the
          copy count; progress advances per gift. */
@@ -1188,8 +1325,14 @@ if (typeof document !== 'undefined' &&
       for (const nation of puppetOwners) {
         if (cancelApi) throw new Error('cancelled');
         let copies = owners[nation] || 0;
-        try { copies = await apiDeckCopies(nation); }
-        catch (e) { tLog('deck count ' + nation + ' failed: ' + e.message +
+        try {
+          const d = await apiDeckCount(nation);
+          if (d.copies !== copies)
+            tLog('copy sources differ for ' + nation + ': deck ' +
+              d.copies + ' vs owners ' + copies +
+              ' — using ' + Math.max(d.copies, copies));
+          copies = Math.max(d.copies, copies);
+        } catch (e) { tLog('deck count ' + nation + ' failed: ' + e.message +
           ' — using owners count ' + copies); }
         if (copies > 0) { giftPlan.push({ nation, copies }); giftTotal += copies; }
       }
@@ -1216,12 +1359,21 @@ if (typeof document !== 'undefined' &&
         }
       }
 
+      const ownersFallback = (owners[main] || 0) +
+        (transfer.transferred || 0);
       let cardsAvailable = null;
-      try { cardsAvailable = await apiDeckCopies(main); }
-      catch (e) { tLog('main recount failed: ' + e.message); }
-      if (cardsAvailable == null)
-        cardsAvailable = (mainBefore || owners[main] || 0) +
-          (transfer.transferred || 0);
+      try {
+        const d = await apiDeckCount(main);
+        cardsAvailable = Math.max(d.copies, ownersFallback);
+        if (d.copies !== ownersFallback)
+          tLog('main recount sources differ: deck ' + d.copies +
+            ' vs owners+gifted ' + ownersFallback +
+            ' — using ' + cardsAvailable);
+      } catch (e) {
+        cardsAvailable = ownersFallback;
+        tLog('main recount failed: ' + e.message +
+          ' — using owners+gifted count ' + cardsAvailable);
+      }
       transfer.cardsAvailable = cardsAvailable;
       tLog('cards available on ' + main + ': ' + cardsAvailable);
       saveTransfer();
@@ -1310,6 +1462,13 @@ if (typeof document !== 'undefined' &&
       return;
     }
     const action = currentAction();
+    if (!caPrimarySourceAllowed(source, settings.mode, action.kind)) {
+      render('Shake will not ' +
+        (action.kind === 'login' ? 'log in' : 'start/resume the scan') +
+        ' — tap the big button. Shake works for bid/ask steps. ' +
+        transferSummary());
+      return;
+    }
     if (action.kind === 'start' || action.kind === 'resume-api')
       runTransferApi();
     else if (action.kind === 'login') submitLogin(action.nation, source);

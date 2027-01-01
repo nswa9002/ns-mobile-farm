@@ -545,3 +545,23 @@ Transfer mode's bank scan now stops as soon as the bid capacity found
 so far covers every card available on main — remaining puppets are not
 checked. The transfer log says how many were left unchecked, and the
 bid-queue line shows banks checked out of the puppet total.
+
+
+### Card ask/bid v1.6.0 — tap-only transfer start, card-count detection
+
+Transfer can only be **started/resumed (and logged in) with a tap** on
+the big button — shake never starts the API scan; it only fires the
+bid/ask steps once the transfer is running.
+
+Card-count detection is more tolerant and self-diagnosing: owners
+parsing accepts OWNER blocks (text, NATION/NAME child, or
+nation/name/id attributes, several copy-count spellings), NATION
+blocks, and bare comma/space lists, and reads `NUM_OWNERS`; deck
+parsing accepts CARDID/CARD_ID/ID/DBID as child or attribute, a
+missing SEASON, and several copy-count spellings. The transfer log
+shows raw diagnostics per source (owners entries / NUM_OWNERS /
+parsed nations+copies, deck entries / id+season matches / copies,
+response tags) so a missed count can be reported exactly. When deck
+and owners counts disagree the larger is used and the disagreement is
+logged; if the owners list names no puppets, every puppet is
+deck-scanned instead of giving up.
