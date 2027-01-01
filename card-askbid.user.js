@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Card Ask/Bid 6271913 S4
 // @namespace    ns-mobile-farm
-// @version      1.8.0
+// @version      1.9.0
 // @description  One-card ask/bid tapper for NationStates card 6271913 season 4 only. Settings for mode (ask/bid/transfer), price and how many to add; transfer mode API-gifts puppet copies to main, then tap-through 10-value puppet bids and main asks; each tap sets the page's own price box and literally clicks its own submit button (ask: 'Submit offer to sell', bid: 'Submit Bid to Buy'). One tap = one submission; count persists across the reload. Shake motion (sensitivity + stop lockout) can trigger one ask/bid submission (never start/resume/login in transfer — tap only); hard lock until previous request returns. Never auto-submits.
 // @match        https://www.nationstates.net/page=deck/card=6271913/season=4*
 // @match        https://www.nationstates.net/*/page=deck/card=6271913/season=4*
@@ -13,7 +13,7 @@
 'use strict';
 
 /* ---- pure helpers (unit-tested in test-queue.js) ---- */
-const CA_VERSION = '1.8.0';
+const CA_VERSION = '1.9.0';
 const CA_CARD = '6271913';
 const CA_SEASON = '4';
 
@@ -558,6 +558,22 @@ function caParseBank(xml) {
   const v = Number(raw);
   return Number.isFinite(v) ? v : null;
 }
+/* NS API query form (Gold Retriever / Jeremy's endpoint):
+   api.cgi?q=cards+info;nationname=<nation> — semicolon separators,
+   '+' in q is the shard separator (must NOT be %2B-encoded, which
+   URLSearchParams does), and the nation param is nationname=,
+   not nation=. */
+function caApiQuery(params) {
+  const order = ['q', 'c', 'nationname', 'cardid', 'season', 'to',
+    'mode', 'token', 'script'];
+  const keys = Object.keys(params || {}).sort((a, b) => {
+    const ia = order.indexOf(a), ib = order.indexOf(b);
+    return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib);
+  });
+  return keys.map((k) => k + '=' + (k === 'q'
+    ? String(params[k]).replace(/[^A-Za-z0-9+]/g, '')
+    : encodeURIComponent(String(params[k])))).join(';');
+}
 function caParseApiSuccess(text) {
   const m = String(text || '').match(/<SUCCESS>([^<]*)<\/SUCCESS>/i);
   return m ? m[1].trim() : null;
@@ -713,7 +729,7 @@ if (typeof module !== 'undefined' && module.exports) {
     caCanonNation, caParsePuppets,
     caParseOverrides, caPasswordFor, CA_TRANSFER_PRICE, caParseOwners,
     caParseOwnersDetailed, caOwnersUsable, caOwnersCount, caCountDeckCopies, caDeckCountDetailed,
-    caXmlTagNames, caParseBank, caParseApiSuccess, caParseApiError,
+    caXmlTagNames, caParseBank, caApiQuery, caParseApiSuccess, caParseApiError,
     caBidsForBank, caBidCapacity, caBankScanDone, caTransferTotalsLine, caShuffle,
     caBuildBidQueue, caTransferNextAction,
     caApplyTransferOutcome, caSkipTransferCurrent, caSettingsSections,
@@ -1224,8 +1240,8 @@ if (typeof document !== 'undefined' &&
     for (let attempt = 0; attempt < 2; attempt++) {
       const wait = Math.max(0, 700 - (Date.now() - lastApiAt));
       if (wait) await sleep(wait);
-      const qs = new URLSearchParams(Object.assign(
-        { script: caScriptId() }, params)).toString();
+      const qs = caApiQuery(Object.assign(
+        { script: caScriptId() }, params));
       lastApiAt = Date.now();
       const res = await fetch(
         'https://www.nationstates.net/cgi-bin/api.cgi?' + qs, {
@@ -1236,7 +1252,7 @@ if (typeof document !== 'undefined' &&
               ? { 'Content-Type': 'application/x-www-form-urlencoded' } : {},
             opts.headers || {}),
           body: opts.method === 'POST'
-            ? new URLSearchParams(params).toString() : undefined,
+            ? caApiQuery(params) : undefined,
         });
       const text = await res.text();
       if (res.status === 429 && attempt === 0) {
@@ -1251,7 +1267,7 @@ if (typeof document !== 'undefined' &&
     throw new Error('API rate limited');
   }
   async function apiDeckCount(nation) {
-    const r = await apiFetch({ nation, q: 'cards+deck' });
+    const r = await apiFetch({ nationname: nation, q: 'cards+deck' });
     if (r.status !== 200) throw new Error('deck HTTP ' + r.status +
       (caParseApiError(r.text) ? ': ' + caParseApiError(r.text) : ''));
     const d = caDeckCountDetailed(r.text, CA_CARD, CA_SEASON);
@@ -1265,7 +1281,7 @@ if (typeof document !== 'undefined' &&
   async function apiGiftCopy(nation, main) {
     const password = caPasswordFor(settings, nation);
     if (!password) return { ok: false, message: 'no password for ' + nation };
-    const base = { nation, c: 'giftcard', cardid: CA_CARD,
+    const base = { nationname: nation, c: 'giftcard', cardid: CA_CARD,
       season: CA_SEASON, to: main };
     const prep = await apiFetch(Object.assign({}, base, { mode: 'prepare' }),
       { method: 'POST', headers: { 'X-Password': password } });
@@ -1448,8 +1464,8 @@ if (typeof document !== 'undefined' &&
         settings.puppets.filter((n) => n !== main));
       const entries = [];
       tLog('bank source: NationStates API q=cards+info per puppet ' +
-        '(nation=<puppet>), reading the <BANK> value from the ' +
-        'cards INFO shard — no page scraping, no password needed ' +
+        '(q=cards+info;nationname=<puppet>), reading the <BANK> value ' +
+        'from the cards INFO shard — no page scraping, no password needed ' +
         'for the bank read');
       setTotals({ banksTotal: shuffled.length, banksChecked: 0,
         bidCapacity: 0, bidNeeded: cardsAvailable });
@@ -1467,10 +1483,15 @@ if (typeof document !== 'undefined' &&
         if (cancelApi) throw new Error('cancelled');
         const nation = shuffled[i];
         try {
-          const r = await apiFetch({ nation, q: 'cards+info' });
+          const r = await apiFetch({ nationname: nation, q: 'cards+info' });
           const bank = r.status === 200 ? caParseBank(r.text) : null;
           if (bank == null) tLog('bank unknown for ' + nation +
-            ' (HTTP ' + r.status + ') — skipped');
+            ' (HTTP ' + r.status + ', tags ' +
+            caXmlTagNames(r.text).join('/') + ', ' +
+            r.text.length + ' chars' +
+            (caParseApiError(r.text)
+              ? ', API error: ' + caParseApiError(r.text) : '') +
+            ') — skipped');
           else {
             entries.push({ nation, bank });
             tLog(nation + ' bank ' + bank.toFixed(2) + ' → ' +

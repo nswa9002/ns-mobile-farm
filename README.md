@@ -590,3 +590,14 @@ Puppet banks come from the NationStates API, not the page: one
 `<BANK>` value from the cards INFO shard. No password is needed for
 that bank read. The transfer log states this source at the start of
 the bank scan.
+
+### Card ask/bid v1.9.0 — bank endpoint fix
+
+Bank reads were using the wrong API form. Compared against Gold
+Retriever's endpoint, requests now use the NationStates form
+`api.cgi?q=cards+info;nationname=<puppet>`: semicolon separators,
+`nationname=` (not `nation=`), and the `+` shard separator left
+unencoded (URLSearchParams was turning it into `%2B`). The same
+form now applies to deck, owners, and gift commands. If a bank
+still can't be read, the log shows the response tags, length, and
+any API error.

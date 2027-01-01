@@ -2689,7 +2689,7 @@ console.log('test-queue.js: compact settings assertions passed');
   assert.strictEqual(CA.caResponseState('<p>x</p>', 500, 'ask'), 'error');
   /* identification stamped at tap */
   const stamped = CA.caStampIdentified(target, 1234567890);
-  assert(stamped.includes('script=CardAskBid_1_8_0__card_6271913_s4'));
+  assert(stamped.includes('script=CardAskBid_1_9_0__card_6271913_s4'));
   assert(stamped.includes('userclick=1234567890'));
   console.log('test-queue.js: card ask/bid + farm exclusion assertions passed');
   /* exact page labels Jeremy read: ask "Submit offer to sell",
@@ -2733,7 +2733,7 @@ console.log('test-queue.js: compact settings assertions passed');
   /* UI wiring present in source */
   assert(cardSrc.includes('button.click()'), 'clicks page own button literally');
   assert(cardSrc.includes('ca_pending_6271913_s4'), 'pending persisted across reload');
-  assert(cardSrc.includes('@version      1.8.0'), 'card script version bumped');
+  assert(cardSrc.includes('@version      1.9.0'), 'card script version bumped');
   console.log('test-queue.js: card exact-label wiring assertions passed');
 
 }
@@ -2778,7 +2778,7 @@ console.log('test-queue.js: compact settings assertions passed');
   assert(src.includes("primaryAction('shake')"), 'shake submits');
   assert(src.includes('ca-motion-overlay'), 'motion overlay');
   assert(src.includes('id="ca-shakesens"') || src.includes('ca-shakesens'), 'sens setting');
-  assert(src.includes('@version      1.8.0'), 'version bumped');
+  assert(src.includes('@version      1.9.0'), 'version bumped');
   console.log('test-queue.js: card shake + hard-lock assertions passed');
 }
 
@@ -2905,7 +2905,7 @@ console.log('test-queue.js: compact settings assertions passed');
       "panel.querySelector('#ca-price').value",
       "panel.querySelector('#ca-puppets').value",
       "panel.querySelector('#ca-shakesens').value",
-      '@version      1.8.0'])
+      '@version      1.9.0'])
     assert(src.includes(frag), 'per-mode settings wiring: ' + frag);
   assert(!src.includes('Price (ask/bid modes)'), 'no mode suffix needed');
   console.log('test-queue.js: card per-mode settings assertions passed');
@@ -2998,7 +2998,7 @@ console.log('test-queue.js: compact settings assertions passed');
   for (const frag of ["fetchOwners('before')", "fetchOwners('after')",
       'already has ', '(owners endpoint)', 'now has ',
       'owners endpoint missing/zero', 'owners recount missing/zero',
-      '@version      1.8.0'])
+      '@version      1.9.0'])
     assert(src.includes(frag), 'v1.7 wiring: ' + frag);
   assert(!src.includes('copy sources differ'),
     'deck no longer overrides owners puppet counts');
@@ -3026,7 +3026,26 @@ console.log('test-queue.js: compact settings assertions passed');
   for (const frag of ['ca-progress-totals', 'caTransferTotalsLine(transfer.totals',
       'bank source: NationStates API q=cards+info per puppet',
       'reading the <BANK> value', 'setTotals({ bidsQueued: queued',
-      '@version      1.8.0'])
+      '@version      1.9.0'])
     assert(src.includes(frag), 'v1.8 wiring: ' + frag);
   console.log('test-queue.js: card running-totals assertions passed');
+}
+
+{
+  const CA = require('./card-askbid.user.js');
+  const fs = require('fs'), path = require('path');
+  const src = fs.readFileSync(path.join(__dirname, 'card-askbid.user.js'), 'utf8');
+  /* v1.9: Gold Retriever endpoint form q=cards+info;nationname= */
+  assert.strictEqual(CA.caApiQuery({ nationname: 'testlandia', q: 'cards+info' }),
+    'q=cards+info;nationname=testlandia');
+  assert.strictEqual(CA.caApiQuery({ nationname: 'a b', q: 'cards+deck', script: 'x y' }),
+    'q=cards+deck;nationname=a%20b;script=x%20y');
+  assert(!CA.caApiQuery({ q: 'card+owners', cardid: 6271913, season: 4 }).includes('%2B'));
+  for (const frag of ["nationname: nation, q: 'cards+info'",
+      "nationname: nation, q: 'cards+deck'",
+      "nationname: nation, c: 'giftcard'", 'caApiQuery(Object.assign(',
+      'bank unknown for', 'caXmlTagNames(r.text)'])
+    assert(src.includes(frag), 'v1.9 wiring: ' + frag);
+  assert(!src.includes("apiFetch({ nation,"), 'no nation= param left');
+  console.log('test-queue.js: card bank endpoint assertions passed');
 }
