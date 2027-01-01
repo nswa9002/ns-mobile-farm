@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Card Ask/Bid 6271913 S4
 // @namespace    ns-mobile-farm
-// @version      1.4.0
+// @version      1.5.0
 // @description  One-card ask/bid tapper for NationStates card 6271913 season 4 only. Settings for mode (ask/bid/transfer), price and how many to add; transfer mode API-gifts puppet copies to main, then tap-through 10-value puppet bids and main asks; each tap sets the page's own price box and literally clicks its own submit button (ask: 'Submit offer to sell', bid: 'Submit Bid to Buy'). One tap = one submission; count persists across the reload. Shake motion (sensitivity + stop lockout) can trigger one submission; hard lock until previous request returns. Never auto-submits.
 // @match        https://www.nationstates.net/page=deck/card=6271913/season=4*
 // @match        https://www.nationstates.net/*/page=deck/card=6271913/season=4*
@@ -13,7 +13,7 @@
 'use strict';
 
 /* ---- pure helpers (unit-tested in test-queue.js) ---- */
-const CA_VERSION = '1.4.0';
+const CA_VERSION = '1.5.0';
 const CA_CARD = '6271913';
 const CA_SEASON = '4';
 
@@ -468,6 +468,17 @@ function caShuffle(list, rng) {
   }
   return out;
 }
+/* Total bid capacity found so far; bank scan stops early once this
+   reaches the cards available on main — no need to check the rest. */
+function caBidCapacity(entries) {
+  return (entries || []).reduce((sum, e) => sum + Math.max(0,
+    e.capacity != null ? Math.floor(Number(e.capacity) || 0)
+      : caBidsForBank(e.bank)), 0);
+}
+function caBankScanDone(entries, cap) {
+  const need = Math.max(0, Math.floor(Number(cap) || 0));
+  return need === 0 || caBidCapacity(entries) >= need;
+}
 /* Random-order allocation, capped at cards available on main.
    Each puppet keeps at least 1 bank: capacity is caBidsForBank. */
 function caBuildBidQueue(entries, cap, rng) {
@@ -574,7 +585,8 @@ if (typeof module !== 'undefined' && module.exports) {
     caCanSubmit, caMotionOverlayDecision, caCanonNation, caParsePuppets,
     caParseOverrides, caPasswordFor, CA_TRANSFER_PRICE, caParseOwners,
     caCountDeckCopies, caParseBank, caParseApiSuccess, caParseApiError,
-    caBidsForBank, caShuffle, caBuildBidQueue, caTransferNextAction,
+    caBidsForBank, caBidCapacity, caBankScanDone, caShuffle,
+    caBuildBidQueue, caTransferNextAction,
     caApplyTransferOutcome, caSkipTransferCurrent, caSettingsSections,
   };
 }
@@ -1214,12 +1226,23 @@ if (typeof document !== 'undefined' &&
       tLog('cards available on ' + main + ': ' + cardsAvailable);
       saveTransfer();
 
-      /* Random-order bank scan; queue capped at cards available. */
+      /* Random-order bank scan; queue capped at cards available.
+         Stop early once found bid capacity covers every card on
+         main — no reason to keep checking the remaining puppets. */
       const shuffled = caShuffle(
         settings.puppets.filter((n) => n !== main));
       const entries = [];
       setProgress(0, Math.max(1, shuffled.length), 'Checking puppet banks');
+      let banksChecked = 0;
       for (let i = 0; i < shuffled.length; i++) {
+        if (caBankScanDone(entries, cardsAvailable)) {
+          tLog('bid capacity ' + caBidCapacity(entries) +
+            ' covers ' + cardsAvailable + ' cards on ' + main +
+            ' — stopping bank scan early, ' +
+            (shuffled.length - i) + ' puppets unchecked');
+          break;
+        }
+        banksChecked = i + 1;
         if (cancelApi) throw new Error('cancelled');
         const nation = shuffled[i];
         try {
@@ -1246,7 +1269,8 @@ if (typeof document !== 'undefined' &&
       transfer.bidsPlaced = transfer.bidsPlaced || 0;
       const queued = transfer.queue.reduce((a, e) => a + e.total, 0);
       tLog('bid queue: ' + queued + ' bids across ' +
-        transfer.queue.length + ' puppets (cap ' + cardsAvailable + ')');
+        transfer.queue.length + ' puppets (cap ' + cardsAvailable +
+        ', banks checked ' + banksChecked + '/' + shuffled.length + ')');
       transfer.phase = transfer.queue.length ? 'bids' : 'asks';
       transfer.asksRemaining = transfer.queue.length
         ? 0 : (transfer.bidsPlaced || 0);

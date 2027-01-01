@@ -538,3 +538,10 @@ saving): **Ask/Bid** show price, number to add, and Motion;
 **Transfer** shows main nation, puppets, passwords, skip/reset/log,
 and Motion. Hidden fields keep their values, so saving in one mode
 never wipes another mode's settings.
+
+### Card ask/bid v1.5.0 — bank scan stops early
+
+Transfer mode's bank scan now stops as soon as the bid capacity found
+so far covers every card available on main — remaining puppets are not
+checked. The transfer log says how many were left unchecked, and the
+bid-queue line shows banks checked out of the puppet total.
