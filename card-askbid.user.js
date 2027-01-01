@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Card Ask/Bid 6271913 S4
 // @namespace    ns-mobile-farm
-// @version      1.9.0
+// @version      1.10.0
 // @description  One-card ask/bid tapper for NationStates card 6271913 season 4 only. Settings for mode (ask/bid/transfer), price and how many to add; transfer mode API-gifts puppet copies to main, then tap-through 10-value puppet bids and main asks; each tap sets the page's own price box and literally clicks its own submit button (ask: 'Submit offer to sell', bid: 'Submit Bid to Buy'). One tap = one submission; count persists across the reload. Shake motion (sensitivity + stop lockout) can trigger one ask/bid submission (never start/resume/login in transfer — tap only); hard lock until previous request returns. Never auto-submits.
 // @match        https://www.nationstates.net/page=deck/card=6271913/season=4*
 // @match        https://www.nationstates.net/*/page=deck/card=6271913/season=4*
@@ -13,7 +13,7 @@
 'use strict';
 
 /* ---- pure helpers (unit-tested in test-queue.js) ---- */
-const CA_VERSION = '1.9.0';
+const CA_VERSION = '1.10.0';
 const CA_CARD = '6271913';
 const CA_SEASON = '4';
 
@@ -717,6 +717,80 @@ function caSkipTransferCurrent(state) {
   return st;
 }
 
+
+/* ---- error handling (pure, unit-tested) ---- */
+function caErrorMessage(e) {
+  if (e == null) return 'unknown error';
+  if (typeof e === 'string') return e.slice(0, 300);
+  const msg = e.message || e.reason && (e.reason.message || e.reason) || e;
+  return String(msg).slice(0, 300);
+}
+function caClassifyError(e) {
+  const stack = String((e && (e.stack || e.reason && e.reason.stack)) || '');
+  const file = String((e && (e.filename || e.source)) || '');
+  if (/card-askbid|CardAskBid|ca[A-Z]/.test(stack + ' ' + file)) return 'own';
+  return stack || file ? 'foreign' : 'own';
+}
+function caErrorEntry(context, e, meta) {
+  meta = meta || {};
+  return { at: meta.at || null, context: String(context || 'unknown').slice(0, 80),
+    message: caErrorMessage(e), kind: caClassifyError(e),
+    version: CA_VERSION, path: String(meta.path || '').slice(0, 200),
+    mode: meta.mode || null, phase: meta.phase || null,
+    mayHaveLanded: !!meta.mayHaveLanded };
+}
+function caAppendErrorLog(list, entry, max) {
+  return (Array.isArray(list) ? list : []).concat([entry])
+    .slice(-(max || 20));
+}
+function caRetryAdvice(context, mayHaveLanded) {
+  if (mayHaveLanded)
+    return 'It may have landed — do not retry blindly; verify on the page / resume scan first.';
+  if (/owners|bank|deck|read|scan/i.test(String(context || '')))
+    return 'Nothing was submitted — safe to tap Resume / retry.';
+  return 'State is preserved — check the status/log, then retry or reset in ⚙.';
+}
+function caNormalizeTransferState(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const st = Object.assign({}, raw);
+  st.phase = ['api','api-error','bids','asks','done','cancelled'].includes(st.phase)
+    ? st.phase : 'api-error';
+  st.queue = (Array.isArray(st.queue) ? st.queue : []).filter(
+    (e) => e && typeof e === 'object').map((e) => ({
+      nation: caCanonNation(e.nation), bank: Number(e.bank) || 0,
+      total: Math.max(0, Math.floor(Number(e.total) || 0)),
+      remaining: Math.max(0, Math.floor(Number(e.remaining) || 0)) }))
+    .filter((e) => e.nation);
+  st.queueIndex = Math.min(st.queue.length,
+    Math.max(0, Math.floor(Number(st.queueIndex) || 0)));
+  for (const k of ['transferred','bidsPlaced','asksPlaced','asksRemaining','asksTotal'])
+    st[k] = Math.max(0, Math.floor(Number(st[k]) || 0));
+  st.log = (Array.isArray(st.log) ? st.log : []).map(String).slice(-80);
+  st.failures = (Array.isArray(st.failures) ? st.failures : [])
+    .map(String).slice(-40);
+  st.totals = st.totals && typeof st.totals === 'object' ? st.totals : {};
+  st.progress = st.progress && typeof st.progress === 'object'
+    ? st.progress : { done: 0, total: 1, label: 'Recovered state' };
+  return st;
+}
+function caDiagnosticsText(info) {
+  const d = info || {};
+  const lines = ['Card Ask/Bid diagnostics',
+    'version: ' + CA_VERSION,
+    'path: ' + String(d.path || ''),
+    'mode: ' + String(d.mode || '?') + ' phase: ' + String(d.phase || '?'),
+    'branch: ' + String(d.branch || '?'),
+    'logged nation: ' + String(d.loggedNation || 'unknown'),
+    'errors:'];
+  for (const e of (d.errors || []).slice(-10))
+    lines.push('- [' + (e.kind || '?') + '] ' + e.context + ': ' + e.message);
+  if (!(d.errors || []).length) lines.push('- none recorded');
+  lines.push('transfer log:');
+  for (const l of (d.transferLog || []).slice(-30)) lines.push('- ' + l);
+  if (!(d.transferLog || []).length) lines.push('- none');
+  return lines.join('\n').slice(0, 6000);
+}
+
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     CA_VERSION, CA_CARD, CA_SEASON, caIsTargetCard, caFormatPrice,
@@ -733,12 +807,59 @@ if (typeof module !== 'undefined' && module.exports) {
     caBidsForBank, caBidCapacity, caBankScanDone, caTransferTotalsLine, caShuffle,
     caBuildBidQueue, caTransferNextAction,
     caApplyTransferOutcome, caSkipTransferCurrent, caSettingsSections,
+    caErrorMessage, caClassifyError, caErrorEntry, caAppendErrorLog,
+    caRetryAdvice, caNormalizeTransferState, caDiagnosticsText,
   };
 }
 
 /* ---- page UI (browser only) ---- */
 if (typeof document !== 'undefined' &&
     typeof location !== 'undefined' && caIsTargetCard(location.href)) {
+  /* Error capture first: never crash silently. Foreign page errors
+     are logged separately and never replace our controls/status. */
+  const CA_ERROR_KEY = 'ca_errors_6271913_s4';
+  const caUi = { render: null, tLog: null, mode: null, phase: null,
+    branch: 'boot', loggedNation: null, transferLog: null };
+  let caErrors = [];
+  try { caErrors = JSON.parse(localStorage.getItem(CA_ERROR_KEY) || '[]'); }
+  catch (e) { caErrors = []; }
+  if (!Array.isArray(caErrors)) caErrors = [];
+  function caRecordError(context, e, opts) {
+    opts = opts || {};
+    try {
+      const entry = caErrorEntry(context, e, { at: Date.now(),
+        path: location.pathname + location.search,
+        mode: caUi.mode && caUi.mode(), phase: caUi.phase && caUi.phase(),
+        mayHaveLanded: opts.mayHaveLanded });
+      caErrors = caAppendErrorLog(caErrors, entry, 20);
+      try { localStorage.setItem(CA_ERROR_KEY, JSON.stringify(caErrors)); }
+      catch (err) {}
+      if (entry.kind === 'foreign' && !opts.forceStatus) return entry;
+      const msg = 'Error (' + context + '): ' + entry.message + ' ' +
+        caRetryAdvice(context, opts.mayHaveLanded) +
+        ' Open ⚙ → Copy diagnostics if it repeats.';
+      try { if (caUi.tLog) caUi.tLog(msg); } catch (err) {}
+      try { if (caUi.render) caUi.render(msg); } catch (err) {}
+      return entry;
+    } catch (err) { return null; }
+  }
+  window.addEventListener('error', (ev) => {
+    caRecordError('window error', ev.error || ev.message || ev);
+  });
+  window.addEventListener('unhandledrejection', (ev) => {
+    caRecordError('unhandled rejection', ev.reason || ev);
+  });
+  function caSafe(context, fn) {
+    return function (...args) {
+      try {
+        const r = fn.apply(this, args);
+        if (r && typeof r.catch === 'function')
+          r.catch((e) => caRecordError(context, e));
+        return r;
+      } catch (e) { caRecordError(context, e); return undefined; }
+    };
+  }
+  function caInit() {
   const LS_KEY = 'ca_settings_6271913_s4';
   const PENDING_KEY = 'ca_pending_6271913_s4';
   const TRANSFER_KEY = 'ca_transfer_6271913_s4';
@@ -764,7 +885,7 @@ if (typeof document !== 'undefined' &&
   if (storedSettings) settings = caNormalizeSettings(storedSettings);
   function save() { writeStored(LS_KEY, settings); }
 
-  let transfer = readStored(TRANSFER_KEY);
+  let transfer = caNormalizeTransferState(readStored(TRANSFER_KEY));
   function saveTransfer() { writeStored(TRANSFER_KEY, transfer); }
   function tLog(msg) {
     if (!transfer) return;
@@ -875,6 +996,8 @@ if (typeof document !== 'undefined' &&
     '<label>Shake sensitivity (lower = gentler)<br><input id="ca-shakesens" type="number" step="0.5" min="1" max="30" inputmode="decimal" style="' + inputCss + '"></label><br><br>' +
     '<label>Shake lockout / stop time (ms)<br><input id="ca-shakelock" type="number" step="50" min="0" max="2000" inputmode="numeric" style="' + inputCss + '"></label><br><br>' +
     '<button id="ca-enable-motion" style="width:100%;height:56px;font-size:18px;background:#24365e;color:#f5ecd7;border:2px solid #c9a227;margin-bottom:12px">Enable motion</button></div>' +
+    '<button id="ca-copy-diag" style="width:100%;height:52px;font-size:17px;background:#24365e;color:#f5ecd7;border:1px solid #c9a227;margin-bottom:12px">Copy diagnostics</button>' +
+    '<div id="ca-diag-out" style="white-space:pre-wrap;font-size:12px;background:#101c30;padding:10px;margin-bottom:14px;display:none"></div>' +
     '<button id="ca-save" style="width:100%;height:64px;font-size:20px;' +
     'background:#1d3a5f;color:#f5ecd7;border:2px solid #c9a227">' +
     'Save &amp; close</button>';
@@ -968,6 +1091,12 @@ if (typeof document !== 'undefined' &&
       ? transfer.log.slice(-30).join('\n') : 'No transfer log yet.';
   }
 
+  caUi.render = (m) => { try { render(m); } catch (e) {} };
+  caUi.tLog = tLog;
+  caUi.mode = () => settings.mode;
+  caUi.phase = () => transfer && transfer.phase;
+  caUi.loggedNation = loggedNation;
+  caUi.transferLog = () => transfer && transfer.log;
   function collectControls() {
     const forms = Array.from(document.querySelectorAll('form'));
     const els = Array.from(document.querySelectorAll('input,button'));
@@ -1048,12 +1177,29 @@ if (typeof document !== 'undefined' &&
     panel.querySelector('#ca-shakesens').value = String(settings.shakeSens);
     panel.querySelector('#ca-shakelock').value = String(settings.shakeLockout);
   }
-  gear.addEventListener('click', () => {
+  panel.querySelector('#ca-copy-diag').addEventListener('click',
+    caSafe('copy diagnostics', async () => {
+      const text = caDiagnosticsText({
+        path: location.pathname + location.search,
+        mode: settings.mode, phase: transfer && transfer.phase,
+        branch: caUi.branch, loggedNation: loggedNation(),
+        errors: caErrors, transferLog: transfer && transfer.log });
+      const out = panel.querySelector('#ca-diag-out');
+      out.style.display = 'block'; out.textContent = text;
+      try {
+        await navigator.clipboard.writeText(text);
+        render('Diagnostics copied. ' + defaultStatus());
+      } catch (e) {
+        render('Diagnostics shown in ⚙ — long-press to copy. ' +
+          caErrorMessage(e));
+      }
+    }));
+  gear.addEventListener('click', caSafe('open settings', () => {
     fillPanel();
     panel.style.display = panel.style.display === 'none' ? 'block' : 'none';
     render();
-  });
-  panel.querySelector('#ca-save').addEventListener('click', () => {
+  }));
+  panel.querySelector('#ca-save').addEventListener('click', caSafe('save settings', () => {
     settings = caNormalizeSettings({
       mode: panel.querySelector('#ca-mode').value,
       price: panel.querySelector('#ca-price').value,
@@ -1076,8 +1222,8 @@ if (typeof document !== 'undefined' &&
     panel.style.display = 'none';
     render(defaultStatus());
     motionOverlaySync();
-  });
-  panel.querySelector('#ca-transfer-reset').addEventListener('click', () => {
+  }));
+  panel.querySelector('#ca-transfer-reset').addEventListener('click', caSafe('transfer reset', () => {
     cancelApi = true;
     transfer = null;
     saveTransfer();
@@ -1089,8 +1235,8 @@ if (typeof document !== 'undefined' &&
     setOtherSubmits(false, null);
     panel.style.display = 'none';
     render('Transfer cancelled/reset. ' + defaultStatus());
-  });
-  panel.querySelector('#ca-transfer-skip').addEventListener('click', () => {
+  }));
+  panel.querySelector('#ca-transfer-skip').addEventListener('click', caSafe('transfer skip', () => {
     if (!transfer || locked || pending || apiRunning) {
       render('Cannot skip while a request is in flight.');
       return;
@@ -1100,7 +1246,7 @@ if (typeof document !== 'undefined' &&
     saveTransfer();
     panel.style.display = 'none';
     render(defaultStatus());
-  });
+  }));
 
   function setOtherSubmits(disabled, except) {
     document.querySelectorAll(
@@ -1148,7 +1294,12 @@ if (typeof document !== 'undefined' &&
     form.querySelector('[name=password]').value = password;
     document.body.appendChild(form);
     if (transfer) tLog('login tap for ' + nation);
-    form.submit();
+    try { form.submit(); } catch (e) {
+      locked = false; setOtherSubmits(false, null);
+      caRecordError('login submit ' + nation, e);
+      render('Login submit failed: ' + caErrorMessage(e) +
+        ' — nothing sent, safe to tap again.');
+    }
   }
 
   function handleMarketOutcome(outcome, mode, price, isTransfer, nation) {
@@ -1205,9 +1356,16 @@ if (typeof document !== 'undefined' &&
     writeStored(PENDING_KEY, pending);
     const beforeText = document.body ? document.body.innerText : '';
     setInputValue(input, caFormatPrice(price));
-    button.click();
+    try { button.click(); } catch (e) {
+      pending = null; writeStored(PENDING_KEY, null);
+      locked = false; setOtherSubmits(false, button);
+      caRecordError('market submit click', e);
+      render('Submit click failed: ' + caErrorMessage(e) +
+        ' — count unchanged, safe to tap again. ' + controlsStatus(found, mode));
+      return;
+    }
     let waited = 0;
-    const timer = setInterval(() => {
+    const timer = setInterval(caSafe('market response watch', () => {
       waited += 500;
       const text = document.body ? document.body.innerText : '';
       const outcome = text !== beforeText
@@ -1229,7 +1387,7 @@ if (typeof document !== 'undefined' &&
         nation || loggedNation());
       render();
       motionOverlaySync();
-    }, 500);
+    }), 500);
   }
 
   /* ---- transfer API phase (no taps, progress bar) ---- */
@@ -1287,13 +1445,13 @@ if (typeof document !== 'undefined' &&
       { method: 'POST', headers: { 'X-Password': password } });
     const token = caParseApiSuccess(prep.text);
     if (prep.status !== 200 || !token || !prep.pin)
-      return { ok: false, message: 'gift prepare HTTP ' + prep.status +
+      return { ok: false, stage: 'prepare', mayHaveLanded: false, message: 'gift prepare HTTP ' + prep.status +
         (caParseApiError(prep.text) ? ': ' + caParseApiError(prep.text) : '') };
     const exec = await apiFetch(
       Object.assign({}, base, { mode: 'execute', token }),
       { method: 'POST', headers: { 'X-Pin': prep.pin } });
     if (exec.status !== 200 || caParseApiSuccess(exec.text) == null)
-      return { ok: false, message: 'gift execute HTTP ' + exec.status +
+      return { ok: false, stage: 'execute', mayHaveLanded: true, message: 'gift execute HTTP ' + exec.status +
         (caParseApiError(exec.text) ? ': ' + caParseApiError(exec.text) : '') };
     return { ok: true };
   }
@@ -1333,6 +1491,7 @@ if (typeof document !== 'undefined' &&
          copies already on main, before and after gifting. Deck
          scans are fallback only when owners is missing/zero. */
       async function fetchOwners(label) {
+       try {
         const res = await apiFetch(
           { cardid: CA_CARD, season: CA_SEASON, q: 'card+owners' });
         if (res.status !== 200) {
@@ -1352,6 +1511,12 @@ if (typeof document !== 'undefined' &&
           ', ' + res.text.length + ' chars' +
           (apiErr ? ', API error: ' + apiErr : '') + ')');
         return diag;
+       } catch (e) {
+        tLog(label + ' owners read failed: ' + caErrorMessage(e) +
+          ' — continuing with fallback; nothing submitted, safe to resume');
+        caRecordError(label + ' owners read', e);
+        return null;
+       }
       }
       setProgress(0, 1, 'Reading owners');
       const ownersDiag = await fetchOwners('before');
@@ -1372,7 +1537,7 @@ if (typeof document !== 'undefined' &&
         try { mainBefore = (await apiDeckCount(main)).copies; }
         catch (e) {
           mainBefore = 0;
-          tLog('main deck fallback failed: ' + e.message);
+          tLog('main deck fallback failed: ' + caErrorMessage(e) + ' — continuing'); caRecordError('main deck read', e);
         }
       }
       transfer.mainBefore = mainBefore;
@@ -1401,14 +1566,28 @@ if (typeof document !== 'undefined' &&
       for (const item of giftPlan) {
         for (let i = 0; i < item.copies; i++) {
           if (cancelApi) throw new Error('cancelled');
-          const r = await apiGiftCopy(item.nation, main);
+          let r;
+          try { r = await apiGiftCopy(item.nation, main); }
+          catch (e) {
+            r = { ok: false, stage: 'network', mayHaveLanded: true,
+              message: caErrorMessage(e) };
+            caRecordError('gift ' + item.nation, e,
+              { mayHaveLanded: true });
+          }
           giftDone += 1;
           if (r.ok) {
             transfer.transferred = (transfer.transferred || 0) + 1;
             tLog('gifted copy ' + (i + 1) + '/' + item.copies +
               ' from ' + item.nation + ' to ' + main);
           } else {
-            tLog('gift FAILED ' + item.nation + ': ' + r.message);
+            transfer.failures = (transfer.failures || []).concat(
+              [item.nation + ': ' + r.message]).slice(-40);
+            tLog('gift FAILED ' + item.nation + ': ' + r.message +
+              (r.mayHaveLanded
+                ? ' — may have landed; not auto-retried, Resume rescans owners first'
+                : ' — safe to retry on Resume') +
+              '; continuing with next puppet');
+            saveTransfer();
             setProgress(giftDone, Math.max(1, giftTotal),
               'Gifting copies to ' + main);
             setTotals({ gifted: transfer.transferred || 0,
@@ -1498,7 +1677,9 @@ if (typeof document !== 'undefined' &&
               caBidsForBank(bank) + ' bids capacity');
           }
         } catch (e) {
-          tLog('bank check ' + nation + ' failed: ' + e.message);
+          tLog('bank check ' + nation + ' failed: ' + caErrorMessage(e) +
+            ' — skipped, continuing; nothing submitted');
+          caRecordError('bank read ' + nation, e);
         }
         setProgress(i + 1, Math.max(1, shuffled.length),
           'Checking puppet banks');
@@ -1536,9 +1717,12 @@ if (typeof document !== 'undefined' &&
         render('Transfer cancelled.');
       } else {
         transfer.phase = 'api-error';
-        tLog('transfer API error: ' + e.message);
-        render('Transfer API error: ' + e.message +
-          ' — tap Resume to retry (rescan avoids double-gifting).');
+        tLog('transfer API error: ' + caErrorMessage(e) +
+          ' — state preserved (gifted ' + (transfer.transferred || 0) + ')');
+        caRecordError('transfer API phase', e);
+        render('Transfer API error: ' + caErrorMessage(e) +
+          ' State preserved — tap Resume to retry (rescan avoids ' +
+          'double-gifting). Copy diagnostics in ⚙ if it repeats.');
       }
       saveTransfer();
     } finally {
@@ -1565,7 +1749,7 @@ if (typeof document !== 'undefined' &&
       return;
     }
     if (action.kind === 'start' || action.kind === 'resume-api')
-      runTransferApi();
+      runTransferApi().catch((e) => caRecordError('transfer scan start', e));
     else if (action.kind === 'login') submitLogin(action.nation, source);
     else if (action.kind === 'bid' || action.kind === 'ask')
       submitMarket(action.mode, CA_TRANSFER_PRICE, action.count,
@@ -1576,7 +1760,7 @@ if (typeof document !== 'undefined' &&
       render(defaultStatus());
     } else render(defaultStatus());
   }
-  bar.addEventListener('click', () => primaryAction('tap'));
+  bar.addEventListener('click', caSafe('primary tap', () => primaryAction('tap')));
 
   /* ---- shake motion (same as farm) ---- */
   let shakeSt = null, motionArmed = false, motionDenied = false,
@@ -1656,7 +1840,7 @@ if (typeof document !== 'undefined' &&
     motionOverlaySync();
   });
   panel.querySelector('#ca-enable-motion').addEventListener('click', enableMotion);
-  window.addEventListener('devicemotion', (e) => {
+  window.addEventListener('devicemotion', caSafe('devicemotion', (e) => {
     if (!motionArmed) { motionArmed = true; motionDenied = false; motionOverlaySync(); }
     if (!settings.shakeOn || panel.style.display !== 'none') return;
     if (Date.now() < motionGraceUntil) return;
@@ -1666,7 +1850,7 @@ if (typeof document !== 'undefined' &&
       { sensitivity: settings.shakeSens, lockoutMs: settings.shakeLockout });
     shakeSt = r.state;
     if (r.fire) primaryAction('shake'); /* hard lock inside */
-  });
+  }));
   if (settings.shakeOn && !motionNeedsPermission() &&
       typeof DeviceMotionEvent !== 'undefined') motionArmed = true;
   setInterval(motionOverlaySync, 700);
@@ -1680,4 +1864,25 @@ if (typeof document !== 'undefined' &&
   document.body.style.paddingBottom = '230px';
   render(returnMsg ? returnMsg + ' ' + defaultStatus() : defaultStatus());
   motionOverlaySync();
+  }
+  try { caInit(); } catch (e) {
+    caRecordError('init', e, { forceStatus: true });
+    try {
+      const b = document.createElement('button');
+      b.textContent = 'Card Ask/Bid error — tap to reload';
+      b.style.cssText = 'position:fixed;left:0;right:0;bottom:0;z-index:99999;' +
+        'height:120px;background:#4a2430;color:#f5ecd7;border:0;' +
+        'border-top:3px solid #c9a227;font:700 22px Georgia,serif';
+      b.addEventListener('click', () => location.reload());
+      const st = document.createElement('div');
+      st.textContent = 'Error (init): ' + caErrorMessage(e) +
+        ' State/settings are preserved in storage. Reload, or reset ' +
+        'the script data if it repeats.';
+      st.style.cssText = 'position:fixed;left:0;right:0;bottom:120px;' +
+        'z-index:99999;background:rgba(10,18,32,.96);color:#f5ecd7;' +
+        'padding:10px 12px;font:14px sans-serif;text-align:center';
+      document.body.appendChild(st);
+      document.body.appendChild(b);
+    } catch (err) {}
+  }
 }

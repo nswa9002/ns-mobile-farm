@@ -601,3 +601,24 @@ unencoded (URLSearchParams was turning it into `%2B`). The same
 form now applies to deck, owners, and gift commands. If a bank
 still can't be read, the log shows the response tags, length, and
 any API error.
+
+### Card ask/bid v1.10.0 — error handling
+
+The script no longer crashes silently. Global `error` /
+`unhandledrejection` capture is installed before init, init itself is
+guarded (a failure shows an error bar with tap-to-reload instead of a
+plain page), and every tap/settings/motion handler is wrapped so a
+throw becomes a labelled status. Foreign page errors are logged
+separately and never replace the controls. Corrupt saved transfer
+state is healed on load instead of killing startup.
+
+In the transfer API phase, per-puppet failures continue instead of
+aborting the run: an owners read failure falls back to deck scans, a
+gift failure is recorded and the next puppet is tried (an execute
+failure "may have landed" — it is never auto-retried, and Resume
+rescans owners first), and a bank read failure skips that puppet.
+State (gifted count, totals, log, failures) is preserved across
+errors, and the bar/status always shows the error plus the next step
+(retry-safe vs may-have-landed). ⚙ has **Copy diagnostics**
+(version, path, mode/phase, recent errors, transfer log — no
+passwords) for reporting a repeat failure.
