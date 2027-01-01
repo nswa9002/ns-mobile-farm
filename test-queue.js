@@ -2689,7 +2689,7 @@ console.log('test-queue.js: compact settings assertions passed');
   assert.strictEqual(CA.caResponseState('<p>x</p>', 500, 'ask'), 'error');
   /* identification stamped at tap */
   const stamped = CA.caStampIdentified(target, 1234567890);
-  assert(stamped.includes('script=CardAskBid_1_7_0__card_6271913_s4'));
+  assert(stamped.includes('script=CardAskBid_1_8_0__card_6271913_s4'));
   assert(stamped.includes('userclick=1234567890'));
   console.log('test-queue.js: card ask/bid + farm exclusion assertions passed');
   /* exact page labels Jeremy read: ask "Submit offer to sell",
@@ -2733,7 +2733,7 @@ console.log('test-queue.js: compact settings assertions passed');
   /* UI wiring present in source */
   assert(cardSrc.includes('button.click()'), 'clicks page own button literally');
   assert(cardSrc.includes('ca_pending_6271913_s4'), 'pending persisted across reload');
-  assert(cardSrc.includes('@version      1.7.0'), 'card script version bumped');
+  assert(cardSrc.includes('@version      1.8.0'), 'card script version bumped');
   console.log('test-queue.js: card exact-label wiring assertions passed');
 
 }
@@ -2778,7 +2778,7 @@ console.log('test-queue.js: compact settings assertions passed');
   assert(src.includes("primaryAction('shake')"), 'shake submits');
   assert(src.includes('ca-motion-overlay'), 'motion overlay');
   assert(src.includes('id="ca-shakesens"') || src.includes('ca-shakesens'), 'sens setting');
-  assert(src.includes('@version      1.7.0'), 'version bumped');
+  assert(src.includes('@version      1.8.0'), 'version bumped');
   console.log('test-queue.js: card shake + hard-lock assertions passed');
 }
 
@@ -2905,7 +2905,7 @@ console.log('test-queue.js: compact settings assertions passed');
       "panel.querySelector('#ca-price').value",
       "panel.querySelector('#ca-puppets').value",
       "panel.querySelector('#ca-shakesens').value",
-      '@version      1.7.0'])
+      '@version      1.8.0'])
     assert(src.includes(frag), 'per-mode settings wiring: ' + frag);
   assert(!src.includes('Price (ask/bid modes)'), 'no mode suffix needed');
   console.log('test-queue.js: card per-mode settings assertions passed');
@@ -2998,11 +2998,35 @@ console.log('test-queue.js: compact settings assertions passed');
   for (const frag of ["fetchOwners('before')", "fetchOwners('after')",
       'already has ', '(owners endpoint)', 'now has ',
       'owners endpoint missing/zero', 'owners recount missing/zero',
-      '@version      1.7.0'])
+      '@version      1.8.0'])
     assert(src.includes(frag), 'v1.7 wiring: ' + frag);
   assert(!src.includes('copy sources differ'),
     'deck no longer overrides owners puppet counts');
   assert(!src.includes('main count sources differ'),
     'deck no longer overrides owners main count');
   console.log('test-queue.js: card owners-primary assertions passed');
+}
+
+{
+  const CA = require('./card-askbid.user.js');
+  const fs = require('fs'), path = require('path');
+  const src = fs.readFileSync(path.join(__dirname, 'card-askbid.user.js'), 'utf8');
+  /* v1.8: running totals on loading bar + bank source log */
+  assert.strictEqual(CA.caTransferTotalsLine(
+    { cardsOnMain: 12, gifted: 5, bidCapacity: 9, bidNeeded: 12,
+      banksChecked: 20, banksTotal: 80, bidsQueued: 0 }, '9005'),
+    'Cards on 9005: 12 · gifted: 5 · bid capacity: 9/12 needed · ' +
+    'banks checked: 20/80 · bids queued: 0');
+  assert(CA.caTransferTotalsLine({}, '9005').includes('Cards on 9005: ?'),
+    'unknown totals show ?');
+  assert.strictEqual(CA.caTransferTotalsLine(
+    { cardsOnMain: 3, gifted: 3, bidCapacity: 3, bidNeeded: 3,
+      banksChecked: 2, banksTotal: 2, bidsQueued: 3 }, '9005')
+    .includes('bids queued: 3'), true);
+  for (const frag of ['ca-progress-totals', 'caTransferTotalsLine(transfer.totals',
+      'bank source: NationStates API q=cards+info per puppet',
+      'reading the <BANK> value', 'setTotals({ bidsQueued: queued',
+      '@version      1.8.0'])
+    assert(src.includes(frag), 'v1.8 wiring: ' + frag);
+  console.log('test-queue.js: card running-totals assertions passed');
 }

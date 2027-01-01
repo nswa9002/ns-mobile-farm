@@ -576,3 +576,17 @@ again after gifting — the log shows both counts. Deck scans
 (`q=cards+deck`) now run only as a fallback when the owners result
 is missing or zero; a nation absent from a usable owners list owns
 zero and is not deck-scanned.
+
+
+### Card ask/bid v1.8.0 — running totals on the loading bar
+
+The transfer loading bar now shows running totals under the progress
+label, updated live through the API phase: cards on main, gifted so
+far, bid capacity found vs needed (= cards on main), banks checked
+out of the puppet total, and bids queued once the queue is built.
+
+Puppet banks come from the NationStates API, not the page: one
+`q=cards+info` read per puppet (`nation=<puppet>`), reading the
+`<BANK>` value from the cards INFO shard. No password is needed for
+that bank read. The transfer log states this source at the start of
+the bank scan.

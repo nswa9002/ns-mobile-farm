@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Card Ask/Bid 6271913 S4
 // @namespace    ns-mobile-farm
-// @version      1.7.0
+// @version      1.8.0
 // @description  One-card ask/bid tapper for NationStates card 6271913 season 4 only. Settings for mode (ask/bid/transfer), price and how many to add; transfer mode API-gifts puppet copies to main, then tap-through 10-value puppet bids and main asks; each tap sets the page's own price box and literally clicks its own submit button (ask: 'Submit offer to sell', bid: 'Submit Bid to Buy'). One tap = one submission; count persists across the reload. Shake motion (sensitivity + stop lockout) can trigger one ask/bid submission (never start/resume/login in transfer — tap only); hard lock until previous request returns. Never auto-submits.
 // @match        https://www.nationstates.net/page=deck/card=6271913/season=4*
 // @match        https://www.nationstates.net/*/page=deck/card=6271913/season=4*
@@ -13,7 +13,7 @@
 'use strict';
 
 /* ---- pure helpers (unit-tested in test-queue.js) ---- */
-const CA_VERSION = '1.7.0';
+const CA_VERSION = '1.8.0';
 const CA_CARD = '6271913';
 const CA_SEASON = '4';
 
@@ -591,6 +591,21 @@ function caBankScanDone(entries, cap) {
   const need = Math.max(0, Math.floor(Number(cap) || 0));
   return need === 0 || caBidCapacity(entries) >= need;
 }
+/* Running totals shown on the transfer loading bar. All counts are
+   live: cards on main (owners endpoint), gifted this run, bid
+   capacity found vs needed (= cards on main), banks checked, and
+   bids queued once the queue is built. */
+function caTransferTotalsLine(totals, mainNation) {
+  const t = totals || {};
+  const num = (v) => v == null || !Number.isFinite(Number(v))
+    ? '?' : String(Math.max(0, Math.floor(Number(v))));
+  return 'Cards on ' + (caCanonNation(mainNation) || 'main') + ': ' +
+    num(t.cardsOnMain) + ' · gifted: ' + num(t.gifted || 0) +
+    ' · bid capacity: ' + num(t.bidCapacity || 0) + '/' +
+    num(t.bidNeeded) + ' needed · banks checked: ' +
+    num(t.banksChecked || 0) + '/' + num(t.banksTotal) +
+    ' · bids queued: ' + num(t.bidsQueued || 0);
+}
 /* Random-order allocation, capped at cards available on main.
    Each puppet keeps at least 1 bank: capacity is caBidsForBank. */
 function caBuildBidQueue(entries, cap, rng) {
@@ -699,7 +714,7 @@ if (typeof module !== 'undefined' && module.exports) {
     caParseOverrides, caPasswordFor, CA_TRANSFER_PRICE, caParseOwners,
     caParseOwnersDetailed, caOwnersUsable, caOwnersCount, caCountDeckCopies, caDeckCountDetailed,
     caXmlTagNames, caParseBank, caParseApiSuccess, caParseApiError,
-    caBidsForBank, caBidCapacity, caBankScanDone, caShuffle,
+    caBidsForBank, caBidCapacity, caBankScanDone, caTransferTotalsLine, caShuffle,
     caBuildBidQueue, caTransferNextAction,
     caApplyTransferOutcome, caSkipTransferCurrent, caSettingsSections,
   };
@@ -791,6 +806,7 @@ if (typeof document !== 'undefined' &&
     'background:rgba(10,18,32,.96);color:#f5ecd7;padding:6px 12px 2px;' +
     'font:13px sans-serif;display:none';
   progressWrap.innerHTML = '<div id="ca-progress-label"></div>' +
+    '<div id="ca-progress-totals" style="font-size:13px;opacity:.92"></div>' +
     '<div style="height:10px;background:#24365e;border-radius:5px;overflow:hidden;margin:4px 0 6px">' +
     '<div id="ca-progress-fill" style="height:100%;width:0%;background:#c9a227"></div></div>';
   const status = document.createElement('div');
@@ -873,19 +889,28 @@ if (typeof document !== 'undefined' &&
     saveTransfer();
     renderProgress();
   }
+  function setTotals(patch) {
+    if (!transfer) return;
+    transfer.totals = Object.assign({}, transfer.totals || {}, patch || {});
+    saveTransfer();
+    renderProgress();
+  }
   function renderProgress() {
     const pr = transfer && transfer.progress;
     const show = settings.mode === 'transfer' && pr && pr.total > 0 &&
       transfer.phase !== 'done';
     progressWrap.style.display = show ? 'block' : 'none';
     status.style.bottom = show
-      ? 'calc(166px + env(safe-area-inset-bottom))'
+      ? 'calc(186px + env(safe-area-inset-bottom))'
       : 'calc(120px + env(safe-area-inset-bottom))';
     if (!show) return;
     const pct = Math.min(100, Math.round(100 * pr.done / Math.max(1, pr.total)));
     progressWrap.querySelector('#ca-progress-label').textContent =
       (pr.label || 'Transfer') + ' — ' + pr.done + '/' + pr.total +
       ' (' + pct + '%)';
+    progressWrap.querySelector('#ca-progress-totals').textContent =
+      caTransferTotalsLine(transfer.totals,
+        transfer.mainNation || settings.mainNation);
     progressWrap.querySelector('#ca-progress-fill').style.width = pct + '%';
   }
   function render(msg) {
@@ -1273,7 +1298,10 @@ if (typeof document !== 'undefined' &&
       transfer = { phase: 'api', mainNation: main, queue: [],
         queueIndex: 0, transferred: 0, cardsAvailable: null,
         bidsPlaced: 0, asksPlaced: 0, asksRemaining: 0, asksTotal: 0,
-        log: [], progress: { done: 0, total: 1, label: 'Starting' },
+        log: [], totals: { cardsOnMain: null, gifted: 0,
+          bidCapacity: 0, bidNeeded: null, banksChecked: 0,
+          banksTotal: null, bidsQueued: 0 },
+        progress: { done: 0, total: 1, label: 'Starting' },
         startedAt: Date.now() };
     } else {
       transfer.phase = 'api';
@@ -1332,6 +1360,8 @@ if (typeof document !== 'undefined' &&
         }
       }
       transfer.mainBefore = mainBefore;
+      setTotals({ cardsOnMain: mainBefore, gifted: transfer.transferred || 0,
+        bidNeeded: mainBefore });
       tLog(main + ' already has ' + mainBefore + ' copies' +
         (ownersUsable ? ' (owners endpoint)' : ' (deck fallback)'));
       render('Transfer: ' + main + ' already has ' + mainBefore +
@@ -1365,10 +1395,14 @@ if (typeof document !== 'undefined' &&
             tLog('gift FAILED ' + item.nation + ': ' + r.message);
             setProgress(giftDone, Math.max(1, giftTotal),
               'Gifting copies to ' + main);
+            setTotals({ gifted: transfer.transferred || 0,
+              cardsOnMain: mainBefore + (transfer.transferred || 0) });
             break; /* do not hammer a failing puppet */
           }
           setProgress(giftDone, Math.max(1, giftTotal),
             'Gifting copies to ' + main);
+          setTotals({ gifted: transfer.transferred || 0,
+            cardsOnMain: mainBefore + (transfer.transferred || 0) });
           render('Transfer: gifted ' + transfer.transferred +
             ' copies so far…');
         }
@@ -1401,6 +1435,9 @@ if (typeof document !== 'undefined' &&
       }
       transfer.mainAfter = cardsAvailable;
       transfer.cardsAvailable = cardsAvailable;
+      setTotals({ cardsOnMain: cardsAvailable,
+        gifted: transfer.transferred || 0, bidNeeded: cardsAvailable,
+        bidCapacity: 0, banksChecked: 0, bidsQueued: 0 });
       tLog('cards available on ' + main + ': ' + cardsAvailable);
       saveTransfer();
 
@@ -1410,6 +1447,12 @@ if (typeof document !== 'undefined' &&
       const shuffled = caShuffle(
         settings.puppets.filter((n) => n !== main));
       const entries = [];
+      tLog('bank source: NationStates API q=cards+info per puppet ' +
+        '(nation=<puppet>), reading the <BANK> value from the ' +
+        'cards INFO shard — no page scraping, no password needed ' +
+        'for the bank read');
+      setTotals({ banksTotal: shuffled.length, banksChecked: 0,
+        bidCapacity: 0, bidNeeded: cardsAvailable });
       setProgress(0, Math.max(1, shuffled.length), 'Checking puppet banks');
       let banksChecked = 0;
       for (let i = 0; i < shuffled.length; i++) {
@@ -1438,6 +1481,9 @@ if (typeof document !== 'undefined' &&
         }
         setProgress(i + 1, Math.max(1, shuffled.length),
           'Checking puppet banks');
+        setTotals({ banksChecked: banksChecked,
+          bidCapacity: caBidCapacity(entries),
+          bidNeeded: cardsAvailable });
         render('Transfer: checking banks ' + (i + 1) + '/' +
           shuffled.length + '…');
       }
@@ -1446,6 +1492,8 @@ if (typeof document !== 'undefined' &&
       transfer.queueIndex = 0;
       transfer.bidsPlaced = transfer.bidsPlaced || 0;
       const queued = transfer.queue.reduce((a, e) => a + e.total, 0);
+      setTotals({ bidsQueued: queued, banksChecked,
+        bidCapacity: caBidCapacity(entries) });
       tLog('bid queue: ' + queued + ' bids across ' +
         transfer.queue.length + ' puppets (cap ' + cardsAvailable +
         ', banks checked ' + banksChecked + '/' + shuffled.length + ')');
