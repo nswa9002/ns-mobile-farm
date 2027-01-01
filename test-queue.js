@@ -2689,7 +2689,7 @@ console.log('test-queue.js: compact settings assertions passed');
   assert.strictEqual(CA.caResponseState('<p>x</p>', 500, 'ask'), 'error');
   /* identification stamped at tap */
   const stamped = CA.caStampIdentified(target, 1234567890);
-  assert(stamped.includes('script=CardAskBid_1_6_0__card_6271913_s4'));
+  assert(stamped.includes('script=CardAskBid_1_7_0__card_6271913_s4'));
   assert(stamped.includes('userclick=1234567890'));
   console.log('test-queue.js: card ask/bid + farm exclusion assertions passed');
   /* exact page labels Jeremy read: ask "Submit offer to sell",
@@ -2733,7 +2733,7 @@ console.log('test-queue.js: compact settings assertions passed');
   /* UI wiring present in source */
   assert(cardSrc.includes('button.click()'), 'clicks page own button literally');
   assert(cardSrc.includes('ca_pending_6271913_s4'), 'pending persisted across reload');
-  assert(cardSrc.includes('@version      1.6.0'), 'card script version bumped');
+  assert(cardSrc.includes('@version      1.7.0'), 'card script version bumped');
   console.log('test-queue.js: card exact-label wiring assertions passed');
 
 }
@@ -2778,7 +2778,7 @@ console.log('test-queue.js: compact settings assertions passed');
   assert(src.includes("primaryAction('shake')"), 'shake submits');
   assert(src.includes('ca-motion-overlay'), 'motion overlay');
   assert(src.includes('id="ca-shakesens"') || src.includes('ca-shakesens'), 'sens setting');
-  assert(src.includes('@version      1.6.0'), 'version bumped');
+  assert(src.includes('@version      1.7.0'), 'version bumped');
   console.log('test-queue.js: card shake + hard-lock assertions passed');
 }
 
@@ -2905,7 +2905,7 @@ console.log('test-queue.js: compact settings assertions passed');
       "panel.querySelector('#ca-price').value",
       "panel.querySelector('#ca-puppets').value",
       "panel.querySelector('#ca-shakesens').value",
-      '@version      1.6.0'])
+      '@version      1.7.0'])
     assert(src.includes(frag), 'per-mode settings wiring: ' + frag);
   assert(!src.includes('Price (ask/bid modes)'), 'no mode suffix needed');
   console.log('test-queue.js: card per-mode settings assertions passed');
@@ -2968,11 +2968,41 @@ console.log('test-queue.js: compact settings assertions passed');
   assert.strictEqual(dd.seasonMissing, 1);
   assert.strictEqual(dd.otherSeason, 1);
   assert.strictEqual(CA.caCountDeckCopies(deck2, '6271913', '4'), 6);
-  /* wiring: diagnostics + owners fallback + deck-scan fallback */
+  /* wiring: diagnostics + tap-only start */
   for (const frag of ['owners diag:', 'deck diag ', 'NUM_OWNERS ',
-      'owners list named no puppets', 'using owners count',
-      'owners+gifted', 'caPrimarySourceAllowed(source, settings.mode',
-      '@version      1.6.0'])
+      'caPrimarySourceAllowed(source, settings.mode'])
     assert(src.includes(frag), 'v1.6 wiring: ' + frag);
   console.log('test-queue.js: card tap-only start + count detection assertions passed');
+}
+{
+  const CA = require('./card-askbid.user.js');
+  const fs = require('fs'), path = require('path');
+  const src = fs.readFileSync(path.join(__dirname, 'card-askbid.user.js'), 'utf8');
+  /* v1.7: owners endpoint primary for puppets + main, deck fallback */
+  const diag = CA.caParseOwnersDetailed(
+    '<CARD><NUM_OWNERS>2</NUM_OWNERS><OWNERS>' +
+    '<OWNER nation="9005" copies="7"/>' +
+    '<OWNER nation="puppet_one" copies="3"/></OWNERS></CARD>');
+  assert.strictEqual(CA.caOwnersUsable(diag), true);
+  assert.strictEqual(CA.caOwnersCount(diag, '9005'), 7,
+    'main copies already owned from owners endpoint');
+  assert.strictEqual(CA.caOwnersCount(diag, 'puppet_one'), 3);
+  assert.strictEqual(CA.caOwnersCount(diag, 'puppet_two'), 0,
+    'absent from usable owners list = zero, no deck scan');
+  assert.strictEqual(CA.caOwnersUsable(null), false, 'missing owners');
+  assert.strictEqual(CA.caOwnersUsable(
+    CA.caParseOwnersDetailed('<CARD></CARD>')), false, 'empty owners');
+  assert.strictEqual(CA.caOwnersUsable(CA.caParseOwnersDetailed(
+    '<OWNERS><OWNER><NATION>9005</NATION><COPIES>0</COPIES></OWNER></OWNERS>')),
+    false, 'zero owners falls back to deck');
+  for (const frag of ["fetchOwners('before')", "fetchOwners('after')",
+      'already has ', '(owners endpoint)', 'now has ',
+      'owners endpoint missing/zero', 'owners recount missing/zero',
+      '@version      1.7.0'])
+    assert(src.includes(frag), 'v1.7 wiring: ' + frag);
+  assert(!src.includes('copy sources differ'),
+    'deck no longer overrides owners puppet counts');
+  assert(!src.includes('main count sources differ'),
+    'deck no longer overrides owners main count');
+  console.log('test-queue.js: card owners-primary assertions passed');
 }

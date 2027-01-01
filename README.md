@@ -565,3 +565,14 @@ response tags) so a missed count can be reported exactly. When deck
 and owners counts disagree the larger is used and the disagreement is
 logged; if the owners list names no puppets, every puppet is
 deck-scanned instead of giving up.
+
+### Card ask/bid v1.7.0 — owners endpoint is the count source
+
+Transfer counts come from the card owners endpoint
+(`q=card+owners`) first: puppet copies to gift and copies already
+on the main nation (whatever is set in ⚙, default **9005**) are
+read from owners before gifting, and main is recounted from owners
+again after gifting — the log shows both counts. Deck scans
+(`q=cards+deck`) now run only as a fallback when the owners result
+is missing or zero; a nation absent from a usable owners list owns
+zero and is not deck-scanned.

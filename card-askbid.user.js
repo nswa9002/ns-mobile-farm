@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Card Ask/Bid 6271913 S4
 // @namespace    ns-mobile-farm
-// @version      1.6.0
+// @version      1.7.0
 // @description  One-card ask/bid tapper for NationStates card 6271913 season 4 only. Settings for mode (ask/bid/transfer), price and how many to add; transfer mode API-gifts puppet copies to main, then tap-through 10-value puppet bids and main asks; each tap sets the page's own price box and literally clicks its own submit button (ask: 'Submit offer to sell', bid: 'Submit Bid to Buy'). One tap = one submission; count persists across the reload. Shake motion (sensitivity + stop lockout) can trigger one ask/bid submission (never start/resume/login in transfer — tap only); hard lock until previous request returns. Never auto-submits.
 // @match        https://www.nationstates.net/page=deck/card=6271913/season=4*
 // @match        https://www.nationstates.net/*/page=deck/card=6271913/season=4*
@@ -13,7 +13,7 @@
 'use strict';
 
 /* ---- pure helpers (unit-tested in test-queue.js) ---- */
-const CA_VERSION = '1.6.0';
+const CA_VERSION = '1.7.0';
 const CA_CARD = '6271913';
 const CA_SEASON = '4';
 
@@ -512,6 +512,17 @@ function caParseOwnersDetailed(xml) {
 function caParseOwners(xml) {
   return caParseOwnersDetailed(xml).owners;
 }
+/* Owners endpoint is the primary count source. It is usable only
+   when it actually parsed copies; a missing/zero owners result
+   falls back to deck scans. A nation absent from a usable owners
+   list owns zero — no deck scan needed to confirm that. */
+function caOwnersUsable(diag) {
+  return !!(diag && diag.entries > 0 && diag.totalCopies > 0);
+}
+function caOwnersCount(diag, nation) {
+  if (!diag || !diag.owners) return 0;
+  return diag.owners[caCanonNation(nation)] || 0;
+}
 /* Deck copies, tolerant: CARD entries with CARDID/CARD_ID/ID/DBID
    child or attribute, SEASON child/attribute (absent season still
    counts, flagged), explicit copies in several spellings. Detailed
@@ -686,7 +697,7 @@ if (typeof module !== 'undefined' && module.exports) {
     caCanSubmit, caPrimarySourceAllowed, caMotionOverlayDecision,
     caCanonNation, caParsePuppets,
     caParseOverrides, caPasswordFor, CA_TRANSFER_PRICE, caParseOwners,
-    caParseOwnersDetailed, caCountDeckCopies, caDeckCountDetailed,
+    caParseOwnersDetailed, caOwnersUsable, caOwnersCount, caCountDeckCopies, caDeckCountDetailed,
     caXmlTagNames, caParseBank, caParseApiSuccess, caParseApiError,
     caBidsForBank, caBidCapacity, caBankScanDone, caShuffle,
     caBuildBidQueue, caTransferNextAction,
@@ -1274,66 +1285,70 @@ if (typeof document !== 'undefined' &&
     tLog('transfer scan started/resumed');
     render('Transfer scan: reading card owners…');
     try {
+      /* Card owners endpoint is primary for puppet copies AND
+         copies already on main, before and after gifting. Deck
+         scans are fallback only when owners is missing/zero. */
+      async function fetchOwners(label) {
+        const res = await apiFetch(
+          { cardid: CA_CARD, season: CA_SEASON, q: 'card+owners' });
+        if (res.status !== 200) {
+          tLog(label + ' owners HTTP ' + res.status +
+            (caParseApiError(res.text)
+              ? ': ' + caParseApiError(res.text) : ''));
+          return null;
+        }
+        const diag = caParseOwnersDetailed(res.text);
+        const apiErr = caParseApiError(res.text);
+        tLog(label + ' owners diag: entries ' + diag.entries +
+          ', NUM_OWNERS ' + (diag.numOwners == null
+            ? '?' : diag.numOwners) +
+          ', parsed ' + diag.distinct + ' nations / ' +
+          diag.totalCopies + ' copies, ' + main + ' owners count ' +
+          caOwnersCount(diag, main) + ' (tags ' + diag.tags.join('/') +
+          ', ' + res.text.length + ' chars' +
+          (apiErr ? ', API error: ' + apiErr : '') + ')');
+        return diag;
+      }
       setProgress(0, 1, 'Reading owners');
-      const ownersRes = await apiFetch(
-        { cardid: CA_CARD, season: CA_SEASON, q: 'card+owners' });
-      if (ownersRes.status !== 200)
-        throw new Error('owners HTTP ' + ownersRes.status +
-          (caParseApiError(ownersRes.text)
-            ? ': ' + caParseApiError(ownersRes.text) : ''));
-      const ownersDiag = caParseOwnersDetailed(ownersRes.text);
-      const owners = ownersDiag.owners;
-      const apiErr = caParseApiError(ownersRes.text);
-      tLog('owners diag: entries ' + ownersDiag.entries +
-        ', NUM_OWNERS ' + (ownersDiag.numOwners == null
-          ? '?' : ownersDiag.numOwners) +
-        ', parsed ' + ownersDiag.distinct + ' nations / ' +
-        ownersDiag.totalCopies + ' copies, ' + main + ' owners count ' +
-        (owners[main] || 0) + ' (tags ' + ownersDiag.tags.join('/') +
-        ', ' + ownersRes.text.length + ' chars' +
-        (apiErr ? ', API error: ' + apiErr : '') + ')');
-      let puppetOwners = settings.puppets.filter(
-        (n) => n !== main && owners[n] > 0);
-      tLog('owners scan: ' + puppetOwners.length +
-        ' puppets own copies (' + puppetOwners.join(', ') + ')');
-      if (!puppetOwners.length) {
-        /* Owners list may carry only a count, or a shape we still
-           miss — deck-scan every puppet instead of giving up. */
+      const ownersDiag = await fetchOwners('before');
+      const ownersUsable = caOwnersUsable(ownersDiag);
+      const owners = ownersUsable ? ownersDiag.owners : {};
+      let puppetOwners;
+      let mainBefore;
+      if (ownersUsable) {
+        puppetOwners = settings.puppets.filter(
+          (n) => n !== main && owners[n] > 0);
+        mainBefore = caOwnersCount(ownersDiag, main);
+        tLog('owners scan: ' + puppetOwners.length +
+          ' puppets own copies (' + puppetOwners.join(', ') + ')');
+      } else {
+        tLog('owners endpoint missing/zero — deck-scanning puppets ' +
+          'and ' + main + ' as fallback');
         puppetOwners = settings.puppets.filter((n) => n !== main);
-        tLog('owners list named no puppets — deck-scanning all ' +
-          puppetOwners.length + ' puppets for copies');
+        try { mainBefore = (await apiDeckCount(main)).copies; }
+        catch (e) {
+          mainBefore = 0;
+          tLog('main deck fallback failed: ' + e.message);
+        }
       }
-      let mainBefore = null;
-      try {
-        const d = await apiDeckCount(main);
-        mainBefore = Math.max(d.copies, owners[main] || 0);
-        if (d.copies !== (owners[main] || 0))
-          tLog('main count sources differ: deck ' + d.copies +
-            ' vs owners ' + (owners[main] || 0) +
-            ' — using ' + mainBefore);
-      } catch (e) {
-        mainBefore = owners[main] || 0;
-        tLog('main deck count failed: ' + e.message +
-          ' — using owners count ' + mainBefore);
-      }
-      tLog(main + ' already has ' + mainBefore + ' copies');
+      transfer.mainBefore = mainBefore;
+      tLog(main + ' already has ' + mainBefore + ' copies' +
+        (ownersUsable ? ' (owners endpoint)' : ' (deck fallback)'));
+      render('Transfer: ' + main + ' already has ' + mainBefore +
+        ' copies. Gifting puppet copies…');
 
-      /* Gift every copy, sequential. Deck count per puppet is the
-         copy count; progress advances per gift. */
+      /* Gift every copy, sequential. Owners counts are the copy
+         counts; deck counts only in the fallback path. */
       let giftTotal = 0, giftDone = 0;
       const giftPlan = [];
       for (const nation of puppetOwners) {
         if (cancelApi) throw new Error('cancelled');
         let copies = owners[nation] || 0;
-        try {
-          const d = await apiDeckCount(nation);
-          if (d.copies !== copies)
-            tLog('copy sources differ for ' + nation + ': deck ' +
-              d.copies + ' vs owners ' + copies +
-              ' — using ' + Math.max(d.copies, copies));
-          copies = Math.max(d.copies, copies);
-        } catch (e) { tLog('deck count ' + nation + ' failed: ' + e.message +
-          ' — using owners count ' + copies); }
+        if (!ownersUsable) {
+          try { copies = (await apiDeckCount(nation)).copies; }
+          catch (e) { tLog('deck fallback ' + nation +
+            ' failed: ' + e.message); copies = 0; }
+        }
         if (copies > 0) { giftPlan.push({ nation, copies }); giftTotal += copies; }
       }
       setProgress(0, Math.max(1, giftTotal), 'Gifting copies to ' + main);
@@ -1359,21 +1374,32 @@ if (typeof document !== 'undefined' &&
         }
       }
 
-      const ownersFallback = (owners[main] || 0) +
-        (transfer.transferred || 0);
-      let cardsAvailable = null;
-      try {
-        const d = await apiDeckCount(main);
-        cardsAvailable = Math.max(d.copies, ownersFallback);
-        if (d.copies !== ownersFallback)
-          tLog('main recount sources differ: deck ' + d.copies +
-            ' vs owners+gifted ' + ownersFallback +
-            ' — using ' + cardsAvailable);
-      } catch (e) {
-        cardsAvailable = ownersFallback;
-        tLog('main recount failed: ' + e.message +
-          ' — using owners+gifted count ' + cardsAvailable);
+      /* Recount on main from the owners endpoint again. */
+      setProgress(0, 1, 'Recounting owners');
+      const afterDiag = await fetchOwners('after');
+      let cardsAvailable;
+      const expectedAfter = mainBefore + (transfer.transferred || 0);
+      if (caOwnersUsable(afterDiag) &&
+          (caOwnersCount(afterDiag, main) > 0 || expectedAfter === 0)) {
+        cardsAvailable = caOwnersCount(afterDiag, main);
+        tLog(main + ' now has ' + cardsAvailable +
+          ' copies (owners endpoint, was ' + mainBefore + ')');
+      } else {
+        const expected = expectedAfter;
+        try {
+          const d = await apiDeckCount(main);
+          cardsAvailable = Math.max(d.copies, expected);
+          tLog('owners recount missing/zero — deck fallback ' +
+            d.copies + ' vs expected ' + expected +
+            ', using ' + cardsAvailable);
+        } catch (e) {
+          cardsAvailable = expected;
+          tLog('owners recount missing/zero and deck fallback ' +
+            'failed: ' + e.message + ' — using expected ' +
+            cardsAvailable);
+        }
       }
+      transfer.mainAfter = cardsAvailable;
       transfer.cardsAvailable = cardsAvailable;
       tLog('cards available on ' + main + ': ' + cardsAvailable);
       saveTransfer();
