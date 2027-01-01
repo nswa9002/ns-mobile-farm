@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Card Ask/Bid 6271913 S4
 // @namespace    ns-mobile-farm
-// @version      1.14.0
+// @version      1.15.0
 // @description  One-card ask/bid tapper for NationStates card 6271913 season 4 only. Settings for mode (ask/bid/transfer), price and how many to add; transfer mode API-gifts puppet copies to main, then tap-through 10-value puppet bids and main asks; each tap sets the page's own price box and literally clicks its own submit button (ask: 'Submit offer to sell', bid: 'Submit Bid to Buy'). One tap = one submission; count persists across the reload. Shake motion (sensitivity + stop lockout) can trigger one ask/bid submission (never start/resume/login in transfer — tap only); hard lock until previous request returns. Never auto-submits.
 // @match        https://www.nationstates.net/page=deck/card=6271913/season=4*
 // @match        https://www.nationstates.net/*/page=deck/card=6271913/season=4*
@@ -13,7 +13,7 @@
 'use strict';
 
 /* ---- pure helpers (unit-tested in test-queue.js) ---- */
-const CA_VERSION = '1.14.0';
+const CA_VERSION = '1.15.0';
 const CA_CARD = '6271913';
 const CA_SEASON = '4';
 
@@ -152,13 +152,14 @@ function caCanSubmit(st) {
   if (!(Number(st.count) > 0)) return { ok: false, reason: 'no-count' };
   return { ok: true, reason: 'ready' };
 }
-/* Transfer start/resume/login are tap-only: shake may fire only the
-   bid/ask steps once the transfer is already started. Ask/bid modes
-   keep shake for their single submission. */
+/* Transfer start/resume (API phase) are tap-only: shake may fire
+   login and bid/ask steps once the transfer is already started.
+   Ask/bid modes keep shake for their single submission. */
 function caPrimarySourceAllowed(source, mode, actionKind) {
   if (source !== 'shake') return true;
   if (mode !== 'transfer') return true;
-  return actionKind === 'bid' || actionKind === 'ask';
+  return actionKind === 'login' || actionKind === 'bid' ||
+    actionKind === 'ask';
 }
 function caMotionOverlayDecision(st) {
   st = st || {};
@@ -1131,8 +1132,8 @@ if (typeof document !== 'undefined' &&
     '<button id="ca-transfer-reset" style="width:100%;height:52px;font-size:17px;background:#4a2430;color:#f5ecd7;border:1px solid #c9a227;margin-bottom:14px">Cancel / reset transfer</button>' +
     '<div id="ca-transfer-log" style="white-space:pre-wrap;font-size:13px;background:#101c30;padding:10px;margin-bottom:14px"></div>' +
     '<p>API phase gifts every puppet copy to main with a progress bar ' +
-    '(tap Start only — shake never starts it), then each puppet bid ' +
-    'and main ask at 10 is your tap/shake (login is tap-only) — ' +
+    '(tap Start only — shake never starts it), then login, each puppet ' +
+    'bid and main ask at 10 is your tap/shake — ' +
     'never sending the next until the ' +
     'last returned.</p></div>' +
     '<div id="ca-sec-motion">' +
@@ -1980,9 +1981,8 @@ if (typeof document !== 'undefined' &&
     }
     const action = currentAction();
     if (!caPrimarySourceAllowed(source, settings.mode, action.kind)) {
-      render('Shake will not ' +
-        (action.kind === 'login' ? 'log in' : 'start/resume the scan') +
-        ' — tap the big button. Shake works for bid/ask steps. ' +
+      render('Shake will not start/resume the scan' +
+        ' — tap the big button. Shake works for login and bid/ask steps. ' +
         transferSummary());
       return;
     }

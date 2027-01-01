@@ -718,3 +718,9 @@ at the bottom shows the MV and its source, high bid, low ask,
 each box's name and page value, and what filled or why not, so
 a missed read is reportable. It never submits anything and
 makes no API calls.
+
+### Card ask/bid v1.15.0 — motion for login and asks/bids
+
+Shake can trigger transfer login steps and bid/ask steps (ask/bid
+modes already could). Starting or resuming the transfer API phase
+remains tap-only.
