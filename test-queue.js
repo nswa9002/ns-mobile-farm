@@ -3092,3 +3092,70 @@ console.log('test-queue.js: compact settings assertions passed');
     assert(src.includes(frag), 'v1.10 wiring: ' + frag);
   console.log('test-queue.js: card error-handling assertions passed');
 }
+
+/* card-market-default.user.js — opposite-best defaults, red below MV */
+{
+  const CMD = require('./card-market-default.user.js');
+  const src = fs.readFileSync(
+    path.join(__dirname, 'card-market-default.user.js'), 'utf8');
+  assert.strictEqual(CMD.cmdShouldRun(
+    'https://www.nationstates.net/page=deck/card=123/season=4'), true);
+  assert.strictEqual(CMD.cmdShouldRun(
+    'https://www.nationstates.net/nation=foo/page=deck/card=123/season=1'),
+    true);
+  assert.strictEqual(CMD.cmdShouldRun(
+    'https://www.nationstates.net/page=deck/card=6271913/season=4'), false,
+    'transfer card excluded');
+  assert.strictEqual(CMD.cmdShouldRun(
+    'https://www.nationstates.net/nation=foo/page=deck/card=6271913/season=4'),
+    false, 'transfer card excluded with nation segment');
+  assert.strictEqual(CMD.cmdShouldRun(
+    'https://www.nationstates.net/page=deck/card=6271913/season=3'), true,
+    'same card other season runs');
+  assert.strictEqual(CMD.cmdShouldRun(
+    'https://www.nationstates.net/page=deck'), false, 'deck list no run');
+  const best = CMD.cmdBestPrices([
+    { kind: 'bid', priceText: '3.50' },
+    { kind: 'bid', priceText: '12.34' },
+    { kind: 'bid', priceText: 'junk' },
+    { kind: 'ask', priceText: '99.99' },
+    { kind: 'ask', priceText: '15.00' },
+    { kind: 'ask', priceText: '0.00' },
+  ]);
+  assert.strictEqual(best.highestBid, 12.34);
+  assert.strictEqual(best.lowestAsk, 15.00);
+  assert.strictEqual(CMD.cmdBestPrices([]).highestBid, null);
+  assert.strictEqual(CMD.cmdParseMarketValue(
+    [{ text: 'MV 10.50', fromMvElement: true }]), 10.50);
+  assert.strictEqual(CMD.cmdParseMarketValue(
+    [{ text: 'Market Value: 1,234.56', fromMvElement: false }]), 1234.56);
+  assert.strictEqual(CMD.cmdParseMarketValue(
+    [{ text: '7.25', fromMvElement: true }]), 7.25);
+  assert.strictEqual(CMD.cmdParseMarketValue(
+    [{ text: '7.25', fromMvElement: false }]), null,
+    'bare price without MV label ignored');
+  assert.strictEqual(CMD.cmdIsEmptyDefault(''), true);
+  assert.strictEqual(CMD.cmdIsEmptyDefault('0.00'), true);
+  assert.strictEqual(CMD.cmdIsEmptyDefault('5.00'), false);
+  const plan = CMD.cmdFillPlan(best, '', '9.99');
+  assert.strictEqual(plan.ask, 12.34, 'ask gets highest bid');
+  assert.strictEqual(plan.bid, null, 'non-empty bid box untouched');
+  assert.strictEqual(CMD.cmdFillPlan(best, '1.00', '').bid, 15.00,
+    'bid gets lowest ask');
+  assert.strictEqual(CMD.cmdIsBelowMv('9.99', 10.50), true);
+  assert.strictEqual(CMD.cmdIsBelowMv('10.50', 10.50), false, 'equal not red');
+  assert.strictEqual(CMD.cmdIsBelowMv('11.00', 10.50), false);
+  assert.strictEqual(CMD.cmdIsBelowMv('', 10.50), false);
+  assert.strictEqual(CMD.cmdIsBelowMv('5.00', null), false, 'no MV no red');
+  assert(CMD.cmdStatusLine(best, 10.50, plan).includes('filled ask'));
+  for (const frag of [
+      '@match        https://www.nationstates.net/page=deck/card=*',
+      '@exclude      https://www.nationstates.net/page=deck/card=6271913/season=4*',
+      '@exclude      https://www.nationstates.net/*/page=deck/card=6271913/season=4*',
+      'cardauctionunmatchedrow-bid', 'deckcard-card-mv',
+      'auction_ask', 'auction_bid', '@version      1.0.0'])
+    assert(src.includes(frag), 'market-default wiring: ' + frag);
+  assert(!/\.click\(\)|submit\(\)|fetch\(/.test(src),
+    'never submits or fetches');
+  console.log('test-queue.js: card market-default assertions passed');
+}
