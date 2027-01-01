@@ -458,6 +458,21 @@ an advance trigger. Junk, Keep and Proceed are also removed from
 tap-stats tracking and display (encoding v2; v1 snapshots still
 decode, dropping those three counts).
 
+## v3.49.0 — issue answer "invalid choice" fix
+
+Answering an issue could reply "invalid choice" and not answer.
+The submit-time lock disabled every form button — including the
+chosen option — but the browser builds the form entry list after
+submit handlers run and excludes disabled controls, so the
+choice name=value was dropped. The lock now exempts the
+submitter (spent flag + pointer-events stop a second answer),
+option taps no longer disable the other options, the enact
+form's action path is never rewritten, and no hidden inputs are
+added to it: the page's own form submits exactly as a native
+tap. Diagnostics (i) gain a dilemma line naming each option's
+name=value, type, and form method/action. Re-paste the farm
+userscript; refresh the sheet.
+
 ## v3.48.0 — dead login tap fix
 
 With shake on but motion unarmed, the "Tap to enable motion" overlay

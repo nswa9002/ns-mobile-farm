@@ -49,7 +49,7 @@ assert(!pu.includes('open_loot_box'), 'pack URL has no open_loot_box');
 assert(!pu.includes('template-overall'), 'pack URL has no template-overall');
 assert(pu.includes('mfkind=pack'), 'pack URL carries mfkind=pack');
 assert(pu.includes('mobilefarm=1') && pu.includes('mfitem=' + apiItems[2].id));
-assert(pu.includes('script=MobileFarm_3_48_0__by_main_nation__usedBy_main_nation__contact_github.com%2Fnswa9002%2Fns-mobile-farm'));
+assert(pu.includes('script=MobileFarm_3_49_0__by_main_nation__usedBy_main_nation__contact_github.com%2Fnswa9002%2Fns-mobile-farm'));
 
 /* links-only queue: issues page then deck page per puppet, grouped by nation */
 const items = H.buildQueueItems(puppets);
@@ -65,7 +65,7 @@ assert.deepStrictEqual(H.buildQueueItems([]), []);
 const u = H.itemUrl(items[0], 'main_nation', 'https://example.com/farm/');
 assert(u.startsWith('https://www.nationstates.net/nation=puppet_one/page=dilemmas/template-overall=none/?'));
 assert(u.includes('mobilefarm=1') && u.includes('mfitem=' + items[0].id));
-assert(u.includes('script=MobileFarm_3_48_0__by_main_nation__usedBy_main_nation__contact_github.com%2Fnswa9002%2Fns-mobile-farm'));
+assert(u.includes('script=MobileFarm_3_49_0__by_main_nation__usedBy_main_nation__contact_github.com%2Fnswa9002%2Fns-mobile-farm'));
 assert(/userclick=\d+/.test(u));
 const du = H.itemUrl(items[1], 'main_nation', 'https://example.com/farm/');
 assert(du.startsWith('https://www.nationstates.net/page=deck/nation=puppet_one/?'));
@@ -372,7 +372,7 @@ for (const frag of ['initPackProcessing', 'mfFaceDownControl', 'mf-pack-panel',
   'mfAssembleSellFields', 'Junk', 'Sell @ ']) {
   assert(user.includes(frag), 'pack processing wiring: ' + frag);
 }
-assert(user.includes('@version      3.48.0'), 'userscript version bumped');
+assert(user.includes('@version      3.49.0'), 'userscript version bumped');
 
 /* bid badge labeling: NO automatic auction fetches (10/min rule).
    .deckcard-card-buyers is the pack-reveal badge community scripts read. */
@@ -472,7 +472,7 @@ console.log('test-queue.js: bid-badge assertions passed');
 console.log('test-queue.js: pack-processing assertions passed');
 
 /* ---- inline pack opening: toggle + literal real-button click ---- */
-assert(user.includes('@version      3.48.0'), 'userscript version bumped');
+assert(user.includes('@version      3.49.0'), 'userscript version bumped');
 /* no fetch-based opening left: no constructed open URL, no form copying,
    no retry ladder */
 for (const gone of ['mfInlineOpenUrl', 'mfPlainDeckUrl', 'mfExtractOpenPackAction',
@@ -1451,7 +1451,7 @@ console.log('test-queue.js: compact settings assertions passed');
   assert.strictEqual(nq.get('mfDoneChain'), 'i1');
   assert.deepStrictEqual(U7.mfDecodeResults(nq.get('mfResults')),
     { sold: 1, gifted: 2, kept: 0, junked: 0, placed: 0, skipped: 0, soldTotal: 0.5 });
-  assert(nq.get('script').includes('MobileFarm_3_48_0__by_main_nation'));
+  assert(nq.get('script').includes('MobileFarm_3_49_0__by_main_nation'));
   /* pack chain stop = plain deck (bare only ultra), login is its own tap there */
   const packUrl = U7.mfBuildChainItemUrl(dec[1],
     { main: 'main_nation', returnUrl: 'https://example.com/farm/' });
@@ -1591,8 +1591,8 @@ console.log('test-queue.js: compact settings assertions passed');
 /* ---- tap stats session + overall (v3.20.0) ---- */
 {
   const U10 = require(path.join(__dirname, 'ns-mobile-farm.user.js'));
-  assert(user.includes('@version      3.48.0'), 'userscript version bumped');
-  assert(html.includes('sheet v3.48.0'), 'sheet version bumped');
+  assert(user.includes('@version      3.49.0'), 'userscript version bumped');
+  assert(html.includes('sheet v3.49.0'), 'sheet version bumped');
   assert.deepStrictEqual(H.MF_TAP_ACTIONS, U10.MF_TAP_ACTIONS);
   assert.deepStrictEqual(H.MF_TAP_ACTIONS,
     ['login','answer','openPack','sellFetch','sellConfirm','gift',
@@ -1746,8 +1746,8 @@ console.log('test-queue.js: compact settings assertions passed');
       fnName + ' unlocks on response/error');
   }
   /* form-submit locks fire on submit, not on the preceding tap */
-  assert(user.includes("f.addEventListener('submit', () => mfLockBar())"),
-    'answer locks on submit fired');
+  assert(user.includes("mfLockBar('Answering…', { except: submitter })"),
+    'answer locks on submit fired, submitter exempt');
   assert(user.includes("form.addEventListener('submit', (e) => {"),
     'login locks on submit fired');
   /* open-pack / proceed / page-junk lock after dispatch click */
@@ -1809,7 +1809,7 @@ console.log('test-queue.js: compact settings assertions passed');
 /* ---- dark mode + minimal pack view (v3.26.0) ---- */
 {
   for (const frag of ['--bg:#0e1626','--card:#16233c','--ink:#f2e9d0','--gold-soft:#c9a227',
-    'color-scheme:dark',"font-family:Georgia,'Times New Roman',serif",'sheet v3.48.0'])
+    'color-scheme:dark',"font-family:Georgia,'Times New Roman',serif",'sheet v3.49.0'])
     assert(html.includes(frag), 'sheet dark theme: ' + frag);
   for (const frag of ['background:#24365e;color:#f2e9d0','border:2px solid #c9a227!important',
     "font-family:Georgia,'Times New Roman',serif",'height:120px!important',
@@ -1885,8 +1885,8 @@ console.log('test-queue.js: compact settings assertions passed');
   assert(!ret2.includes('mfBank='), 'stale mfBank stripped from return');
   assert.strictEqual((ret2.match(/mfTaps=/g) || []).length, 1,
     'exactly one mfTaps on return');
-  assert(user.includes('@version      3.48.0'), 'userscript version bumped');
-  assert(html.includes('sheet v3.48.0'), 'sheet version bumped');
+  assert(user.includes('@version      3.49.0'), 'userscript version bumped');
+  assert(html.includes('sheet v3.49.0'), 'sheet version bumped');
   console.log('test-queue.js: bank removal + robustness assertions passed');
 }
 
@@ -2043,8 +2043,8 @@ console.log('test-queue.js: compact settings assertions passed');
     assert(!user.includes(frag) && !html.includes(frag), 'sweep removed: ' + frag);
   assert(!html.includes('id="sweep"'), 'sheet sweep toggle removed');
   assert(user.includes("fireTrigger('shake')"), 'shake trigger remains');
-  assert(user.includes('@version      3.48.0'), 'userscript version bumped');
-  assert(html.includes('sheet v3.48.0'), 'sheet version bumped');
+  assert(user.includes('@version      3.49.0'), 'userscript version bumped');
+  assert(html.includes('sheet v3.49.0'), 'sheet version bumped');
   console.log('test-queue.js: sweep-removed assertions passed');
 }
 
@@ -2121,8 +2121,8 @@ console.log('test-queue.js: compact settings assertions passed');
 
   assert(!html.includes('installSheetSweep'), 'sheet sweep installer removed');
   assert(html.includes("fireSheetSweep('shake','motion')"), 'sheet shake remains');
-  assert(html.includes('sheet v3.48.0'), 'sheet version bumped');
-  assert(user.includes('@version      3.48.0'), 'userscript version bumped');
+  assert(html.includes('sheet v3.49.0'), 'sheet version bumped');
+  assert(user.includes('@version      3.49.0'), 'userscript version bumped');
   console.log('test-queue.js: sheet sweep-removed assertions passed');
 }
 
@@ -2276,8 +2276,8 @@ console.log('test-queue.js: compact settings assertions passed');
     'mf-set-voice','enableVoice','id="voice"'])
     assert(!user.includes(frag) && !html.includes(frag),
       'voice/sound trigger removed: ' + frag);
-  assert(user.includes('@version      3.48.0'), 'userscript version bumped');
-  assert(html.includes('sheet v3.48.0'), 'sheet version bumped');
+  assert(user.includes('@version      3.49.0'), 'userscript version bumped');
+  assert(html.includes('sheet v3.49.0'), 'sheet version bumped');
   console.log('test-queue.js: any-input-removed assertions passed');
 }
 
@@ -2303,8 +2303,8 @@ console.log('test-queue.js: compact settings assertions passed');
   /* every trigger path checks the gate */
   const gateChecks = (html.match(/triggerGate\(\)\.allowed/g) || []).length;
   assert(gateChecks >= 2, 'gear: gate checked on all paths (' + gateChecks + ')');
-  assert(html.includes('sheet v3.48.0'), 'sheet version bumped');
-  assert(user.includes('@version      3.48.0'), 'userscript version bumped');
+  assert(html.includes('sheet v3.49.0'), 'sheet version bumped');
+  assert(user.includes('@version      3.49.0'), 'userscript version bumped');
   console.log('test-queue.js: floating gear assertions passed');
 }
 
@@ -2325,8 +2325,8 @@ console.log('test-queue.js: compact settings assertions passed');
   for(const frag of ['motion: tap overlay to enable','mfEnableShake(false)','mfEnableShake(true)'])
     {assert(html.includes(frag),'sheet motion wiring: '+frag);
      assert(user.includes(frag),'userscript motion wiring: '+frag);}
-  assert(html.includes('sheet v3.48.0'),'sheet version bumped');
-  assert(user.includes('@version      3.48.0'),'userscript version bumped');
+  assert(html.includes('sheet v3.49.0'),'sheet version bumped');
+  assert(user.includes('@version      3.49.0'),'userscript version bumped');
   console.log('test-queue.js: motion auto-arm assertions passed');
 }
 
@@ -2395,9 +2395,9 @@ console.log('test-queue.js: compact settings assertions passed');
 
 /* ---- v3.47.0 rules-audit fixes ---- */
 {
-  assert.strictEqual(U.MF_VERSION, '3.48.0', 'version constant');
+  assert.strictEqual(U.MF_VERSION, '3.49.0', 'version constant');
   assert.strictEqual(U.mfScriptId('9005'),
-    'MobileFarm_3_48_0__by_9005__usedBy_9005__contact_github.com/nswa9002/ns-mobile-farm',
+    'MobileFarm_3_49_0__by_9005__usedBy_9005__contact_github.com/nswa9002/ns-mobile-farm',
     'ID has version + contact + user');
   assert.strictEqual(U.mfActionClass('▶ Answer (highlighted)'), 'answer');
   for (const l of ['Open pack','Sell X @ 1.00','✓ Confirm sell @ 1.00',
@@ -2431,7 +2431,7 @@ console.log('test-queue.js: compact settings assertions passed');
   for (const frag of ['mfDisablePageRestricted', 'mfRestorePageRestricted',
       'mfStampIdentified(form.action, main)', 'tap-big-button-or-shake-only'])
     assert(user.includes(frag), 'audit fix wiring: ' + frag);
-  assert(html.includes('MobileFarm_3_48_0__by_'), 'sheet ID version+contact');
+  assert(html.includes('MobileFarm_3_49_0__by_'), 'sheet ID version+contact');
   console.log('test-queue.js: v3.47.0 rules-audit assertions passed');
 }
 
@@ -2531,8 +2531,8 @@ console.log('test-queue.js: compact settings assertions passed');
   for (const frag of ['id="scriptError"', 'mf_last_script_error',
       'showScriptError', "q.get('mfErr')"])
     assert(html.includes(frag), 'sheet error wiring: ' + frag);
-  assert(user.includes('@version      3.48.0'), 'userscript version bumped');
-  assert(html.includes('sheet v3.48.0'), 'sheet version bumped');
+  assert(user.includes('@version      3.49.0'), 'userscript version bumped');
+  assert(html.includes('sheet v3.49.0'), 'sheet version bumped');
   console.log('test-queue.js: v3.47.0 error visibility assertions passed');
 }
 
@@ -2634,8 +2634,8 @@ console.log('test-queue.js: compact settings assertions passed');
       "mfSetBranchReason('deck: no open-pack control"])
     assert(user.includes(frag), 'branch wiring: ' + frag);
   assert(!/mfBranchReason \+=/.test(user), 'no unsynced branch appends');
-  assert(user.includes('@version      3.48.0'), 'userscript version bumped');
-  assert(html.includes('sheet v3.48.0'), 'sheet version bumped');
+  assert(user.includes('@version      3.49.0'), 'userscript version bumped');
+  assert(html.includes('sheet v3.49.0'), 'sheet version bumped');
   console.log('test-queue.js: v3.47.0 load-failed assertions passed');
 }
 
@@ -3454,4 +3454,66 @@ console.log('test-queue.js: compact settings assertions passed');
     'status names shakeable steps');
   assert(!src.includes('login is tap-only'), 'stale login tap-only text gone');
   console.log('test-queue.js: card motion login/ask/bid assertions passed');
+}
+
+/* ---- invalid choice fix (v3.49.0): submitter never disabled ---- */
+{
+  /* Fixture: one enact form, hidden dilemma id + three option
+     buttons carrying the choice as name=value (submitter only). */
+  const controls = [
+    { name: 'dilemma', value: '1574', type: 'hidden' },
+    { name: 'choice', value: '1', type: 'submit', tag: 'BUTTON' },
+    { name: 'choice', value: '2', type: 'submit', tag: 'BUTTON' },
+    { name: 'choice', value: '3', type: 'submit', tag: 'BUTTON' },
+  ];
+  /* Native tap on middle option: choice=2 in the entry list. */
+  assert.deepStrictEqual(U.mfDilemmaFormEntries(controls, 2),
+    [['dilemma', '1574'], ['choice', '2']],
+    'native submit carries chosen choice');
+  /* The bug: lock disabled the submitter in the submit handler,
+     entry list built after handlers -> choice dropped. */
+  const bugged = controls.map((c, i) =>
+    i === 2 ? Object.assign({}, c, { disabled: true }) : c);
+  assert.deepStrictEqual(U.mfDilemmaFormEntries(bugged, 2),
+    [['dilemma', '1574']], 'disabled submitter drops choice (the bug)');
+  /* Lock decision: submitter exempt, others still disable. */
+  assert.strictEqual(U.mfRestrictedDisableDecision(
+    { disabled: false, isExcept: true, isOwn: false }), false,
+    'submitter exempt from lock disable');
+  assert.strictEqual(U.mfRestrictedDisableDecision(
+    { disabled: false, isExcept: false, isOwn: false }), true,
+    'other restricted controls still disable');
+  assert.strictEqual(U.mfRestrictedDisableDecision(
+    { disabled: true, isExcept: false, isOwn: false }), false,
+    'already-disabled left alone');
+  assert.strictEqual(U.mfRestrictedDisableDecision(
+    { disabled: false, isExcept: false, isOwn: true }), false,
+    'own chrome exempt');
+  /* Diagnostics name option name/value + form action. */
+  const diag = U.mfDilemmaDiagLine([
+    { name: 'choice', value: '1', type: 'submit', method: 'post',
+      action: 'https://www.nationstates.net/page=enact_dilemma/dilemma=1574' },
+    { name: 'choice', value: '2', type: 'submit', method: 'post',
+      action: 'https://www.nationstates.net/page=enact_dilemma/dilemma=1574' },
+  ], 1);
+  assert(diag.includes('*1:choice=2'), 'diag marks highlighted choice');
+  assert(diag.includes('form=post https://www.nationstates.net/page=enact_dilemma'),
+    'diag shows form method/action');
+  /* Wiring: no disabling options in click, no action-path rewrite,
+     no hidden inputs added to the enact form. */
+  const seg = user.slice(user.indexOf('function compactDilemma()'),
+    user.indexOf('/* ================= pack processing'));
+  assert(seg.includes("mfLockBar('Answering…', { except: submitter })"),
+    'submit lock exempts submitter');
+  assert(seg.includes('e.submitter'), 'submitter read from submit event');
+  assert(!seg.includes('.disabled = true'),
+    'compactDilemma never disables an option');
+  assert(!seg.includes('f.action +=') && !seg.includes('f.action ='),
+    'enact action path untouched');
+  assert(seg.includes('skipHiddenTemplate: true'),
+    'no hidden template input on enact form');
+  assert(user.includes('mfDisablePageRestricted(opts && opts.except)'),
+    'lock passes except through');
+  assert(user.includes('mfDilemmaDiag'), 'dilemma diagnostics wired');
+  console.log('test-queue.js: invalid-choice assertions passed');
 }

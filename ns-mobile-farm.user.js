@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NS Mobile Farm
 // @namespace    ns-mobile-farm
-// @version      3.48.0
+// @version      3.49.0
 // @description  Touch companion for the Mobile Farm tap-through sheet: ONE huge fixed right-side button (tap, swipe up, or any swipe/scroll motion anywhere on the page) drives everything in inline mode — Next, log in, answer, open pack, back to queue. Pack opening feels like a power-pack app: burst, cards dealt one at a time, highest value first, auto-flipped face-up as shown (toggleable, rarity glow); KEEP or SELL never locked — values read from the card before flipping — sell at the standing bid price only when bid >= MV (bid below MV never sells — gift rules or skip; manual Sell disabled) — the Sell button itself becomes Confirm — + localid, disabled with no MV/bid. Optional inline-sell mode: big bar two-tap sells and one-tap gifts pack cards by per-rarity thresholds (gift when value is over 1.00 by default, legendaries always gift, gift beats sell; bid below MV never sells), results pass back to queue. Captcha ("Paperwork Inspection") pages lock the big bar until you solve the captcha yourself, then the bar becomes Proceed and clicks the page's own Proceed control — never solved or bypassed for you. Tap stats count every action tap by type per session and overall (sheet panel + diagnostics). The big bar does NOT lock on tap or on page arrival/navigation; it locks only once a request has actually been dispatched (fetch sent, form submit fired, page ajax clicked) and unlocks immediately when that response returns or errors, with a 15s watchdog auto-release if a dispatched request never returns (captcha lock exempt); per-action spent flags prevent double-taps/double submits without a grey lockout. Skip-queue-between-puppets (default on): after a stop finishes the bar goes straight to the next puppet in the chain, Back to queue stays as the small escape; gift is API c=giftcard prepare+execute in one tap, no page form. Only acts on URLs carrying mobilefarm=1. Never auto-clicks a restricted action — every login/answer/open/sell is your gesture (card flips are display-only; auto-flip removes the page's "flipped" class (flipped+ready = back showing; ready alone = face showing) in the DOM, display-only, no clicks or requests).
 // @match        https://www.nationstates.net/*
 // @exclude      https://www.nationstates.net/page=deck/card=6271913/season=4*
@@ -55,7 +55,7 @@
         var list = [];
         try { list = JSON.parse(localStorage.getItem(key) || '[]'); } catch (e) {}
         if (!Array.isArray(list)) list = [];
-        var rec = { t: Date.now(), v: '3.48.0', src: src,
+        var rec = { t: Date.now(), v: '3.49.0', src: src,
           where: String(where || 'error').slice(0, 40),
           msg: String(msg || 'unknown error').slice(0, 300),
           stack: String(stack || '').split('\n').slice(0, 4).join('\n').slice(0, 500),
@@ -1873,6 +1873,48 @@ function mfBarClickDecision(st) {
   if (!st.isLogin && st.grace) return { allow: false, reason: 'motion grace window' };
   return { allow: true, reason: 'tap' };
 }
+
+/* Dilemma answer form data (v3.49.0, pure; unit-tested): the
+   browser builds the entry list AFTER the submit event handlers
+   run, and disabled controls are excluded — so disabling the
+   chosen option button in a click/submit handler drops its
+   name=value (the choice) and NationStates answers "invalid
+   choice". The lock must exempt the submitter; everything else
+   can still be disabled for simultaneity. This mirrors the
+   browser's entry-list rules for the controls on an issue form:
+   named, enabled controls; buttons only when they are the
+   submitter; checkboxes/radios only when checked. */
+function mfDilemmaFormEntries(controls, submitterIndex) {
+  const out = [];
+  (controls || []).forEach((c, i) => {
+    if (!c || !c.name || c.disabled) return;
+    const type = String(c.type || '').toLowerCase();
+    const isButton = type === 'submit' || type === 'button'
+      || type === 'image' || type === 'reset' || c.tag === 'BUTTON';
+    if (isButton && i !== submitterIndex) return;
+    if ((type === 'checkbox' || type === 'radio') && !c.checked) return;
+    out.push([c.name, c.value == null ? '' : String(c.value)]);
+  });
+  return out;
+}
+function mfRestrictedDisableDecision(st) {
+  st = st || {};
+  if (st.disabled) return false; /* already disabled: leave/restore as-is */
+  if (st.isExcept) return false; /* the submitter: disabling drops its value */
+  if (st.isOwn) return false; /* our own chrome */
+  return true;
+}
+function mfDilemmaDiagLine(options, chosenIndex) {
+  const opts = (options || []).map((o, i) =>
+    (i === chosenIndex ? '*' : '') + i + ':'
+    + (o && o.name ? o.name : '(no name)')
+    + '=' + (o && o.value != null && o.value !== '' ? o.value : '(empty)')
+    + ' type=' + ((o && o.type) || 'submit')
+    + ' form=' + ((o && o.method) || 'get') + ' '
+    + ((o && o.action) || '(no action)'));
+  return 'dilemma options (* = highlighted): '
+    + (opts.length ? opts.join(' | ') : '(none found)');
+}
 /* Key press / mouse wheel in any-input mode (pure; unit-tested).
    Same exclusions as every trigger: settings, diagnostics, captcha,
    inputs, and the actual link/button itself (native behavior). */
@@ -1899,7 +1941,7 @@ function mfAnyInputEvent(kind, detail) {
    gesture (tap anywhere or a deliberate 48px alternating sweep);
    any-input tiny motion, key, wheel, mouse-move and momentum
    scroll fire ONLY non-restricted navigation states. */
-const MF_VERSION = '3.48.0';
+const MF_VERSION = '3.49.0';
 function mfScriptId(main) {
   const m = mfCanonNationName(main) || 'unknown';
   return 'MobileFarm_' + MF_VERSION.replace(/\./g, '_')
@@ -2009,6 +2051,7 @@ if (typeof module !== 'undefined' && module.exports) {
     mfNormalizeShakeSens, mfResolveShakeSensSync, mfShakeStep,
     mfNormalizeShakeLockout, mfResolveShakeLockoutSync,
     mfMotionArmDecision, mfMotionOverlayDecision, mfBarClickDecision,
+    mfDilemmaFormEntries, mfRestrictedDisableDecision, mfDilemmaDiagLine,
     MF_ANY_INPUT_MOVE_PX, MF_ANY_INPUT_SHAKE_DELTA,
     MF_VERSION, mfScriptId, mfActionClass, mfRulesTriggerGate, mfStampIdentified,
     mfAnyInputThresholds, mfAnyInputEvent,
@@ -2399,6 +2442,7 @@ function main() {
   let mfWatchdogFires = 0, mfLastActionable = null;
   let mfRequestDepth = 0, mfRequestLockActive = false;
   let mfLoginSubmit = null;
+  let mfDilemmaDiag = ''; /* option name/value + form action (v3.49.0) */
   /* Declared HERE, before routing/installEasyInputs: branches return
      early, so a let further down main() is still in its temporal dead
      zone when a handler calls mfLockBar/mfUnlockBar (the v3.39.0
@@ -3388,21 +3432,28 @@ function main() {
       showNextOrBack();
     }
   }
-  function mfDisablePageRestricted() {
-    if (mfDisabledPageControls.length) return;
+  function mfDisablePageRestricted(exceptEl) {
+    /* Never disable exceptEl: when it is the form's submitter (the
+       chosen dilemma option), disabling it before the browser
+       builds the entry list drops its name=value — "invalid
+       choice" (v3.49.0). It is spent-flag + pointer-events locked
+       instead, which does not touch form data. */
     try {
       document.querySelectorAll(
         'form button, form input[type="submit"],'
         + ' form input[type="button"], .deckcard-junk-button,'
         + ' .lootboxbutton, .mf-card-btn,'
         + ' button.button.big.icon.approve').forEach(el => {
-        if (el.disabled) return;
-        if (el.closest('#mf-settings, #mf-diag-panel,'
-            + ' #mf-motion-overlay, .mf-gear')) return;
-        if (['mf-primary', 'mf-pack', 'mf-escape', 'mf-diag',
-             'mf-manual'].includes(el.id)) return;
+        const isOwn = !!(el.closest && el.closest('#mf-settings, #mf-diag-panel,'
+            + ' #mf-motion-overlay, .mf-gear'))
+          || ['mf-primary', 'mf-pack', 'mf-escape', 'mf-diag',
+             'mf-manual'].includes(el.id);
+        if (!mfRestrictedDisableDecision({
+          disabled: !!el.disabled, isExcept: el === exceptEl, isOwn,
+        })) return;
         el.disabled = true;
-        mfDisabledPageControls.push(el);
+        if (!mfDisabledPageControls.includes(el))
+          mfDisabledPageControls.push(el);
       });
     } catch (e) { /* bar lock still applies */ }
   }
@@ -3413,7 +3464,7 @@ function main() {
     mfDisabledPageControls = [];
   }
   function mfLockBar(label, opts) {
-    mfDisablePageRestricted();
+    mfDisablePageRestricted(opts && opts.except);
     if (!mfBarLocked && primaryActionable && primaryLabel && primaryFn) {
       mfLastActionable = { label: primaryLabel, cls: primaryCls,
         fn: primaryFn, opts: null };
@@ -3608,7 +3659,7 @@ function main() {
           + ' dpr ' + window.devicePixelRatio
           + '\nviewport meta: ' + (meta ? meta.getAttribute('content') : '(missing)');
       } catch (e) { /* diagnostics only */ }
-      const text = 'Mobile Farm v3.48.0\nbranch: ' + mfBranch
+      const text = 'Mobile Farm v3.49.0\nbranch: ' + mfBranch
         + '\nbranch reason: ' + mfBranchReason
         + '\npage: ' + location.pathname
         + '\nitem: ' + (itemId || '(none)')
@@ -3652,6 +3703,7 @@ function main() {
             : 'not on this page')
           + ', overlay ' + (mfMotionOverlayVisible ? 'up' : 'down')
           + ', grace ' + Math.max(0, mfMotionGraceUntil - Date.now()) + 'ms'
+        + (mfDilemmaDiag ? '\n' + mfDilemmaDiag : '')
         + '\nbar locked: ' + (mfBarLocked ? 'yes' : 'no')
         + ' watchdog fires: ' + mfWatchdogFires
         + '\ntap stats: session ' + mfTapTotal(tapState.session)
@@ -3706,7 +3758,7 @@ function main() {
   }
 
   /* Keep our marker/return params alive across NS's own links/forms. */
-  function carryParams(el) {
+  function carryParams(el, opts) {
     const extra = 'mobilefarm=1&mfitem=' + encodeURIComponent(itemId || '')
       + '&mfreturn=' + encodeURIComponent(returnUrl || '')
       + '&mfInline=' + (inlinePacks ? '1' : '0')
@@ -3769,7 +3821,7 @@ function main() {
     /* Ultra-light through form submits: hidden template=none field on
        forms WE carry/submit (query params can be dropped by POST). */
     const targetForm = el.tagName === 'FORM' ? el : form;
-    if (ultraLight && targetForm
+    if (ultraLight && !(opts && opts.skipHiddenTemplate) && targetForm
         && !targetForm.querySelector('input[name="template"]')) {
       const hidden = document.createElement('input');
       hidden.type = 'hidden'; hidden.name = 'template'; hidden.value = 'none';
@@ -3953,35 +4005,78 @@ function main() {
   function compactDilemma() {
     document.body.classList.add('mf-compact');
     const forms = document.querySelectorAll('form[action*="page=enact_dilemma"]');
-    forms.forEach(f => {
-      if (!f.action.includes('template-overall')) f.action += '/template-overall=none/';
-      carryParams(f);
-      /* Lock only once the answer submit actually fires (request
-         dispatched), until navigation commits. */
-      f.addEventListener('submit', () => mfLockBar());
-    });
     const btns = document.querySelectorAll('button.button.big.icon.approve');
+    const chosen = btns.length ? btns[Math.floor(btns.length / 2)] : null;
+    let lastClickedOption = null;
+    /* Diagnostics: option name/value, type, form method/action —
+       exactly what a native tap would submit (v3.49.0). */
+    try {
+      mfDilemmaDiag = mfDilemmaDiagLine(Array.from(btns).map(b => {
+        const f = b.closest && b.closest('form');
+        return { name: b.name || '', value: b.value || '',
+          type: b.type || 'submit',
+          method: f ? (f.method || 'get') : '(no form)',
+          action: f ? String(f.action || '').slice(0, 160) : '' };
+      }), chosen ? Array.from(btns).indexOf(chosen) : -1);
+    } catch (e) { mfDilemmaDiag = 'dilemma options: (diag failed)'; }
+    forms.forEach(f => {
+      /* Submit EXACTLY as a native tap: never rewrite the enact
+         action path (it may carry the choice segment — appending
+         template-overall=none/ after it is a needless deviation)
+         and add no hidden inputs to this form. Markers ride the
+         query string only (carryParams), script=/userclick= are
+         stamped at submit time. */
+      carryParams(f, { skipHiddenTemplate: true });
+      /* Lock once the answer submit fires — but EXEMPT the
+         submitter. The entry list is built after submit handlers
+         run and excludes disabled controls, so disabling the
+         chosen option here dropped its choice name=value and
+         NationStates replied "invalid choice" (v3.49.0). The
+         submitter stays enabled (pointer-events off + spent flag
+         stop a second answer); every other restricted control
+         still disables immediately for simultaneity. */
+      f.addEventListener('submit', (e) => {
+        const submitter = (e && e.submitter) || lastClickedOption || chosen;
+        if (submitter) {
+          try {
+            submitter.style.pointerEvents = 'none';
+            submitter.setAttribute('aria-disabled', 'true');
+          } catch (err) { /* form data untouched either way */ }
+        }
+        mfLockBar('Answering…', { except: submitter });
+      });
+    });
     btns.forEach(b => {
       b.classList.add('mf-option');
       /* Direct option taps count too; the big bar clicks the chosen
-         option, so it counts exactly once through this listener. */
+         option, so it counts exactly once through this listener.
+         Do NOT disable the other options here: a native tap must
+         submit exactly as the page built it. The spent flag +
+         pointer-events (below, and in the submit lock) stop a
+         second answer without touching any control's disabled
+         state before the entry list is built. */
       b.addEventListener('click', (e) => {
         if (document.body.dataset.mfAnswered) {
           e.preventDefault(); e.stopPropagation(); return;
         }
         document.body.dataset.mfAnswered = '1'; /* spent flag */
+        lastClickedOption = b;
         mfTap('answer');
-        btns.forEach(o => { if (o !== b) o.disabled = true; });
+        btns.forEach(o => {
+          try { o.style.pointerEvents = 'none'; } catch (err) {}
+        });
       });
     });
     /* Highlight the middle option, like the desktop CompactorRand setup.
        The fixed bottom proceed bar answers with that highlighted
        option (your tap on it is the answer); every option also stays
        tappable in the list above if you want a different one. */
-    const chosen = btns.length ? btns[Math.floor(btns.length / 2)] : null;
     if (chosen) {
       chosen.classList.add('mf-chosen');
-      showPrimary('▶ Answer (highlighted)', 'mf-go', () => chosen.click());
+      showPrimary('▶ Answer (highlighted)', 'mf-go', () => {
+        if (chosen.disabled) chosen.disabled = false;
+        chosen.click();
+      });
     } else {
       showPrimary('⬅ Back to queue', 'mf-back', backButton(returnUrl, itemId).fn);
     }
