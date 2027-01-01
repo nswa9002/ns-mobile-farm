@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Card Ask/Bid 6271913 S4
 // @namespace    ns-mobile-farm
-// @version      1.1.0
-// @description  One-card ask/bid tapper for NationStates card 6271913 season 4 only. Settings for mode (ask/bid), price and how many to add; each tap sets the page's own price box and literally clicks its own submit button (ask: 'Submit offer to sell', bid: 'Submit Bid to Buy'). One tap = one submission; count persists across the reload. Never auto-submits.
+// @version      1.2.0
+// @description  One-card ask/bid tapper for NationStates card 6271913 season 4 only. Settings for mode (ask/bid), price and how many to add; each tap sets the page's own price box and literally clicks its own submit button (ask: 'Submit offer to sell', bid: 'Submit Bid to Buy'). One tap = one submission; count persists across the reload. Shake motion (sensitivity + stop lockout) can trigger one submission; hard lock until previous request returns. Never auto-submits.
 // @match        https://www.nationstates.net/page=deck/card=6271913/season=4*
 // @match        https://www.nationstates.net/*/page=deck/card=6271913/season=4*
 // @grant        GM_getValue
@@ -13,7 +13,7 @@
 'use strict';
 
 /* ---- pure helpers (unit-tested in test-queue.js) ---- */
-const CA_VERSION = '1.1.0';
+const CA_VERSION = '1.2.0';
 const CA_CARD = '6271913';
 const CA_SEASON = '4';
 
@@ -37,8 +37,83 @@ function caNormalizeSettings(raw) {
   let count = Math.floor(Number(r.count));
   if (!Number.isFinite(count) || count < 0) count = 0;
   if (count > 999) count = 999;
-  return { mode, price, count };
+  return { mode, price, count,
+    shakeOn: r.shakeOn !== false,
+    shakeSens: caNormalizeShakeSens(r.shakeSens),
+    shakeLockout: caNormalizeShakeLockout(r.shakeLockout) };
 }
+
+/* Shake motion, same model as NS Mobile Farm: sensitivity is an
+   intensity threshold (default 8, lower = gentler); one distinct
+   motion fires once, then phone must come to near-stop for the
+   lockout (default 300ms) before next shake can fire. */
+const CA_SHAKE_STOP_LEVEL = 1.5;
+function caNormalizeShakeSens(v) {
+  if (v === 'low') return 12;
+  if (v === 'medium') return 8;
+  if (v === 'high') return 5;
+  if (v == null || v === '') return 8;
+  const n = Number(v);
+  if (!Number.isFinite(n)) return 8;
+  return Math.min(30, Math.max(1, Math.round(n * 10) / 10));
+}
+function caNormalizeShakeLockout(v) {
+  if (v == null || v === '') return 300;
+  const n = Number(v);
+  if (!Number.isFinite(n)) return 300;
+  return Math.min(2000, Math.max(0, Math.round(n)));
+}
+function caShakeStep(state, sample, t, opts) {
+  const fireAt = caNormalizeShakeSens(opts && opts.sensitivity);
+  const lockoutMs = caNormalizeShakeLockout(opts && opts.lockoutMs);
+  const st = Object.assign({ phase: 'ready', stopSince: null, prev: null }, state || {});
+  const a = sample || {};
+  if ([a.x, a.y, a.z].some((v) => v == null || !Number.isFinite(v)))
+    return { state: st, fire: false, reason: 'no-motion' };
+  const mag = Math.hypot(a.x, a.y, a.z);
+  const delta = st.prev ? Math.hypot(a.x-st.prev.x, a.y-st.prev.y, a.z-st.prev.z) : 0;
+  st.prev = { x: a.x, y: a.y, z: a.z };
+  const intensity = Math.max(Math.abs(mag - 9.81), delta);
+  if (st.phase === 'wait-stop') {
+    if (intensity < CA_SHAKE_STOP_LEVEL) {
+      if (st.stopSince == null) st.stopSince = t;
+      if (t - st.stopSince >= lockoutMs) {
+        st.phase = 'ready'; st.stopSince = null;
+        return { state: st, fire: false, reason: 'rearmed', intensity };
+      }
+      return { state: st, fire: false, reason: 'stopping', intensity };
+    }
+    st.stopSince = null;
+    return { state: st, fire: false, reason: 'wait-stop', intensity };
+  }
+  if (intensity < fireAt)
+    return { state: st, fire: false, reason: 'below-threshold', intensity };
+  st.phase = 'wait-stop'; st.stopSince = null;
+  return { state: st, fire: true, reason: 'shake', intensity };
+}
+/* Hard in-flight lock: next tap/shake may send ONLY when no
+   request is in flight and no pending submit is unresolved. */
+function caCanSubmit(st) {
+  st = st || {};
+  if (st.locked) return { ok: false, reason: 'in-flight' };
+  if (st.pending) return { ok: false, reason: 'pending-unresolved' };
+  if (st.panelOpen) return { ok: false, reason: 'settings-open' };
+  if (!(Number(st.price) > 0)) return { ok: false, reason: 'no-price' };
+  if (!(Number(st.count) > 0)) return { ok: false, reason: 'no-count' };
+  return { ok: true, reason: 'ready' };
+}
+function caMotionOverlayDecision(st) {
+  st = st || {};
+  if (!st.shakeOn) return { show: false, reason: 'off' };
+  if (st.armed) return { show: false, reason: 'armed' };
+  if (!st.supported) return { show: false, reason: 'unsupported' };
+  if (!st.needsPermission) return { show: false, reason: 'no-permission-needed' };
+  if (st.dismissed) return { show: false, reason: 'dismissed' };
+  if (st.panelOpen) return { show: false, reason: 'settings' };
+  if (st.locked || st.pending) return { show: false, reason: 'in-flight' };
+  return { show: true, reason: st.denied ? 'denied' : 'not-armed' };
+}
+
 function caAttr(tag, name) {
   const m = String(tag || '').match(
     new RegExp('\\b' + name + '\\s*=\\s*(?:"([^"]*)"|\'([^\']*)\'|([^\\s>]+))', 'i'));
@@ -151,7 +226,7 @@ function caStampIdentified(href, now) {
 function caButtonLabel(settings, locked) {
   const s = caNormalizeSettings(settings);
   const what = s.mode === 'bid' ? 'Bid' : 'Ask';
-  if (locked) return 'Adding ' + what + '…';
+  if (locked) return 'Waiting for last ' + what + ' to return…';
   if (s.price <= 0) return 'Set a price in ⚙';
   if (s.count <= 0) return 'Done — set count in ⚙';
   return 'Add ' + what + ' @ ' + caFormatPrice(s.price) +
@@ -273,6 +348,8 @@ if (typeof module !== 'undefined' && module.exports) {
     caAssembleFields, caResponseState, caScriptId, caStampIdentified,
     caButtonLabel, caNormalizeLabel, caControlLabel, caDescribeControls,
     caInputScore, caButtonScore, caPickPageControls, caPendingOutcome,
+    caNormalizeShakeSens, caNormalizeShakeLockout, caShakeStep,
+    caCanSubmit, caMotionOverlayDecision,
   };
 }
 
@@ -358,13 +435,17 @@ if (typeof document !== 'undefined' &&
     '<label>Number to add<br><input id="ca-count" type="number" step="1" ' +
     'min="0" max="999" inputmode="numeric" ' +
     'style="font-size:17px;width:100%"></label><br><br>' +
+    '<label><input id="ca-shake" type="checkbox"> Shake motion triggers</label><br><br>' +
+    '<label>Shake sensitivity (lower = gentler)<br><input id="ca-shakesens" type="number" step="0.5" min="1" max="30" inputmode="decimal" style="font-size:17px;width:100%"></label><br><br>' +
+    '<label>Shake lockout / stop time (ms)<br><input id="ca-shakelock" type="number" step="50" min="0" max="2000" inputmode="numeric" style="font-size:17px;width:100%"></label><br><br>' +
+    '<button id="ca-enable-motion" style="width:100%;height:56px;font-size:18px;background:#24365e;color:#f5ecd7;border:2px solid #c9a227;margin-bottom:12px">Enable motion</button>' +
     '<button id="ca-save" style="width:100%;height:64px;font-size:20px;' +
     'background:#1d3a5f;color:#f5ecd7;border:2px solid #c9a227">' +
     'Save &amp; close</button>' +
     '<p>Each tap of the big button fills the page\'s own price box ' +
     'and clicks its own submit button — ask: "Submit offer to ' +
     'sell", bid: "Submit Bid to Buy". One tap = one submission. ' +
-    'Nothing submits on its own.</p>';
+    'One shake = one submission, and the next tap/shake is ignored until the last request has fully returned. Nothing submits on its own.</p>';
 
   let locked = false;
   function render(msg) {
@@ -428,6 +509,9 @@ if (typeof document !== 'undefined' &&
     panel.querySelector('#ca-price').value =
       settings.price > 0 ? caFormatPrice(settings.price) : '';
     panel.querySelector('#ca-count').value = String(settings.count);
+    panel.querySelector('#ca-shake').checked = !!settings.shakeOn;
+    panel.querySelector('#ca-shakesens').value = String(settings.shakeSens);
+    panel.querySelector('#ca-shakelock').value = String(settings.shakeLockout);
     panel.style.display = panel.style.display === 'none' ? 'block' : 'none';
   });
   panel.querySelector('#ca-save').addEventListener('click', () => {
@@ -435,12 +519,18 @@ if (typeof document !== 'undefined' &&
       mode: panel.querySelector('#ca-mode').value,
       price: panel.querySelector('#ca-price').value,
       count: panel.querySelector('#ca-count').value,
+      shakeOn: panel.querySelector('#ca-shake').checked,
+      shakeSens: panel.querySelector('#ca-shakesens').value,
+      shakeLockout: panel.querySelector('#ca-shakelock').value,
     });
     save();
     pending = null;              /* user reset the count: clear pending */
     writeStored(PENDING_KEY, null);
     panel.style.display = 'none';
+    locked = false;
+    setOtherSubmits(false, null);
     render(controlsStatus());
+    motionOverlaySync();
   });
 
   /* Simultaneity: other page submits disabled while ours is in
@@ -468,21 +558,24 @@ if (typeof document !== 'undefined' &&
     });
   }
 
-  bar.addEventListener('click', () => {
-    if (locked || panel.style.display !== 'none') return;
-    settings = caNormalizeSettings(settings);
-    if (settings.price <= 0 || settings.count <= 0) { render(); return; }
-    if (pending) {
-      render('A submit is already pending — reload the page or ' +
-        'reset the count in ⚙ before adding more.');
+  function submitOnce(source) {
+    const gate = caCanSubmit({ locked, pending: !!pending,
+      panelOpen: panel.style.display !== 'none',
+      price: settings.price, count: settings.count });
+    if (!gate.ok) {
+      if (gate.reason === 'in-flight' || gate.reason === 'pending-unresolved')
+        render('Waiting — last request has not returned yet. ' +
+          'Tap/shake ignored; nothing else will send until it does.');
       return;
     }
+    settings = caNormalizeSettings(settings);
+    if (settings.price <= 0 || settings.count <= 0) { render(); return; }
     const found = findControls();
     if (!found.pick) { render(controlsStatus(found)); return; }
     const { input, button, form } = found;
     locked = true;
     setOtherSubmits(true, button);
-    render('Filling ' + found.pick.inputLabel + ' @ ' +
+    render((source === 'shake' ? 'Shake: filling ' : 'Filling ') + found.pick.inputLabel + ' @ ' +
       caFormatPrice(settings.price) + ', clicking ' +
       found.pick.buttonLabel + '…');
 
@@ -514,7 +607,13 @@ if (typeof document !== 'undefined' &&
       const fresh = text !== beforeText;
       const outcome = fresh ? caPendingOutcome(text, settings.mode) : null;
       const settled = outcome === 'error' || outcome === 'placed';
-      if (!settled && waited < 20000) return;
+      if (!settled) {
+        if (waited % 5000 === 0)
+          render('Waiting — last request has not returned yet (' +
+            Math.round(waited/1000) + 's). Tap/shake ignored until ' +
+            'it returns or the page reloads. Reset in ⚙ only if stuck.');
+        return; /* HARD LOCK: silence never unlocks */
+      }
       clearInterval(timer);
       if (outcome === 'error') {
         pending = null;
@@ -534,9 +633,104 @@ if (typeof document !== 'undefined' &&
       locked = false;
       setOtherSubmits(false, button);
       render();
+      motionOverlaySync();
     }, 500);
-  });
+  }
+  bar.addEventListener('click', () => submitOnce('tap'));
 
+  /* ---- shake motion (same as farm) ---- */
+  let shakeSt = null, motionArmed = false, motionDenied = false,
+    motionPromptInFlight = false, motionGraceUntil = 0;
+  const motionNeedsPermission = () =>
+    typeof DeviceMotionEvent !== 'undefined' &&
+    typeof DeviceMotionEvent.requestPermission === 'function';
+  const motionDismissed = () => {
+    try { return sessionStorage.getItem('ca_motion_dismissed') === '1'; }
+    catch (e) { return false; }
+  };
+  const overlay = document.createElement('div');
+  overlay.id = 'ca-motion-overlay';
+  overlay.style.cssText = 'position:fixed;inset:0;z-index:100002;display:none;' +
+    'background:rgba(8,12,22,.88);align-items:center;justify-content:center;' +
+    'padding:24px;font:17px sans-serif;box-sizing:border-box';
+  overlay.innerHTML = '<div style="background:#16233c;border:2px solid #c9a227;' +
+    'border-radius:16px;padding:28px 22px;max-width:420px;width:100%;' +
+    'text-align:center;color:#f5ecd7"><h2 style="font-family:Georgia,serif">' +
+    'Tap to enable motion</h2><p>Shake is on, but iOS needs your tap to ' +
+    'allow motion each Safari session. This tap only asks permission — ' +
+    'it will not submit anything.</p>' +
+    '<button id="ca-motion-enable" style="width:100%;min-height:84px;' +
+    'font-size:24px;font-weight:700;background:#24365e;color:#f5ecd7;' +
+    'border:2px solid #c9a227;border-radius:14px;margin:14px 0 10px">' +
+    'Tap to enable motion</button>' +
+    '<button id="ca-motion-dismiss" style="width:100%;min-height:56px;' +
+    'font-size:17px;background:#1d2c4a;color:#f5ecd7;border:1px solid #33456b;' +
+    'border-radius:10px">Not now</button></div>';
+  function motionOverlaySync() {
+    const d = caMotionOverlayDecision({ shakeOn: settings.shakeOn,
+      supported: typeof DeviceMotionEvent !== 'undefined',
+      needsPermission: motionNeedsPermission(), armed: motionArmed,
+      dismissed: motionDismissed(),
+      panelOpen: panel.style.display !== 'none',
+      locked, pending: !!pending, denied: motionDenied });
+    overlay.style.display = d.show ? 'flex' : 'none';
+    const btn = overlay.querySelector('#ca-motion-enable');
+    if (btn) btn.textContent = motionDenied
+      ? 'Tap to retry motion' : 'Tap to enable motion';
+    return d;
+  }
+  async function enableMotion() {
+    if (!settings.shakeOn) { render('Shake is off in ⚙.'); return; }
+    if (typeof DeviceMotionEvent === 'undefined') {
+      render('Motion unsupported on this browser.'); return;
+    }
+    if (!motionNeedsPermission()) {
+      motionArmed = true; motionOverlaySync();
+      render('Motion listening. ' + controlsStatus()); return;
+    }
+    if (motionPromptInFlight) return;
+    motionPromptInFlight = true;
+    try {
+      const res = await DeviceMotionEvent.requestPermission();
+      if (res === 'granted') {
+        motionArmed = true; motionDenied = false;
+        motionGraceUntil = Date.now() + 500;
+        render('Motion listening. ' + controlsStatus());
+      } else {
+        motionDenied = true;
+        render('Motion permission ' + res + '.');
+      }
+    } catch (e) {
+      motionDenied = true;
+      render('Motion error: ' + (e && e.message || e));
+    } finally { motionPromptInFlight = false; motionOverlaySync(); }
+  }
+  overlay.querySelector('#ca-motion-enable').addEventListener('click', (e) => {
+    e.preventDefault(); e.stopPropagation(); enableMotion();
+  });
+  overlay.querySelector('#ca-motion-dismiss').addEventListener('click', (e) => {
+    e.preventDefault(); e.stopPropagation();
+    try { sessionStorage.setItem('ca_motion_dismissed', '1'); } catch (err) {}
+    motionGraceUntil = Date.now() + 500;
+    motionOverlaySync();
+  });
+  panel.querySelector('#ca-enable-motion').addEventListener('click', enableMotion);
+  window.addEventListener('devicemotion', (e) => {
+    if (!motionArmed) { motionArmed = true; motionDenied = false; motionOverlaySync(); }
+    if (!settings.shakeOn || panel.style.display !== 'none') return;
+    if (Date.now() < motionGraceUntil) return;
+    const a = e.accelerationIncludingGravity || e.acceleration;
+    if (!a) return;
+    const r = caShakeStep(shakeSt, a, Date.now(),
+      { sensitivity: settings.shakeSens, lockoutMs: settings.shakeLockout });
+    shakeSt = r.state;
+    if (r.fire) submitOnce('shake'); /* hard lock inside */
+  });
+  if (settings.shakeOn && !motionNeedsPermission() &&
+      typeof DeviceMotionEvent !== 'undefined') motionArmed = true;
+  setInterval(motionOverlaySync, 700);
+
+  document.body.appendChild(overlay);
   document.body.appendChild(status);
   document.body.appendChild(bar);
   document.body.appendChild(gear);
@@ -544,4 +738,5 @@ if (typeof document !== 'undefined' &&
   document.body.style.paddingBottom = '190px';
   render(returnMsg ? returnMsg + ' ' + controlsStatus()
     : controlsStatus());
+  motionOverlaySync();
 }

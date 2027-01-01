@@ -482,3 +482,18 @@ count; an unclear result counts once, never overshoots, never
 auto-retries). `script=`/`userclick=` are stamped on the form at tap
 time. Nothing ever auto-submits. (Card script v1.1.0; the v1.0.0
 fetch-the-form approach did not place the bid/ask.)
+
+### Card ask/bid v1.2.0 — shake motion + hard lock
+
+Shake motion from Mobile Farm: ⚙ settings for shake on/off,
+sensitivity number (default **8**, lower = gentler) and lockout/stop
+time (default **300ms**). "Tap to enable motion" overlay appears when
+iOS needs a permission tap (that tap submits nothing); Enable motion
+button also in ⚙. One distinct shake = one ask/bid; phone must come
+to a near-stop for the lockout before the next shake. **Hard lock:**
+tap and shake are both ignored while a request is in flight or a
+pending submit is unresolved — the next request never sends until
+the last one has fully returned (reload resolved, or in-page
+success/error detected). Silence never unlocks; status shows
+"Waiting — last request has not returned yet." Resetting in ⚙ is the
+manual escape if a page never responds.

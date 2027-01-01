@@ -2649,9 +2649,9 @@ console.log('test-queue.js: compact settings assertions passed');
     'card script has no broad match');
   /* settings normalize */
   assert.deepStrictEqual(CA.caNormalizeSettings({ mode: 'bid', price: '2.5', count: '7' }),
-    { mode: 'bid', price: 2.5, count: 7 });
+    { mode: 'bid', price: 2.5, count: 7, shakeOn: true, shakeSens: 8, shakeLockout: 300 });
   assert.deepStrictEqual(CA.caNormalizeSettings({ mode: 'junk', price: -1, count: 5000 }),
-    { mode: 'ask', price: 0, count: 999 });
+    { mode: 'ask', price: 0, count: 999, shakeOn: true, shakeSens: 8, shakeLockout: 300 });
   assert.strictEqual(CA.caButtonLabel({ mode: 'ask', price: 1.2, count: 3 }, false),
     'Add Ask @ 1.20 (3 left)');
   assert.strictEqual(CA.caButtonLabel({ mode: 'bid', price: 1.2, count: 0 }, false),
@@ -2687,7 +2687,7 @@ console.log('test-queue.js: compact settings assertions passed');
   assert.strictEqual(CA.caResponseState('<p>x</p>', 500, 'ask'), 'error');
   /* identification stamped at tap */
   const stamped = CA.caStampIdentified(target, 1234567890);
-  assert(stamped.includes('script=CardAskBid_1_1_0__card_6271913_s4'));
+  assert(stamped.includes('script=CardAskBid_1_2_0__card_6271913_s4'));
   assert(stamped.includes('userclick=1234567890'));
   console.log('test-queue.js: card ask/bid + farm exclusion assertions passed');
   /* exact page labels Jeremy read: ask "Submit offer to sell",
@@ -2731,7 +2731,51 @@ console.log('test-queue.js: compact settings assertions passed');
   /* UI wiring present in source */
   assert(cardSrc.includes('button.click()'), 'clicks page own button literally');
   assert(cardSrc.includes('ca_pending_6271913_s4'), 'pending persisted across reload');
-  assert(cardSrc.includes('@version      1.1.0'), 'card script version bumped');
+  assert(cardSrc.includes('@version      1.2.0'), 'card script version bumped');
   console.log('test-queue.js: card exact-label wiring assertions passed');
 
+}
+
+/* ---- card ask/bid v1.2.0 shake + hard lock ---- */
+{
+  const CA = require('./card-askbid.user.js');
+  const fs = require('fs'), path = require('path');
+  const src = fs.readFileSync(path.join(__dirname, 'card-askbid.user.js'), 'utf8');
+  assert.strictEqual(CA.caNormalizeShakeSens(undefined), 8, 'sens default 8');
+  assert.strictEqual(CA.caNormalizeShakeSens(0), 1, 'sens clamp low');
+  assert.strictEqual(CA.caNormalizeShakeSens(99), 30, 'sens clamp high');
+  assert.strictEqual(CA.caNormalizeShakeLockout(undefined), 300, 'lockout default 300');
+  assert.strictEqual(CA.caNormalizeShakeLockout(99999), 2000, 'lockout clamp');
+  const dflt = CA.caNormalizeSettings({});
+  assert.strictEqual(dflt.shakeOn, true); assert.strictEqual(dflt.shakeSens, 8);
+  assert.strictEqual(dflt.shakeLockout, 300); assert.strictEqual(dflt.mode, 'ask');
+  let sh = CA.caShakeStep(null, {x:0,y:0,z:9.8}, 0, {sensitivity:8, lockoutMs:300});
+  assert.strictEqual(sh.fire, false, 'rest no fire');
+  sh = CA.caShakeStep(sh.state, {x:14,y:14,z:10}, 100, {sensitivity:8, lockoutMs:300});
+  assert.strictEqual(sh.fire, true, 'shake fires once');
+  sh = CA.caShakeStep(sh.state, {x:14,y:14,z:10}, 200, {sensitivity:8, lockoutMs:300});
+  assert.strictEqual(sh.fire, false, 'continuous motion no refire');
+  sh = CA.caShakeStep(sh.state, {x:0,y:0,z:9.8}, 300, {sensitivity:8, lockoutMs:300});
+  assert.strictEqual(sh.fire, false, 'stopping');
+  sh = CA.caShakeStep(sh.state, {x:14,y:14,z:10}, 400, {sensitivity:8, lockoutMs:300});
+  assert.strictEqual(sh.fire, false, 'move before lockout stop elapsed no fire');
+  sh = CA.caShakeStep(sh.state, {x:0,y:0,z:9.8}, 500, {sensitivity:8, lockoutMs:300});
+  sh = CA.caShakeStep(sh.state, {x:0,y:0,z:9.8}, 1250, {sensitivity:8, lockoutMs:300});
+  sh = CA.caShakeStep(sh.state, {x:0,y:0,z:9.8}, 1600, {sensitivity:8, lockoutMs:300});
+  assert.strictEqual(sh.reason, 'rearmed', 'rearmed after stop lockout');
+  sh = CA.caShakeStep(sh.state, {x:14,y:14,z:10}, 1800, {sensitivity:8, lockoutMs:300});
+  assert.strictEqual(sh.fire, true, 'second distinct shake fires');
+  /* hard lock */
+  assert.strictEqual(CA.caCanSubmit({locked:true,price:1,count:1}).ok, false, 'locked blocks');
+  assert.strictEqual(CA.caCanSubmit({locked:true,price:1,count:1}).reason, 'in-flight');
+  assert.strictEqual(CA.caCanSubmit({pending:true,price:1,count:1}).ok, false, 'pending blocks');
+  assert.strictEqual(CA.caCanSubmit({panelOpen:true,price:1,count:1}).ok, false, 'settings blocks');
+  assert.strictEqual(CA.caCanSubmit({price:1,count:1}).ok, true, 'ready allows');
+  assert(src.includes('HARD LOCK: silence never unlocks'), 'no watchdog unlock');
+  assert(!src.includes('waited < 20000'), 'old 20s unlock removed');
+  assert(src.includes("submitOnce('shake')"), 'shake submits');
+  assert(src.includes('ca-motion-overlay'), 'motion overlay');
+  assert(src.includes('id="ca-shakesens"') || src.includes('ca-shakesens'), 'sens setting');
+  assert(src.includes('@version      1.2.0'), 'version bumped');
+  console.log('test-queue.js: card shake + hard-lock assertions passed');
 }
