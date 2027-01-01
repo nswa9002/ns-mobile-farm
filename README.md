@@ -497,3 +497,35 @@ the last one has fully returned (reload resolved, or in-page
 success/error detected). Silence never unlocks; status shows
 "Waiting — last request has not returned yet." Resetting in ⚙ is the
 manual escape if a page never responds.
+
+### Card ask/bid v1.3.0 — Transfer mode
+
+Third mode in ⚙: **Transfer**. Settings: main nation (default
+**9005**), puppet list (one per line), shared password, and optional
+per-nation password overrides (`nation=password` per line) — all stored
+only on the phone. The script still matches **only** this card page;
+login posts from the card page itself, and Mobile Farm stays excluded
+there.
+
+Tap **Start transfer scan** and the API phase runs with a progress bar
+and log, no taps needed: it reads the card's owners
+(`q=card+owners`), intersects your puppets, and gifts **every copy**
+each puppet owns back to main via API `c=giftcard`
+prepare+execute, sequentially with rate spacing. It then counts cards
+available on main, checks puppet banks in random order
+(`q=cards+info`), and queues bids at **10**: a puppet with bank over
+11 gets `floor((bank - 1) / 10)` bids (15 → 1, 30 → 2), always
+keeping at least 1 bank. Total queued bids are capped at the number
+of cards available on main.
+
+Then it is tap/shake-through, one restricted action per gesture and
+never sending the next until the last returned: **Log in as
+\<puppet\>** → **Bid 10 as \<puppet\>** (page's own "Submit Bid to
+Buy") for each queued bid, then **Log in as main** → **Ask 10**
+(page's own "Submit offer to sell") for as many asks as bids placed.
+State persists across reloads; ⚙ has skip-current and
+cancel/reset, plus the transfer log. A rejected bid/ask does not
+count — retry it or skip it (skipping reduces the final ask count to
+bids actually placed). If the API phase is interrupted, **Resume
+transfer scan** rescans owners/decks first so copies are not
+double-gifted.

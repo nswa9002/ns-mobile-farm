@@ -2649,9 +2649,11 @@ console.log('test-queue.js: compact settings assertions passed');
     'card script has no broad match');
   /* settings normalize */
   assert.deepStrictEqual(CA.caNormalizeSettings({ mode: 'bid', price: '2.5', count: '7' }),
-    { mode: 'bid', price: 2.5, count: 7, shakeOn: true, shakeSens: 8, shakeLockout: 300 });
+    { mode: 'bid', price: 2.5, count: 7, mainNation: '9005', puppets: [],
+      sharedPassword: '', overrides: {}, shakeOn: true, shakeSens: 8, shakeLockout: 300 });
   assert.deepStrictEqual(CA.caNormalizeSettings({ mode: 'junk', price: -1, count: 5000 }),
-    { mode: 'ask', price: 0, count: 999, shakeOn: true, shakeSens: 8, shakeLockout: 300 });
+    { mode: 'ask', price: 0, count: 999, mainNation: '9005', puppets: [],
+      sharedPassword: '', overrides: {}, shakeOn: true, shakeSens: 8, shakeLockout: 300 });
   assert.strictEqual(CA.caButtonLabel({ mode: 'ask', price: 1.2, count: 3 }, false),
     'Add Ask @ 1.20 (3 left)');
   assert.strictEqual(CA.caButtonLabel({ mode: 'bid', price: 1.2, count: 0 }, false),
@@ -2687,7 +2689,7 @@ console.log('test-queue.js: compact settings assertions passed');
   assert.strictEqual(CA.caResponseState('<p>x</p>', 500, 'ask'), 'error');
   /* identification stamped at tap */
   const stamped = CA.caStampIdentified(target, 1234567890);
-  assert(stamped.includes('script=CardAskBid_1_2_0__card_6271913_s4'));
+  assert(stamped.includes('script=CardAskBid_1_3_0__card_6271913_s4'));
   assert(stamped.includes('userclick=1234567890'));
   console.log('test-queue.js: card ask/bid + farm exclusion assertions passed');
   /* exact page labels Jeremy read: ask "Submit offer to sell",
@@ -2731,7 +2733,7 @@ console.log('test-queue.js: compact settings assertions passed');
   /* UI wiring present in source */
   assert(cardSrc.includes('button.click()'), 'clicks page own button literally');
   assert(cardSrc.includes('ca_pending_6271913_s4'), 'pending persisted across reload');
-  assert(cardSrc.includes('@version      1.2.0'), 'card script version bumped');
+  assert(cardSrc.includes('@version      1.3.0'), 'card script version bumped');
   console.log('test-queue.js: card exact-label wiring assertions passed');
 
 }
@@ -2773,9 +2775,96 @@ console.log('test-queue.js: compact settings assertions passed');
   assert.strictEqual(CA.caCanSubmit({price:1,count:1}).ok, true, 'ready allows');
   assert(src.includes('HARD LOCK: silence never unlocks'), 'no watchdog unlock');
   assert(!src.includes('waited < 20000'), 'old 20s unlock removed');
-  assert(src.includes("submitOnce('shake')"), 'shake submits');
+  assert(src.includes("primaryAction('shake')"), 'shake submits');
   assert(src.includes('ca-motion-overlay'), 'motion overlay');
   assert(src.includes('id="ca-shakesens"') || src.includes('ca-shakesens'), 'sens setting');
-  assert(src.includes('@version      1.2.0'), 'version bumped');
+  assert(src.includes('@version      1.3.0'), 'version bumped');
   console.log('test-queue.js: card shake + hard-lock assertions passed');
+}
+
+
+/* ---- card transfer mode v1.3.0 ---- */
+{
+  const CA = require('./card-askbid.user.js');
+  const fs = require('fs'), path = require('path');
+  const src = fs.readFileSync(path.join(__dirname, 'card-askbid.user.js'), 'utf8');
+  /* settings: transfer mode, main default 9005, puppets/passwords */
+  const ts = CA.caNormalizeSettings({ mode: 'transfer',
+    puppets: 'Puppet One\npuppet_two, puppet one',
+    sharedPassword: 'shared', overrides: 'puppet_two=secret2\nbad line' });
+  assert.strictEqual(ts.mode, 'transfer');
+  assert.strictEqual(ts.mainNation, '9005');
+  assert.deepStrictEqual(ts.puppets, ['puppet_one', 'puppet_two']);
+  assert.strictEqual(CA.caPasswordFor(ts, 'puppet one'), 'shared');
+  assert.strictEqual(CA.caPasswordFor(ts, 'puppet_two'), 'secret2');
+  /* bank -> bids: >11 only, always >=1 bank left */
+  assert.strictEqual(CA.caBidsForBank(11), 0);
+  assert.strictEqual(CA.caBidsForBank(11.01), 1);
+  assert.strictEqual(CA.caBidsForBank(15), 1);
+  assert.strictEqual(CA.caBidsForBank(21), 2);
+  assert.strictEqual(CA.caBidsForBank(30), 2);
+  assert.strictEqual(CA.caBidsForBank(31), 3);
+  assert.strictEqual(CA.caBidsForBank('x'), 0);
+  /* owners intersect fixtures (plain, nested copies, nation tags) */
+  assert.deepStrictEqual(CA.caParseOwners(
+    '<CARD><OWNERS><OWNER>9005</OWNER><OWNER>puppet_one</OWNER>' +
+    '<OWNER>puppet_one</OWNER></OWNERS></CARD>'),
+    { '9005': 1, puppet_one: 2 });
+  assert.deepStrictEqual(CA.caParseOwners(
+    '<OWNERS><OWNER><NATION>Puppet Two</NATION><COPIES>3</COPIES></OWNER></OWNERS>'),
+    { puppet_two: 3 });
+  assert.deepStrictEqual(CA.caParseOwners('<OWNERS></OWNERS>'), {});
+  /* deck copy count + bank parse */
+  const deck = '<CARDS><DECK>' +
+    '<CARD><CARDID>6271913</CARDID><SEASON>4</SEASON></CARD>' +
+    '<CARD><CARDID>6271913</CARDID><SEASON>4</SEASON><COPIES>2</COPIES></CARD>' +
+    '<CARD><CARDID>6271913</CARDID><SEASON>3</SEASON></CARD>' +
+    '<CARD><CARDID>123</CARDID><SEASON>4</SEASON></CARD>' +
+    '</DECK></CARDS>';
+  assert.strictEqual(CA.caCountDeckCopies(deck, '6271913', '4'), 3);
+  assert.strictEqual(CA.caParseBank(
+    '<CARDS><INFO><BANK>30.50</BANK></INFO></CARDS>'), 30.5);
+  assert.strictEqual(CA.caParseBank('<CARDS></CARDS>'), null);
+  /* queue cap = cards available, random order via injected rng */
+  const entries = [{ nation: 'a', bank: 30 }, { nation: 'b', bank: 15 },
+    { nation: 'c', bank: 100 }, { nation: 'd', bank: 11 }];
+  const q = CA.caBuildBidQueue(entries, 3, () => 0.999999);
+  assert.strictEqual(q.reduce((x, e) => x + e.total, 0), 3, 'queue capped');
+  assert.deepStrictEqual(q.map((e) => [e.nation, e.total]),
+    [['a', 2], ['b', 1]], 'random-order allocation stops at cap');
+  assert.strictEqual(CA.caBuildBidQueue(entries, 0).length, 0);
+  /* state transitions: login -> bid -> asks -> done */
+  let st = { phase: 'bids', mainNation: '9005', queueIndex: 0,
+    queue: [{ nation: 'puppet_one', total: 1, remaining: 1 }],
+    bidsPlaced: 0, asksPlaced: 0, asksRemaining: 0 };
+  assert.strictEqual(CA.caTransferNextAction(st, '9005').kind, 'login');
+  assert.strictEqual(CA.caTransferNextAction(st, 'puppet_one').kind, 'bid');
+  st = CA.caApplyTransferOutcome(st, 'bid', 'error');
+  assert.strictEqual(st.phase, 'bids', 'error does not advance');
+  assert.strictEqual(st.bidsPlaced, 0);
+  st = CA.caApplyTransferOutcome(st, 'bid', 'placed');
+  assert.strictEqual(st.phase, 'asks');
+  assert.strictEqual(st.asksRemaining, 1, 'asks equal bids placed');
+  assert.strictEqual(CA.caTransferNextAction(st, 'puppet_one').kind, 'login');
+  assert.strictEqual(CA.caTransferNextAction(st, '9005').kind, 'ask');
+  st = CA.caApplyTransferOutcome(st, 'ask', 'unknown');
+  assert.strictEqual(st.phase, 'done');
+  assert.strictEqual(st.asksPlaced, 1);
+  /* skip reduces asks to bids actually placed */
+  let sk = { phase: 'bids', mainNation: '9005', queueIndex: 0,
+    queue: [{ nation: 'puppet_one', total: 2, remaining: 2 }],
+    bidsPlaced: 1, asksPlaced: 0, asksRemaining: 0 };
+  sk = CA.caSkipTransferCurrent(sk);
+  sk = CA.caSkipTransferCurrent(sk);
+  assert.strictEqual(sk.phase, 'asks');
+  assert.strictEqual(sk.asksRemaining, 1);
+  /* wiring: API owners/gift/bank, progress, login form, exclusion stays */
+  for (const frag of ["q: 'card+owners'", "c: 'giftcard'",
+      "q: 'cards+info'", "q: 'cards+deck'", 'ca-progress-fill',
+      'ca_transfer_6271913_s4', 'logging_in', 'Start transfer scan',
+      'Cancel / reset transfer', "value=\"transfer\""])
+    assert(src.includes(frag), 'transfer wiring: ' + frag);
+  assert(!/^\/\/ @match\s+https:\/\/www\.nationstates\.net\/\*$/m.test(src),
+    'card script still no broad match (login posts from card page)');
+  console.log('test-queue.js: card transfer mode assertions passed');
 }

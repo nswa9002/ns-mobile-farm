@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Card Ask/Bid 6271913 S4
 // @namespace    ns-mobile-farm
-// @version      1.2.0
-// @description  One-card ask/bid tapper for NationStates card 6271913 season 4 only. Settings for mode (ask/bid), price and how many to add; each tap sets the page's own price box and literally clicks its own submit button (ask: 'Submit offer to sell', bid: 'Submit Bid to Buy'). One tap = one submission; count persists across the reload. Shake motion (sensitivity + stop lockout) can trigger one submission; hard lock until previous request returns. Never auto-submits.
+// @version      1.3.0
+// @description  One-card ask/bid tapper for NationStates card 6271913 season 4 only. Settings for mode (ask/bid/transfer), price and how many to add; transfer mode API-gifts puppet copies to main, then tap-through 10-value puppet bids and main asks; each tap sets the page's own price box and literally clicks its own submit button (ask: 'Submit offer to sell', bid: 'Submit Bid to Buy'). One tap = one submission; count persists across the reload. Shake motion (sensitivity + stop lockout) can trigger one submission; hard lock until previous request returns. Never auto-submits.
 // @match        https://www.nationstates.net/page=deck/card=6271913/season=4*
 // @match        https://www.nationstates.net/*/page=deck/card=6271913/season=4*
 // @grant        GM_getValue
@@ -13,7 +13,7 @@
 'use strict';
 
 /* ---- pure helpers (unit-tested in test-queue.js) ---- */
-const CA_VERSION = '1.2.0';
+const CA_VERSION = '1.3.0';
 const CA_CARD = '6271913';
 const CA_SEASON = '4';
 
@@ -28,9 +28,41 @@ function caFormatPrice(n) {
   const v = Number(n);
   return Number.isFinite(v) ? v.toFixed(2) : '';
 }
+function caCanonNation(v) {
+  return String(v == null ? '' : v).trim().toLowerCase()
+    .replace(/^the\s+/, '').replace(/[\s-]+/g, '_')
+    .replace(/[^a-z0-9_]/g, '').replace(/_+/g, '_')
+    .replace(/^_+|_+$/g, '');
+}
+function caParsePuppets(raw) {
+  const parts = Array.isArray(raw) ? raw : String(raw || '').split(/[\n,;]+/);
+  const out = [];
+  for (const part of parts) {
+    const n = caCanonNation(part);
+    if (n && !out.includes(n)) out.push(n);
+  }
+  return out;
+}
+function caParseOverrides(raw) {
+  const out = {};
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+    for (const k of Object.keys(raw)) {
+      const n = caCanonNation(k);
+      if (n && raw[k]) out[n] = String(raw[k]);
+    }
+    return out;
+  }
+  for (const line of String(raw || '').split(/\n+/)) {
+    const m = line.match(/^\s*([^=,]+)\s*(?:=|,)\s*(.+?)\s*$/);
+    if (!m) continue;
+    const n = caCanonNation(m[1]);
+    if (n && m[2]) out[n] = m[2];
+  }
+  return out;
+}
 function caNormalizeSettings(raw) {
   const r = raw && typeof raw === 'object' ? raw : {};
-  const mode = r.mode === 'bid' ? 'bid' : 'ask';
+  const mode = ['bid', 'transfer'].includes(r.mode) ? r.mode : 'ask';
   let price = Number(r.price);
   if (!Number.isFinite(price) || price <= 0) price = 0;
   price = Math.round(price * 100) / 100;
@@ -38,9 +70,17 @@ function caNormalizeSettings(raw) {
   if (!Number.isFinite(count) || count < 0) count = 0;
   if (count > 999) count = 999;
   return { mode, price, count,
+    mainNation: caCanonNation(r.mainNation) || '9005',
+    puppets: caParsePuppets(r.puppets),
+    sharedPassword: r.sharedPassword ? String(r.sharedPassword) : '',
+    overrides: caParseOverrides(r.overrides),
     shakeOn: r.shakeOn !== false,
     shakeSens: caNormalizeShakeSens(r.shakeSens),
     shakeLockout: caNormalizeShakeLockout(r.shakeLockout) };
+}
+function caPasswordFor(settings, nation) {
+  const s = caNormalizeSettings(settings);
+  return s.overrides[caCanonNation(nation)] || s.sharedPassword || '';
 }
 
 /* Shake motion, same model as NS Mobile Farm: sensitivity is an
@@ -341,6 +381,178 @@ function caPendingOutcome(pageText, mode) {
   return 'unknown';
 }
 
+/* ---- transfer mode pure helpers ---- */
+const CA_TRANSFER_PRICE = 10;
+function caXmlText(block, tag) {
+  const m = String(block || '').match(
+    new RegExp('<' + tag + '\\b[^>]*>([\\s\\S]*?)</' + tag + '>', 'i'));
+  return m ? caDecodeEntities(m[1].replace(/<[^>]+>/g, '')).trim() : null;
+}
+function caParseOwners(xml) {
+  const s = String(xml || '');
+  const section = (s.match(/<OWNERS\b[^>]*>([\s\S]*?)<\/OWNERS>/i) || [null, s])[1];
+  const out = {};
+  const add = (nation, copies) => {
+    const n = caCanonNation(nation);
+    if (!n) return;
+    const c = Number(copies);
+    out[n] = (out[n] || 0) + (Number.isFinite(c) && c > 0 ? Math.floor(c) : 1);
+  };
+  const ownerBlocks = section.match(/<OWNER\b[^>]*(?:\/>|>[\s\S]*?<\/OWNER>)/gi) || [];
+  if (ownerBlocks.length) {
+    for (const block of ownerBlocks) {
+      const open = (block.match(/<OWNER\b[^>]*>/i) || [''])[0];
+      const nation = caXmlText(block, 'NATION') || caAttr(open, 'nation') ||
+        caAttr(open, 'name') || block.replace(/<[^>]+>/g, ' ').trim();
+      const copies = caXmlText(block, 'COPIES') || caXmlText(block, 'COUNT') ||
+        caAttr(open, 'copies') || caAttr(open, 'count');
+      add(nation, copies);
+    }
+    return out;
+  }
+  for (const m of section.matchAll(/<NATION\b[^>]*>([\s\S]*?)<\/NATION>/gi))
+    add(m[1], 1);
+  return out;
+}
+function caCountDeckCopies(xml, cardId, season) {
+  const s = String(xml || '');
+  let total = 0, sawCard = false;
+  for (const block of s.match(/<CARD\b[^>]*(?:\/>|>[\s\S]*?<\/CARD>)/gi) || []) {
+    const open = (block.match(/<CARD\b[^>]*>/i) || [''])[0];
+    const id = caXmlText(block, 'CARDID') || caXmlText(block, 'ID') ||
+      caAttr(open, 'cardid') || caAttr(open, 'id');
+    const seas = caXmlText(block, 'SEASON') || caAttr(open, 'season');
+    if (String(id) !== String(cardId) || String(seas) !== String(season)) continue;
+    sawCard = true;
+    const copies = Number(caXmlText(block, 'COPIES') ||
+      caXmlText(block, 'COUNT') || caAttr(open, 'copies') || 1);
+    total += Number.isFinite(copies) && copies > 0 ? Math.floor(copies) : 1;
+  }
+  return sawCard ? total : 0;
+}
+function caParseBank(xml) {
+  const raw = caXmlText(xml, 'BANK');
+  if (raw == null || raw === '') return null;
+  const v = Number(raw);
+  return Number.isFinite(v) ? v : null;
+}
+function caParseApiSuccess(text) {
+  const m = String(text || '').match(/<SUCCESS>([^<]*)<\/SUCCESS>/i);
+  return m ? m[1].trim() : null;
+}
+function caParseApiError(text) {
+  const m = String(text || '').match(/<ERROR>([\s\S]*?)<\/ERROR>/i);
+  return m ? caDecodeEntities(m[1].replace(/<[^>]+>/g, '')).trim() : null;
+}
+function caBidsForBank(bank) {
+  const b = Number(bank);
+  if (!Number.isFinite(b) || b <= 11) return 0;
+  return Math.floor((b - 1) / CA_TRANSFER_PRICE);
+}
+function caShuffle(list, rng) {
+  const out = (list || []).slice();
+  const rand = typeof rng === 'function' ? rng : Math.random;
+  for (let i = out.length - 1; i > 0; i--) {
+    const j = Math.floor(rand() * (i + 1));
+    [out[i], out[j]] = [out[j], out[i]];
+  }
+  return out;
+}
+/* Random-order allocation, capped at cards available on main.
+   Each puppet keeps at least 1 bank: capacity is caBidsForBank. */
+function caBuildBidQueue(entries, cap, rng) {
+  let remaining = Math.max(0, Math.floor(Number(cap) || 0));
+  const queue = [];
+  for (const e of caShuffle(entries || [], rng)) {
+    if (remaining <= 0) break;
+    const capacity = e.capacity != null ? Math.floor(Number(e.capacity) || 0)
+      : caBidsForBank(e.bank);
+    const take = Math.min(Math.max(0, capacity), remaining);
+    if (take > 0) {
+      queue.push({ nation: caCanonNation(e.nation), bank: Number(e.bank),
+        total: take, remaining: take });
+      remaining -= take;
+    }
+  }
+  return queue;
+}
+function caTransferNextAction(state, loggedNation, mainNation) {
+  const st = state || {};
+  const main = caCanonNation(mainNation || st.mainNation) || '9005';
+  const logged = caCanonNation(loggedNation);
+  if (!st.phase || st.phase === 'cancelled' || st.phase === 'done')
+    return { kind: 'start', nation: main, price: CA_TRANSFER_PRICE, count: 0 };
+  if (st.phase === 'api' || st.phase === 'api-error')
+    return { kind: 'resume-api', nation: main, price: CA_TRANSFER_PRICE, count: 0 };
+  if (st.phase === 'bids') {
+    const queue = st.queue || [];
+    let idx = st.queueIndex || 0;
+    while (queue[idx] && !(queue[idx].remaining > 0)) idx += 1;
+    const cur = queue[idx];
+    if (!cur)
+      return { kind: 'advance', nation: main, price: CA_TRANSFER_PRICE, count: 0 };
+    if (logged !== cur.nation)
+      return { kind: 'login', nation: cur.nation, mode: 'bid',
+        price: CA_TRANSFER_PRICE, count: cur.remaining };
+    return { kind: 'bid', nation: cur.nation, mode: 'bid',
+      price: CA_TRANSFER_PRICE, count: cur.remaining };
+  }
+  if (st.phase === 'asks') {
+    if (!(st.asksRemaining > 0))
+      return { kind: 'done', nation: main, price: CA_TRANSFER_PRICE, count: 0 };
+    if (logged !== main)
+      return { kind: 'login', nation: main, mode: 'ask',
+        price: CA_TRANSFER_PRICE, count: st.asksRemaining };
+    return { kind: 'ask', nation: main, mode: 'ask',
+      price: CA_TRANSFER_PRICE, count: st.asksRemaining };
+  }
+  return { kind: 'start', nation: main, price: CA_TRANSFER_PRICE, count: 0 };
+}
+/* One resolved market outcome. Error changes nothing (retry/skip);
+   placed/unknown counts once. Returns a new state. */
+function caApplyTransferOutcome(state, mode, outcome) {
+  const st = JSON.parse(JSON.stringify(state || {}));
+  if (outcome === 'error') return st;
+  if (mode === 'bid' && st.phase === 'bids') {
+    const cur = (st.queue || [])[st.queueIndex || 0];
+    if (cur && cur.remaining > 0) {
+      cur.remaining -= 1;
+      st.bidsPlaced = (st.bidsPlaced || 0) + 1;
+      if (cur.remaining <= 0) st.queueIndex = (st.queueIndex || 0) + 1;
+    }
+    const next = (st.queue || [])[st.queueIndex || 0];
+    if (!next || !(next.remaining > 0)) {
+      st.phase = 'asks';
+      st.asksRemaining = st.bidsPlaced || 0;
+      st.asksTotal = st.bidsPlaced || 0;
+    }
+  } else if (mode === 'ask' && st.phase === 'asks') {
+    if (st.asksRemaining > 0) {
+      st.asksRemaining -= 1;
+      st.asksPlaced = (st.asksPlaced || 0) + 1;
+    }
+    if (!(st.asksRemaining > 0)) st.phase = 'done';
+  }
+  return st;
+}
+function caSkipTransferCurrent(state) {
+  const st = JSON.parse(JSON.stringify(state || {}));
+  if (st.phase === 'bids') {
+    const cur = (st.queue || [])[st.queueIndex || 0];
+    if (cur && cur.remaining > 0) cur.remaining -= 1;
+    if (!cur || cur.remaining <= 0) st.queueIndex = (st.queueIndex || 0) + 1;
+    const next = (st.queue || [])[st.queueIndex || 0];
+    if (!next || !(next.remaining > 0)) {
+      st.phase = 'asks'; st.asksRemaining = st.bidsPlaced || 0;
+      st.asksTotal = st.bidsPlaced || 0;
+    }
+  } else if (st.phase === 'asks' && st.asksRemaining > 0) {
+    st.asksRemaining -= 1;
+    if (!(st.asksRemaining > 0)) st.phase = 'done';
+  }
+  return st;
+}
+
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     CA_VERSION, CA_CARD, CA_SEASON, caIsTargetCard, caFormatPrice,
@@ -349,7 +561,11 @@ if (typeof module !== 'undefined' && module.exports) {
     caButtonLabel, caNormalizeLabel, caControlLabel, caDescribeControls,
     caInputScore, caButtonScore, caPickPageControls, caPendingOutcome,
     caNormalizeShakeSens, caNormalizeShakeLockout, caShakeStep,
-    caCanSubmit, caMotionOverlayDecision,
+    caCanSubmit, caMotionOverlayDecision, caCanonNation, caParsePuppets,
+    caParseOverrides, caPasswordFor, CA_TRANSFER_PRICE, caParseOwners,
+    caCountDeckCopies, caParseBank, caParseApiSuccess, caParseApiError,
+    caBidsForBank, caShuffle, caBuildBidQueue, caTransferNextAction,
+    caApplyTransferOutcome, caSkipTransferCurrent,
   };
 }
 
@@ -358,6 +574,7 @@ if (typeof document !== 'undefined' &&
     typeof location !== 'undefined' && caIsTargetCard(location.href)) {
   const LS_KEY = 'ca_settings_6271913_s4';
   const PENDING_KEY = 'ca_pending_6271913_s4';
+  const TRANSFER_KEY = 'ca_transfer_6271913_s4';
   let settings = caNormalizeSettings(null);
   function readStored(key) {
     try {
@@ -380,15 +597,38 @@ if (typeof document !== 'undefined' &&
   if (storedSettings) settings = caNormalizeSettings(storedSettings);
   function save() { writeStored(LS_KEY, settings); }
 
-  /* Pending submit: set right before clicking the page's own
-     button, resolved on the return/reload so the count drops
-     exactly once even though the click navigates away. */
+  let transfer = readStored(TRANSFER_KEY);
+  function saveTransfer() { writeStored(TRANSFER_KEY, transfer); }
+  function tLog(msg) {
+    if (!transfer) return;
+    transfer.log = (transfer.log || []).concat(
+      [new Date().toLocaleTimeString() + ' ' + msg]).slice(-80);
+    transfer.updatedAt = Date.now();
+    saveTransfer();
+  }
+  const loggedNation = () => caCanonNation(
+    document.body && document.body.getAttribute('data-nname') || '');
+  const captchaPage = () => /paperwork inspection/i.test(
+    document.title + ' ' + (document.body ? document.body.innerText.slice(0, 2000) : ''));
+
+  /* Pending submit resolves on return/reload exactly once. */
   let pending = readStored(PENDING_KEY);
   let returnMsg = null;
   if (pending && pending.mode) {
     const outcome = caPendingOutcome(
       document.body ? document.body.innerText : '', pending.mode);
-    if (outcome === 'error') {
+    if (pending.transfer && transfer) {
+      transfer = caApplyTransferOutcome(transfer, pending.mode, outcome);
+      tLog(outcome === 'error'
+        ? pending.mode + ' rejected for ' + pending.nation + ' — not counted'
+        : pending.mode + ' counted for ' + pending.nation +
+          ' (bids ' + (transfer.bidsPlaced || 0) +
+          ', asks ' + (transfer.asksPlaced || 0) + ')');
+      saveTransfer();
+      returnMsg = outcome === 'error'
+        ? 'Last transfer ' + pending.mode + ' was rejected — retry or skip in ⚙.'
+        : 'Transfer ' + pending.mode + ' counted for ' + pending.nation + '.';
+    } else if (outcome === 'error') {
       returnMsg = 'Last ' + pending.mode + ' was rejected by the page ' +
         '(error shown) — count unchanged.';
     } else {
@@ -408,10 +648,18 @@ if (typeof document !== 'undefined' &&
   bar.style.cssText = 'position:fixed;left:0;right:0;bottom:0;z-index:99999;' +
     'height:120px;padding-bottom:env(safe-area-inset-bottom);' +
     'background:#1d3a5f;color:#f5ecd7;border:0;border-top:3px solid #c9a227;' +
-    'font:700 26px Georgia,serif;touch-action:manipulation';
+    'font:700 24px Georgia,serif;touch-action:manipulation';
+  const progressWrap = document.createElement('div');
+  progressWrap.style.cssText = 'position:fixed;left:0;right:0;' +
+    'bottom:calc(120px + env(safe-area-inset-bottom));z-index:99999;' +
+    'background:rgba(10,18,32,.96);color:#f5ecd7;padding:6px 12px 2px;' +
+    'font:13px sans-serif;display:none';
+  progressWrap.innerHTML = '<div id="ca-progress-label"></div>' +
+    '<div style="height:10px;background:#24365e;border-radius:5px;overflow:hidden;margin:4px 0 6px">' +
+    '<div id="ca-progress-fill" style="height:100%;width:0%;background:#c9a227"></div></div>';
   const status = document.createElement('div');
   status.style.cssText = 'position:fixed;left:0;right:0;' +
-    'bottom:calc(120px + env(safe-area-inset-bottom));z-index:99999;' +
+    'bottom:calc(120px + env(safe-area-inset-bottom));z-index:99998;' +
     'background:rgba(10,18,32,.94);color:#f5ecd7;padding:8px 12px;' +
     'font:14px sans-serif;text-align:center;max-height:32vh;overflow:auto';
   const gear = document.createElement('button');
@@ -425,37 +673,119 @@ if (typeof document !== 'undefined' &&
   panel.style.cssText = 'position:fixed;inset:0;z-index:100001;display:none;' +
     'background:#0a1220;color:#f5ecd7;padding:70px 20px 20px;' +
     'font:17px sans-serif;overflow:auto';
+  const inputCss = 'font-size:17px;width:100%';
   panel.innerHTML =
     '<h2 style="font-family:Georgia,serif">Card 6271913 · Season 4</h2>' +
-    '<label>Mode<br><select id="ca-mode" style="font-size:17px;width:100%">' +
+    '<label>Mode<br><select id="ca-mode" style="' + inputCss + '">' +
     '<option value="ask">Ask (sell)</option>' +
-    '<option value="bid">Bid (buy)</option></select></label><br><br>' +
-    '<label>Price<br><input id="ca-price" type="number" step="0.01" min="0" ' +
-    'inputmode="decimal" style="font-size:17px;width:100%"></label><br><br>' +
-    '<label>Number to add<br><input id="ca-count" type="number" step="1" ' +
-    'min="0" max="999" inputmode="numeric" ' +
-    'style="font-size:17px;width:100%"></label><br><br>' +
+    '<option value="bid">Bid (buy)</option>' +
+    '<option value="transfer">Transfer</option></select></label><br><br>' +
+    '<label>Price (ask/bid modes)<br><input id="ca-price" type="number" step="0.01" min="0" ' +
+    'inputmode="decimal" style="' + inputCss + '"></label><br><br>' +
+    '<label>Number to add (ask/bid modes)<br><input id="ca-count" type="number" step="1" ' +
+    'min="0" max="999" inputmode="numeric" style="' + inputCss + '"></label>' +
+    '<h3 style="font-family:Georgia,serif">Transfer</h3>' +
+    '<label>Main nation<br><input id="ca-main" type="text" style="' + inputCss + '"></label><br><br>' +
+    '<label>Puppets (one per line)<br><textarea id="ca-puppets" rows="6" style="' + inputCss + '"></textarea></label><br><br>' +
+    '<label>Shared password (this phone only)<br><input id="ca-sharedpw" type="password" style="' + inputCss + '"></label><br><br>' +
+    '<label>Password overrides (nation=password, one per line)<br>' +
+    '<textarea id="ca-overrides" rows="3" style="' + inputCss + '"></textarea></label><br><br>' +
+    '<button id="ca-transfer-skip" style="width:100%;height:52px;font-size:17px;background:#24365e;color:#f5ecd7;border:1px solid #c9a227;margin-bottom:10px">Skip current transfer bid/ask</button>' +
+    '<button id="ca-transfer-reset" style="width:100%;height:52px;font-size:17px;background:#4a2430;color:#f5ecd7;border:1px solid #c9a227;margin-bottom:14px">Cancel / reset transfer</button>' +
+    '<div id="ca-transfer-log" style="white-space:pre-wrap;font-size:13px;background:#101c30;padding:10px;margin-bottom:14px"></div>' +
     '<label><input id="ca-shake" type="checkbox"> Shake motion triggers</label><br><br>' +
-    '<label>Shake sensitivity (lower = gentler)<br><input id="ca-shakesens" type="number" step="0.5" min="1" max="30" inputmode="decimal" style="font-size:17px;width:100%"></label><br><br>' +
-    '<label>Shake lockout / stop time (ms)<br><input id="ca-shakelock" type="number" step="50" min="0" max="2000" inputmode="numeric" style="font-size:17px;width:100%"></label><br><br>' +
+    '<label>Shake sensitivity (lower = gentler)<br><input id="ca-shakesens" type="number" step="0.5" min="1" max="30" inputmode="decimal" style="' + inputCss + '"></label><br><br>' +
+    '<label>Shake lockout / stop time (ms)<br><input id="ca-shakelock" type="number" step="50" min="0" max="2000" inputmode="numeric" style="' + inputCss + '"></label><br><br>' +
     '<button id="ca-enable-motion" style="width:100%;height:56px;font-size:18px;background:#24365e;color:#f5ecd7;border:2px solid #c9a227;margin-bottom:12px">Enable motion</button>' +
     '<button id="ca-save" style="width:100%;height:64px;font-size:20px;' +
     'background:#1d3a5f;color:#f5ecd7;border:2px solid #c9a227">' +
     'Save &amp; close</button>' +
-    '<p>Each tap of the big button fills the page\'s own price box ' +
-    'and clicks its own submit button — ask: "Submit offer to ' +
-    'sell", bid: "Submit Bid to Buy". One tap = one submission. ' +
-    'One shake = one submission, and the next tap/shake is ignored until the last request has fully returned. Nothing submits on its own.</p>';
+    '<p>Ask/bid: each tap fills the page\'s own price box and clicks ' +
+    'its own submit button. Transfer: API phase gifts every puppet copy ' +
+    'to main with a progress bar (no taps), then each puppet bid and ' +
+    'main ask at 10 is your tap/shake — log in, bid/ask, never sending ' +
+    'the next until the last returned.</p>';
 
-  let locked = false;
+  let locked = false, apiRunning = false, cancelApi = false;
+  function transferSummary() {
+    if (!transfer) return 'Transfer: set puppets + password in ⚙, then Start.';
+    const q = transfer.queue || [];
+    const qLeft = q.reduce((a, e) => a + (e.remaining || 0), 0);
+    return 'Transfer ' + transfer.phase + ': cards on ' +
+      (transfer.mainNation || settings.mainNation) + ' ' +
+      (transfer.cardsAvailable == null ? '?' : transfer.cardsAvailable) +
+      ' · gifted ' + (transfer.transferred || 0) +
+      ' · bids ' + (transfer.bidsPlaced || 0) + ' placed, ' + qLeft + ' queued' +
+      ' · asks ' + (transfer.asksPlaced || 0) + ' placed, ' +
+      (transfer.asksRemaining || 0) + ' left' +
+      ' · logged in as ' + (loggedNation() || 'unknown') + '.';
+  }
+  function currentAction() {
+    if (settings.mode !== 'transfer')
+      return { kind: settings.mode, mode: settings.mode,
+        nation: loggedNation(), price: settings.price, count: settings.count };
+    return caTransferNextAction(transfer, loggedNation(), settings.mainNation);
+  }
+  function setProgress(done, total, label) {
+    if (!transfer) return;
+    transfer.progress = { done, total, label };
+    saveTransfer();
+    renderProgress();
+  }
+  function renderProgress() {
+    const pr = transfer && transfer.progress;
+    const show = settings.mode === 'transfer' && pr && pr.total > 0 &&
+      transfer.phase !== 'done';
+    progressWrap.style.display = show ? 'block' : 'none';
+    status.style.bottom = show
+      ? 'calc(166px + env(safe-area-inset-bottom))'
+      : 'calc(120px + env(safe-area-inset-bottom))';
+    if (!show) return;
+    const pct = Math.min(100, Math.round(100 * pr.done / Math.max(1, pr.total)));
+    progressWrap.querySelector('#ca-progress-label').textContent =
+      (pr.label || 'Transfer') + ' — ' + pr.done + '/' + pr.total +
+      ' (' + pct + '%)';
+    progressWrap.querySelector('#ca-progress-fill').style.width = pct + '%';
+  }
   function render(msg) {
-    bar.textContent = caButtonLabel(settings, locked);
-    bar.disabled = locked || settings.price <= 0 || settings.count <= 0;
-    bar.style.opacity = bar.disabled ? '0.55' : '1';
+    const action = currentAction();
+    let label, disabled = locked || apiRunning;
+    if (captchaPage()) {
+      label = 'Solve captcha above';
+      disabled = true;
+      if (msg == null) msg = 'Captcha page — solve it yourself, then the transfer button resumes.';
+    } else if (apiRunning) {
+      label = 'Transfer scan running…';
+    } else if (settings.mode === 'transfer') {
+      if (locked || pending) label = 'Waiting for last request to return…';
+      else if (action.kind === 'start')
+        label = transfer && transfer.phase === 'done'
+          ? 'Transfer done — Start again' : 'Start transfer scan';
+      else if (action.kind === 'resume-api') label = 'Resume transfer scan';
+      else if (action.kind === 'login')
+        label = 'Log in as ' + action.nation.replace(/_/g, ' ');
+      else if (action.kind === 'bid')
+        label = 'Bid 10 as ' + action.nation.replace(/_/g, ' ') +
+          ' (' + action.count + ' left for puppet)';
+      else if (action.kind === 'ask')
+        label = 'Ask 10 as ' + action.nation.replace(/_/g, ' ') +
+          ' (' + action.count + ' left)';
+      else label = 'Transfer done';
+      if (action.kind === 'done') disabled = true;
+    } else {
+      label = caButtonLabel(settings, locked || !!pending);
+      disabled = disabled || settings.price <= 0 || settings.count <= 0;
+    }
+    bar.textContent = label;
+    bar.disabled = disabled;
+    bar.style.opacity = disabled ? '0.55' : '1';
     if (msg != null) status.textContent = msg;
+    renderProgress();
+    const logEl = panel.querySelector('#ca-transfer-log');
+    if (logEl) logEl.textContent = transfer && transfer.log
+      ? transfer.log.slice(-30).join('\n') : 'No transfer log yet.';
   }
 
-  /* Gather the page's controls (never ours) as descriptors. */
   function collectControls() {
     const forms = Array.from(document.querySelectorAll('form'));
     const els = Array.from(document.querySelectorAll('input,button'));
@@ -477,9 +807,9 @@ if (typeof document !== 'undefined' &&
     });
     return { els, descs };
   }
-  function findControls() {
+  function findControls(mode) {
     const { els, descs } = collectControls();
-    const pick = caPickPageControls(descs, settings.mode);
+    const pick = caPickPageControls(descs, mode || settings.mode);
     if (!pick) return { pick: null, descs };
     const input = els[pick.inputIndex];
     const button = els[pick.buttonIndex];
@@ -487,54 +817,98 @@ if (typeof document !== 'undefined' &&
       try { el.style.outline = '3px solid #c9a227'; } catch (e) {}
     });
     const form = button.closest ? button.closest('form') : null;
-    const lidEl = form
-      ? form.querySelector('input[name="localid"]') : null;
+    const lidEl = form ? form.querySelector('input[name="localid"]') : null;
     return { pick, descs, input, button, form,
       hasLocalId: !!(lidEl && lidEl.value) };
   }
-  function controlsStatus(found) {
-    const f = found || findControls();
-    if (!f.pick) {
-      return 'No ' + settings.mode + ' box/button found. Page ' +
-        'controls: ' + caDescribeControls(f.descs);
-    }
+  function controlsStatus(found, mode) {
+    const m = mode || (settings.mode === 'transfer'
+      ? (currentAction().mode || 'bid') : settings.mode);
+    const f = found || findControls(m);
+    if (!f.pick)
+      return 'No ' + m + ' box/button found. Page controls: ' +
+        caDescribeControls(f.descs);
     return 'Wired: box ' + f.pick.inputLabel + ' + button ' +
       f.pick.buttonLabel + (f.hasLocalId
-        ? ' · localid on page' : ' · NO localid in that form') +
-      '. One tap = one ' + settings.mode + '.';
+        ? ' · localid on page' : ' · NO localid in that form') + '.';
+  }
+  function defaultStatus() {
+    if (settings.mode === 'transfer') {
+      const a = currentAction();
+      return transferSummary() + ((a.kind === 'bid' || a.kind === 'ask')
+        ? ' ' + controlsStatus(null, a.mode) : '');
+    }
+    return controlsStatus();
   }
 
-  gear.addEventListener('click', () => {
+  function fillPanel() {
     panel.querySelector('#ca-mode').value = settings.mode;
     panel.querySelector('#ca-price').value =
       settings.price > 0 ? caFormatPrice(settings.price) : '';
     panel.querySelector('#ca-count').value = String(settings.count);
+    panel.querySelector('#ca-main').value = settings.mainNation;
+    panel.querySelector('#ca-puppets').value = settings.puppets.join('\n');
+    panel.querySelector('#ca-sharedpw').value = settings.sharedPassword;
+    panel.querySelector('#ca-overrides').value =
+      Object.keys(settings.overrides).map((k) => k + '=' + settings.overrides[k]).join('\n');
     panel.querySelector('#ca-shake').checked = !!settings.shakeOn;
     panel.querySelector('#ca-shakesens').value = String(settings.shakeSens);
     panel.querySelector('#ca-shakelock').value = String(settings.shakeLockout);
+  }
+  gear.addEventListener('click', () => {
+    fillPanel();
     panel.style.display = panel.style.display === 'none' ? 'block' : 'none';
+    render();
   });
   panel.querySelector('#ca-save').addEventListener('click', () => {
     settings = caNormalizeSettings({
       mode: panel.querySelector('#ca-mode').value,
       price: panel.querySelector('#ca-price').value,
       count: panel.querySelector('#ca-count').value,
+      mainNation: panel.querySelector('#ca-main').value,
+      puppets: panel.querySelector('#ca-puppets').value,
+      sharedPassword: panel.querySelector('#ca-sharedpw').value,
+      overrides: panel.querySelector('#ca-overrides').value,
       shakeOn: panel.querySelector('#ca-shake').checked,
       shakeSens: panel.querySelector('#ca-shakesens').value,
       shakeLockout: panel.querySelector('#ca-shakelock').value,
     });
     save();
-    pending = null;              /* user reset the count: clear pending */
-    writeStored(PENDING_KEY, null);
+    if (settings.mode !== 'transfer') {
+      pending = null;
+      writeStored(PENDING_KEY, null);
+      locked = false;
+      setOtherSubmits(false, null);
+    }
     panel.style.display = 'none';
-    locked = false;
-    setOtherSubmits(false, null);
-    render(controlsStatus());
+    render(defaultStatus());
     motionOverlaySync();
   });
+  panel.querySelector('#ca-transfer-reset').addEventListener('click', () => {
+    cancelApi = true;
+    transfer = null;
+    saveTransfer();
+    if (pending && pending.transfer) {
+      pending = null;
+      writeStored(PENDING_KEY, null);
+    }
+    locked = false;
+    setOtherSubmits(false, null);
+    panel.style.display = 'none';
+    render('Transfer cancelled/reset. ' + defaultStatus());
+  });
+  panel.querySelector('#ca-transfer-skip').addEventListener('click', () => {
+    if (!transfer || locked || pending || apiRunning) {
+      render('Cannot skip while a request is in flight.');
+      return;
+    }
+    transfer = caSkipTransferCurrent(transfer);
+    tLog('skipped current transfer step');
+    saveTransfer();
+    panel.style.display = 'none';
+    render(defaultStatus());
+  });
 
-  /* Simultaneity: other page submits disabled while ours is in
-     flight; the target button stays enabled for its own click. */
   function setOtherSubmits(disabled, except) {
     document.querySelectorAll(
       'input[type="submit"],button[type="submit"],button:not([type])')
@@ -552,91 +926,354 @@ if (typeof document !== 'undefined' &&
       else input.value = value;
     } catch (e) { input.value = value; }
     ['input', 'change', 'keyup'].forEach((type) => {
-      try {
-        input.dispatchEvent(new Event(type, { bubbles: true }));
-      } catch (e) {}
+      try { input.dispatchEvent(new Event(type, { bubbles: true })); }
+      catch (e) {}
     });
   }
 
-  function submitOnce(source) {
-    const gate = caCanSubmit({ locked, pending: !!pending,
-      panelOpen: panel.style.display !== 'none',
-      price: settings.price, count: settings.count });
+  function submitLogin(nation, source) {
+    if (locked || pending || apiRunning || captchaPage()) return;
+    const password = caPasswordFor(settings, nation);
+    if (!password) {
+      render('No password for ' + nation + ' — add shared/override in ⚙.');
+      return;
+    }
+    locked = true;
+    setOtherSubmits(true, null);
+    render((source === 'shake' ? 'Shake: logging' : 'Logging') +
+      ' in as ' + nation + '…');
+    const form = document.createElement('form');
+    form.method = 'POST';
+    form.action = caStampIdentified(location.href);
+    form.style.display = 'none';
+    form.innerHTML =
+      '<input type="hidden" name="logging_in" value="1">' +
+      '<input type="hidden" name="nation" value="">' +
+      '<input type="hidden" name="password" value="">' +
+      '<label><input type="checkbox" name="autologin" value="yes" checked></label>';
+    form.querySelector('[name=nation]').value = nation;
+    form.querySelector('[name=password]').value = password;
+    document.body.appendChild(form);
+    if (transfer) tLog('login tap for ' + nation);
+    form.submit();
+  }
+
+  function handleMarketOutcome(outcome, mode, price, isTransfer, nation) {
+    if (isTransfer && transfer) {
+      transfer = caApplyTransferOutcome(transfer, mode, outcome);
+      tLog(outcome === 'error'
+        ? mode + ' rejected for ' + nation + ' — not counted'
+        : mode + ' counted for ' + nation);
+      saveTransfer();
+      render((outcome === 'error'
+        ? 'Page rejected transfer ' + mode + ' — retry or skip in ⚙. '
+        : 'Transfer ' + mode + ' counted. ') + defaultStatus());
+      return;
+    }
+    if (outcome === 'error') {
+      render('Page rejected it (error shown) — count unchanged. ' +
+        controlsStatus());
+    } else {
+      settings.count = Math.max(0, settings.count - 1);
+      save();
+      render((outcome === 'placed' ? 'Placed' : 'Submitted') +
+        ' one ' + mode + ' @ ' + caFormatPrice(price) +
+        ' — counted. ' + settings.count + ' left.');
+    }
+  }
+
+  function submitMarket(mode, price, count, isTransfer, nation, source) {
+    const gate = caCanSubmit({ locked: locked || apiRunning,
+      pending: !!pending, panelOpen: panel.style.display !== 'none',
+      price, count });
     if (!gate.ok) {
       if (gate.reason === 'in-flight' || gate.reason === 'pending-unresolved')
         render('Waiting — last request has not returned yet. ' +
           'Tap/shake ignored; nothing else will send until it does.');
       return;
     }
-    settings = caNormalizeSettings(settings);
-    if (settings.price <= 0 || settings.count <= 0) { render(); return; }
-    const found = findControls();
-    if (!found.pick) { render(controlsStatus(found)); return; }
+    if (captchaPage()) { render(); return; }
+    const found = findControls(mode);
+    if (!found.pick) { render(controlsStatus(found, mode)); return; }
     const { input, button, form } = found;
     locked = true;
     setOtherSubmits(true, button);
-    render((source === 'shake' ? 'Shake: filling ' : 'Filling ') + found.pick.inputLabel + ' @ ' +
-      caFormatPrice(settings.price) + ', clicking ' +
-      found.pick.buttonLabel + '…');
-
-    /* Identification stamped at tap time on the page's own form. */
+    render((source === 'shake' ? 'Shake: filling ' : 'Filling ') +
+      found.pick.inputLabel + ' @ ' + caFormatPrice(price) +
+      ', clicking ' + found.pick.buttonLabel + '…');
     if (form) {
       try {
         form.action = caStampIdentified(
           new URL(form.action || location.href, location.href).href);
       } catch (e) {}
     }
-    /* Persist pending BEFORE the click: the click navigates, and
-       the count must drop exactly once on return. */
-    pending = { mode: settings.mode, price: settings.price,
-      at: Date.now() };
+    pending = { mode, price, at: Date.now(),
+      transfer: !!isTransfer, nation: nation || loggedNation() };
     writeStored(PENDING_KEY, pending);
     const beforeText = document.body ? document.body.innerText : '';
-
-    setInputValue(input, caFormatPrice(settings.price));
-    button.click();            /* literally the page's own button */
-
-    /* If the click navigates, the pending record resolves on the
-       next load. If it stays in-page (ajax/validation), watch for
-       a fresh success/error message; silence after the watchdog
-       counts as unclear (counts once, never overshoots). */
+    setInputValue(input, caFormatPrice(price));
+    button.click();
     let waited = 0;
     const timer = setInterval(() => {
       waited += 500;
       const text = document.body ? document.body.innerText : '';
-      const fresh = text !== beforeText;
-      const outcome = fresh ? caPendingOutcome(text, settings.mode) : null;
+      const outcome = text !== beforeText
+        ? caPendingOutcome(text, mode) : null;
       const settled = outcome === 'error' || outcome === 'placed';
       if (!settled) {
         if (waited % 5000 === 0)
           render('Waiting — last request has not returned yet (' +
-            Math.round(waited/1000) + 's). Tap/shake ignored until ' +
+            Math.round(waited / 1000) + 's). Tap/shake ignored until ' +
             'it returns or the page reloads. Reset in ⚙ only if stuck.');
         return; /* HARD LOCK: silence never unlocks */
       }
       clearInterval(timer);
-      if (outcome === 'error') {
-        pending = null;
-        writeStored(PENDING_KEY, null);
-        render('Page rejected it (error shown) — count unchanged. ' +
-          controlsStatus());
-      } else {
-        settings.count = Math.max(0, settings.count - 1);
-        save();
-        pending = null;
-        writeStored(PENDING_KEY, null);
-        render((outcome === 'placed' ? 'Placed' : 'Submitted') +
-          ' one ' + settings.mode + ' @ ' +
-          caFormatPrice(settings.price) + ' — counted. ' +
-          settings.count + ' left.');
-      }
+      pending = null;
+      writeStored(PENDING_KEY, null);
       locked = false;
       setOtherSubmits(false, button);
+      handleMarketOutcome(outcome, mode, price, isTransfer,
+        nation || loggedNation());
       render();
       motionOverlaySync();
     }, 500);
   }
-  bar.addEventListener('click', () => submitOnce('tap'));
+
+  /* ---- transfer API phase (no taps, progress bar) ---- */
+  let lastApiAt = 0;
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  async function apiFetch(params, opts) {
+    opts = opts || {};
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const wait = Math.max(0, 700 - (Date.now() - lastApiAt));
+      if (wait) await sleep(wait);
+      const qs = new URLSearchParams(Object.assign(
+        { script: caScriptId() }, params)).toString();
+      lastApiAt = Date.now();
+      const res = await fetch(
+        'https://www.nationstates.net/cgi-bin/api.cgi?' + qs, {
+          method: opts.method || 'GET',
+          credentials: 'same-origin',
+          headers: Object.assign(
+            opts.method === 'POST'
+              ? { 'Content-Type': 'application/x-www-form-urlencoded' } : {},
+            opts.headers || {}),
+          body: opts.method === 'POST'
+            ? new URLSearchParams(params).toString() : undefined,
+        });
+      const text = await res.text();
+      if (res.status === 429 && attempt === 0) {
+        const retry = Number(res.headers.get('Retry-After')) || 5;
+        tLog('API 429 — waiting ' + Math.min(30, retry) + 's');
+        render('API rate limit — waiting… ' + transferSummary());
+        await sleep(Math.min(30000, Math.max(1000, retry * 1000)));
+        continue;
+      }
+      return { status: res.status, text, pin: res.headers.get('X-Pin') };
+    }
+    throw new Error('API rate limited');
+  }
+  async function apiDeckCopies(nation) {
+    const r = await apiFetch({ nation, q: 'cards+deck' });
+    if (r.status !== 200) throw new Error('deck HTTP ' + r.status);
+    return caCountDeckCopies(r.text, CA_CARD, CA_SEASON);
+  }
+  async function apiGiftCopy(nation, main) {
+    const password = caPasswordFor(settings, nation);
+    if (!password) return { ok: false, message: 'no password for ' + nation };
+    const base = { nation, c: 'giftcard', cardid: CA_CARD,
+      season: CA_SEASON, to: main };
+    const prep = await apiFetch(Object.assign({}, base, { mode: 'prepare' }),
+      { method: 'POST', headers: { 'X-Password': password } });
+    const token = caParseApiSuccess(prep.text);
+    if (prep.status !== 200 || !token || !prep.pin)
+      return { ok: false, message: 'gift prepare HTTP ' + prep.status +
+        (caParseApiError(prep.text) ? ': ' + caParseApiError(prep.text) : '') };
+    const exec = await apiFetch(
+      Object.assign({}, base, { mode: 'execute', token }),
+      { method: 'POST', headers: { 'X-Pin': prep.pin } });
+    if (exec.status !== 200 || caParseApiSuccess(exec.text) == null)
+      return { ok: false, message: 'gift execute HTTP ' + exec.status +
+        (caParseApiError(exec.text) ? ': ' + caParseApiError(exec.text) : '') };
+    return { ok: true };
+  }
+
+  async function runTransferApi() {
+    if (apiRunning || locked || pending) return;
+    if (!settings.puppets.length) {
+      render('Transfer: add puppets in ⚙ first.'); return;
+    }
+    if (!settings.sharedPassword &&
+        !Object.keys(settings.overrides).length) {
+      render('Transfer: add shared password (or overrides) in ⚙ first.');
+      return;
+    }
+    const main = settings.mainNation;
+    if (!transfer || transfer.phase === 'done' ||
+        transfer.phase === 'cancelled') {
+      transfer = { phase: 'api', mainNation: main, queue: [],
+        queueIndex: 0, transferred: 0, cardsAvailable: null,
+        bidsPlaced: 0, asksPlaced: 0, asksRemaining: 0, asksTotal: 0,
+        log: [], progress: { done: 0, total: 1, label: 'Starting' },
+        startedAt: Date.now() };
+    } else {
+      transfer.phase = 'api';
+      transfer.mainNation = main;
+    }
+    cancelApi = false;
+    apiRunning = true;
+    saveTransfer();
+    tLog('transfer scan started/resumed');
+    render('Transfer scan: reading card owners…');
+    try {
+      setProgress(0, 1, 'Reading owners');
+      const ownersRes = await apiFetch(
+        { cardid: CA_CARD, season: CA_SEASON, q: 'card+owners' });
+      if (ownersRes.status !== 200)
+        throw new Error('owners HTTP ' + ownersRes.status +
+          (caParseApiError(ownersRes.text)
+            ? ': ' + caParseApiError(ownersRes.text) : ''));
+      const owners = caParseOwners(ownersRes.text);
+      const puppetOwners = settings.puppets.filter(
+        (n) => n !== main && owners[n] > 0);
+      tLog('owners scan: ' + puppetOwners.length +
+        ' puppets own copies (' + puppetOwners.join(', ') + ')');
+      let mainBefore = null;
+      try { mainBefore = await apiDeckCopies(main); }
+      catch (e) { tLog('main deck count failed: ' + e.message); }
+      if (mainBefore != null)
+        tLog(main + ' already has ' + mainBefore + ' copies');
+
+      /* Gift every copy, sequential. Deck count per puppet is the
+         copy count; progress advances per gift. */
+      let giftTotal = 0, giftDone = 0;
+      const giftPlan = [];
+      for (const nation of puppetOwners) {
+        if (cancelApi) throw new Error('cancelled');
+        let copies = owners[nation] || 0;
+        try { copies = await apiDeckCopies(nation); }
+        catch (e) { tLog('deck count ' + nation + ' failed: ' + e.message +
+          ' — using owners count ' + copies); }
+        if (copies > 0) { giftPlan.push({ nation, copies }); giftTotal += copies; }
+      }
+      setProgress(0, Math.max(1, giftTotal), 'Gifting copies to ' + main);
+      for (const item of giftPlan) {
+        for (let i = 0; i < item.copies; i++) {
+          if (cancelApi) throw new Error('cancelled');
+          const r = await apiGiftCopy(item.nation, main);
+          giftDone += 1;
+          if (r.ok) {
+            transfer.transferred = (transfer.transferred || 0) + 1;
+            tLog('gifted copy ' + (i + 1) + '/' + item.copies +
+              ' from ' + item.nation + ' to ' + main);
+          } else {
+            tLog('gift FAILED ' + item.nation + ': ' + r.message);
+            setProgress(giftDone, Math.max(1, giftTotal),
+              'Gifting copies to ' + main);
+            break; /* do not hammer a failing puppet */
+          }
+          setProgress(giftDone, Math.max(1, giftTotal),
+            'Gifting copies to ' + main);
+          render('Transfer: gifted ' + transfer.transferred +
+            ' copies so far…');
+        }
+      }
+
+      let cardsAvailable = null;
+      try { cardsAvailable = await apiDeckCopies(main); }
+      catch (e) { tLog('main recount failed: ' + e.message); }
+      if (cardsAvailable == null)
+        cardsAvailable = (mainBefore || owners[main] || 0) +
+          (transfer.transferred || 0);
+      transfer.cardsAvailable = cardsAvailable;
+      tLog('cards available on ' + main + ': ' + cardsAvailable);
+      saveTransfer();
+
+      /* Random-order bank scan; queue capped at cards available. */
+      const shuffled = caShuffle(
+        settings.puppets.filter((n) => n !== main));
+      const entries = [];
+      setProgress(0, Math.max(1, shuffled.length), 'Checking puppet banks');
+      for (let i = 0; i < shuffled.length; i++) {
+        if (cancelApi) throw new Error('cancelled');
+        const nation = shuffled[i];
+        try {
+          const r = await apiFetch({ nation, q: 'cards+info' });
+          const bank = r.status === 200 ? caParseBank(r.text) : null;
+          if (bank == null) tLog('bank unknown for ' + nation +
+            ' (HTTP ' + r.status + ') — skipped');
+          else {
+            entries.push({ nation, bank });
+            tLog(nation + ' bank ' + bank.toFixed(2) + ' → ' +
+              caBidsForBank(bank) + ' bids capacity');
+          }
+        } catch (e) {
+          tLog('bank check ' + nation + ' failed: ' + e.message);
+        }
+        setProgress(i + 1, Math.max(1, shuffled.length),
+          'Checking puppet banks');
+        render('Transfer: checking banks ' + (i + 1) + '/' +
+          shuffled.length + '…');
+      }
+      transfer.queue = caBuildBidQueue(entries, cardsAvailable,
+        () => 0.999999); /* entries already shuffled */
+      transfer.queueIndex = 0;
+      transfer.bidsPlaced = transfer.bidsPlaced || 0;
+      const queued = transfer.queue.reduce((a, e) => a + e.total, 0);
+      tLog('bid queue: ' + queued + ' bids across ' +
+        transfer.queue.length + ' puppets (cap ' + cardsAvailable + ')');
+      transfer.phase = transfer.queue.length ? 'bids' : 'asks';
+      transfer.asksRemaining = transfer.queue.length
+        ? 0 : (transfer.bidsPlaced || 0);
+      transfer.asksTotal = transfer.asksRemaining;
+      if (!transfer.queue.length && !transfer.asksRemaining)
+        transfer.phase = 'done';
+      transfer.progress = { done: 1, total: 1, label: 'API phase done' };
+      saveTransfer();
+      render('Transfer API phase done. ' + defaultStatus());
+    } catch (e) {
+      if (!transfer) {
+        render('Transfer cancelled/reset.');
+      } else if (e.message === 'cancelled' || cancelApi) {
+        transfer.phase = 'cancelled';
+        tLog('transfer cancelled');
+        render('Transfer cancelled.');
+      } else {
+        transfer.phase = 'api-error';
+        tLog('transfer API error: ' + e.message);
+        render('Transfer API error: ' + e.message +
+          ' — tap Resume to retry (rescan avoids double-gifting).');
+      }
+      saveTransfer();
+    } finally {
+      apiRunning = false;
+      render();
+      motionOverlaySync();
+    }
+  }
+
+  function primaryAction(source) {
+    if (panel.style.display !== 'none') return;
+    if (captchaPage()) { render(); return; }
+    if (settings.mode !== 'transfer') {
+      submitMarket(settings.mode, settings.price, settings.count,
+        false, loggedNation(), source);
+      return;
+    }
+    const action = currentAction();
+    if (action.kind === 'start' || action.kind === 'resume-api')
+      runTransferApi();
+    else if (action.kind === 'login') submitLogin(action.nation, source);
+    else if (action.kind === 'bid' || action.kind === 'ask')
+      submitMarket(action.mode, CA_TRANSFER_PRICE, action.count,
+        true, action.nation, source);
+    else if (action.kind === 'advance') {
+      transfer = caApplyTransferOutcome(transfer, 'bid', 'placed');
+      saveTransfer();
+      render(defaultStatus());
+    } else render(defaultStatus());
+  }
+  bar.addEventListener('click', () => primaryAction('tap'));
 
   /* ---- shake motion (same as farm) ---- */
   let shakeSt = null, motionArmed = false, motionDenied = false,
@@ -672,7 +1309,8 @@ if (typeof document !== 'undefined' &&
       needsPermission: motionNeedsPermission(), armed: motionArmed,
       dismissed: motionDismissed(),
       panelOpen: panel.style.display !== 'none',
-      locked, pending: !!pending, denied: motionDenied });
+      locked: locked || apiRunning, pending: !!pending,
+      denied: motionDenied });
     overlay.style.display = d.show ? 'flex' : 'none';
     const btn = overlay.querySelector('#ca-motion-enable');
     if (btn) btn.textContent = motionDenied
@@ -686,7 +1324,7 @@ if (typeof document !== 'undefined' &&
     }
     if (!motionNeedsPermission()) {
       motionArmed = true; motionOverlaySync();
-      render('Motion listening. ' + controlsStatus()); return;
+      render('Motion listening. ' + defaultStatus()); return;
     }
     if (motionPromptInFlight) return;
     motionPromptInFlight = true;
@@ -695,7 +1333,7 @@ if (typeof document !== 'undefined' &&
       if (res === 'granted') {
         motionArmed = true; motionDenied = false;
         motionGraceUntil = Date.now() + 500;
-        render('Motion listening. ' + controlsStatus());
+        render('Motion listening. ' + defaultStatus());
       } else {
         motionDenied = true;
         render('Motion permission ' + res + '.');
@@ -724,7 +1362,7 @@ if (typeof document !== 'undefined' &&
     const r = caShakeStep(shakeSt, a, Date.now(),
       { sensitivity: settings.shakeSens, lockoutMs: settings.shakeLockout });
     shakeSt = r.state;
-    if (r.fire) submitOnce('shake'); /* hard lock inside */
+    if (r.fire) primaryAction('shake'); /* hard lock inside */
   });
   if (settings.shakeOn && !motionNeedsPermission() &&
       typeof DeviceMotionEvent !== 'undefined') motionArmed = true;
@@ -732,11 +1370,11 @@ if (typeof document !== 'undefined' &&
 
   document.body.appendChild(overlay);
   document.body.appendChild(status);
+  document.body.appendChild(progressWrap);
   document.body.appendChild(bar);
   document.body.appendChild(gear);
   document.body.appendChild(panel);
-  document.body.style.paddingBottom = '190px';
-  render(returnMsg ? returnMsg + ' ' + controlsStatus()
-    : controlsStatus());
+  document.body.style.paddingBottom = '230px';
+  render(returnMsg ? returnMsg + ' ' + defaultStatus() : defaultStatus());
   motionOverlaySync();
 }
