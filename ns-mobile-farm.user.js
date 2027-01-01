@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NS Mobile Farm
 // @namespace    ns-mobile-farm
-// @version      3.47.0
+// @version      3.48.0
 // @description  Touch companion for the Mobile Farm tap-through sheet: ONE huge fixed right-side button (tap, swipe up, or any swipe/scroll motion anywhere on the page) drives everything in inline mode — Next, log in, answer, open pack, back to queue. Pack opening feels like a power-pack app: burst, cards dealt one at a time, highest value first, auto-flipped face-up as shown (toggleable, rarity glow); KEEP or SELL never locked — values read from the card before flipping — sell at the standing bid price only when bid >= MV (bid below MV never sells — gift rules or skip; manual Sell disabled) — the Sell button itself becomes Confirm — + localid, disabled with no MV/bid. Optional inline-sell mode: big bar two-tap sells and one-tap gifts pack cards by per-rarity thresholds (gift when value is over 1.00 by default, legendaries always gift, gift beats sell; bid below MV never sells), results pass back to queue. Captcha ("Paperwork Inspection") pages lock the big bar until you solve the captcha yourself, then the bar becomes Proceed and clicks the page's own Proceed control — never solved or bypassed for you. Tap stats count every action tap by type per session and overall (sheet panel + diagnostics). The big bar does NOT lock on tap or on page arrival/navigation; it locks only once a request has actually been dispatched (fetch sent, form submit fired, page ajax clicked) and unlocks immediately when that response returns or errors, with a 15s watchdog auto-release if a dispatched request never returns (captcha lock exempt); per-action spent flags prevent double-taps/double submits without a grey lockout. Skip-queue-between-puppets (default on): after a stop finishes the bar goes straight to the next puppet in the chain, Back to queue stays as the small escape; gift is API c=giftcard prepare+execute in one tap, no page form. Only acts on URLs carrying mobilefarm=1. Never auto-clicks a restricted action — every login/answer/open/sell is your gesture (card flips are display-only; auto-flip removes the page's "flipped" class (flipped+ready = back showing; ready alone = face showing) in the DOM, display-only, no clicks or requests).
 // @match        https://www.nationstates.net/*
 // @exclude      https://www.nationstates.net/page=deck/card=6271913/season=4*
@@ -55,7 +55,7 @@
         var list = [];
         try { list = JSON.parse(localStorage.getItem(key) || '[]'); } catch (e) {}
         if (!Array.isArray(list)) list = [];
-        var rec = { t: Date.now(), v: '3.47.0', src: src,
+        var rec = { t: Date.now(), v: '3.48.0', src: src,
           where: String(where || 'error').slice(0, 40),
           msg: String(msg || 'unknown error').slice(0, 300),
           stack: String(stack || '').split('\n').slice(0, 4).join('\n').slice(0, 500),
@@ -1853,9 +1853,25 @@ function mfMotionOverlayDecision(st) {
   if (st.dismissed) return hide('dismissed');
   if (st.inCaptcha) return hide('captcha');
   if (st.inSettings) return hide('settings');
+  if (st.inLogin) return hide('login'); /* login screen covers overlay: never block invisibly */
   if (st.promptInFlight) return { show: true, mode: 'asking', reason: 'asking' };
   if (st.denied) return { show: true, mode: 'denied', reason: 'denied' };
   return { show: true, mode: 'enable', reason: 'not-armed' };
+}
+/* Big-bar click gate (v3.48.0, pure; unit-tested): a tap must never
+   die silently. The login submit (native form post) is NEVER blocked
+   by the motion overlay or its grace window — the opaque login
+   screen sits above the overlay, so blocking there read as a dead
+   button. Only a genuinely dispatched request (locked) or a spent
+   login stops it, and the caller shows the reason. Other bars keep
+   the overlay/grace pause. */
+function mfBarClickDecision(st) {
+  st = st || {};
+  if (st.disabled) return { allow: false, reason: 'button disabled' };
+  if (st.locked) return { allow: false, reason: 'request already sent — waiting for it to return' };
+  if (!st.isLogin && st.overlay) return { allow: false, reason: 'motion overlay up' };
+  if (!st.isLogin && st.grace) return { allow: false, reason: 'motion grace window' };
+  return { allow: true, reason: 'tap' };
 }
 /* Key press / mouse wheel in any-input mode (pure; unit-tested).
    Same exclusions as every trigger: settings, diagnostics, captcha,
@@ -1883,7 +1899,7 @@ function mfAnyInputEvent(kind, detail) {
    gesture (tap anywhere or a deliberate 48px alternating sweep);
    any-input tiny motion, key, wheel, mouse-move and momentum
    scroll fire ONLY non-restricted navigation states. */
-const MF_VERSION = '3.47.0';
+const MF_VERSION = '3.48.0';
 function mfScriptId(main) {
   const m = mfCanonNationName(main) || 'unknown';
   return 'MobileFarm_' + MF_VERSION.replace(/\./g, '_')
@@ -1992,7 +2008,7 @@ if (typeof module !== 'undefined' && module.exports) {
     MF_SHAKE_THRESHOLD, MF_SHAKE_STOP_MS, MF_SHAKE_SENSITIVITIES,
     mfNormalizeShakeSens, mfResolveShakeSensSync, mfShakeStep,
     mfNormalizeShakeLockout, mfResolveShakeLockoutSync,
-    mfMotionArmDecision, mfMotionOverlayDecision,
+    mfMotionArmDecision, mfMotionOverlayDecision, mfBarClickDecision,
     MF_ANY_INPUT_MOVE_PX, MF_ANY_INPUT_SHAKE_DELTA,
     MF_VERSION, mfScriptId, mfActionClass, mfRulesTriggerGate, mfStampIdentified,
     mfAnyInputThresholds, mfAnyInputEvent,
@@ -2378,6 +2394,7 @@ function main() {
      the captcha lock) is set, tap and swipe on the bar/pack button
      are ignored and both are disabled+greyed. */
   let mfBarLocked = false, primaryActionable = false;
+  let mfBarTapFeedback = null; /* login status line hook (v3.48.0) */
   let mfLockTimer = null, mfLockSince = 0, mfLockWatchdogExempt = false;
   let mfWatchdogFires = 0, mfLastActionable = null;
   let mfRequestDepth = 0, mfRequestLockActive = false;
@@ -3030,15 +3047,23 @@ function main() {
      native form-submit behavior; a swipe fires `fire` and suppresses the
      click so the form submits exactly once. */
   function attachSwipe(btn, fire, handleClick = true) {
-    /* v3.47.0: tap the big button only — no swipe/sweep on the bar.
+    /* Tap the big button only — no swipe/sweep on the bar.
        handleClick=false (login submit): plain tap keeps native
-       form-submit behavior. */
+       form-submit behavior and is never blocked by the motion
+       overlay/grace (v3.48.0 dead-login fix); a blocked tap always
+       leaves a visible reason via mfBarTapFeedback. */
     btn.addEventListener('click', (e) => {
-      if (mfMotionOverlayVisible || Date.now() < mfMotionGraceUntil) {
-        e.preventDefault(); e.stopPropagation(); return;
+      const d = mfBarClickDecision({
+        isLogin: !handleClick, overlay: mfMotionOverlayVisible,
+        grace: Date.now() < mfMotionGraceUntil,
+        locked: mfBarLocked, disabled: !!btn.disabled });
+      if (!d.allow) {
+        e.preventDefault(); e.stopPropagation();
+        mfLastTrigger = 'tap blocked: ' + d.reason;
+        if (typeof mfBarTapFeedback === 'function')
+          mfBarTapFeedback(d.reason);
+        return;
       }
-      if (mfBarLocked) { e.preventDefault(); return; }
-      if (btn.disabled) return;
       if (handleClick) mfGuard('bar action "' + (btn.textContent || '').trim().slice(0, 40) + '"', fire);
     });
   }
@@ -3166,6 +3191,8 @@ function main() {
         inCaptcha: !!(mfCaptchaInfo && !mfCaptchaInfo.solved)
           || !!document.querySelector('.h-captcha,.g-recaptcha'),
         inSettings: !!document.getElementById('mf-settings'),
+        inLogin: mfCurrentBar === 'login'
+          || !!document.getElementById('mf-login'),
         promptInFlight: motionPromptInFlight, denied: motionDenied });
       mfMotionOverlayVisible = d.show;
       if (!d.show) {
@@ -3581,7 +3608,7 @@ function main() {
           + ' dpr ' + window.devicePixelRatio
           + '\nviewport meta: ' + (meta ? meta.getAttribute('content') : '(missing)');
       } catch (e) { /* diagnostics only */ }
-      const text = 'Mobile Farm v3.47.0\nbranch: ' + mfBranch
+      const text = 'Mobile Farm v3.48.0\nbranch: ' + mfBranch
         + '\nbranch reason: ' + mfBranchReason
         + '\npage: ' + location.pathname
         + '\nitem: ' + (itemId || '(none)')
@@ -3616,6 +3643,15 @@ function main() {
               + ' solved: ' + (mfCaptchaInfo.solved
                   ? 'yes (' + mfCaptchaInfo.via + ')' : 'no')
             : 'no')
+        + '\nlogin: ' + (mfLoginSubmit
+            && document.contains(mfLoginSubmit)
+            ? 'present, disabled ' + (mfLoginSubmit.disabled ? 'yes' : 'no')
+              + ', spent ' + ((mfLoginSubmit.closest('form') || {}).dataset
+                && mfLoginSubmit.closest('form').dataset.mfLoginSpent
+                ? 'yes' : 'no')
+            : 'not on this page')
+          + ', overlay ' + (mfMotionOverlayVisible ? 'up' : 'down')
+          + ', grace ' + Math.max(0, mfMotionGraceUntil - Date.now()) + 'ms'
         + '\nbar locked: ' + (mfBarLocked ? 'yes' : 'no')
         + ' watchdog fires: ' + mfWatchdogFires
         + '\ntap stats: session ' + mfTapTotal(tapState.session)
@@ -5402,7 +5438,10 @@ function main() {
     /* The login submit IS the bar here; drop the loading bar so
        there is exactly one #mf-primary. */
     if (primaryBtn) { primaryBtn.remove(); primaryBtn = null; }
+    /* Clear any stale lock/grace: nothing dispatched on this page
+       yet, so the login tap must go through (v3.48.0). */
     mfBarLocked = false; mfClearLockWatchdog();
+    mfMotionGraceUntil = 0; mfMotionOverlayVisible = false;
     /* Disable every other submit so a stray tap can't fire a second
        restricted action (simultaneity rule). */
     document.querySelectorAll('form input[type="submit"], form button').forEach(el => { el.disabled = true; });
@@ -5416,12 +5455,22 @@ function main() {
     title.className = 'mf-login-title';
     title.textContent = 'Log in as ' + nation.replace(/_/g, ' ');
     wrap.appendChild(title);
+    const loginStatus = document.createElement('p');
+    loginStatus.id = 'mf-login-status';
+    loginStatus.style.cssText = 'text-align:center;color:#e8d9ae;'
+      + 'font-size:16px;min-height:22px;margin:0 0 12px';
+    wrap.appendChild(loginStatus);
+    mfBarTapFeedback = (reason) => {
+      loginStatus.textContent = 'Tap not sent: ' + reason
+        + ' — tap Log in again.';
+    };
 
     if (!password) {
       const note = document.createElement('p');
       note.textContent = 'No password saved yet. Tap ⚙ Settings (top-right), enter your shared puppet password — it lives only on this phone — enter the same password in the sheet too, for its API queue — then come back.';
       wrap.appendChild(note);
       document.body.appendChild(wrap);
+      if (window.mfMotionOverlaySync) window.mfMotionOverlaySync();
       showPrimary('⚙ Settings', 'mf-go', showSettings);
       showBackEscape();
       return;
@@ -5465,7 +5514,14 @@ function main() {
        starts here — submit fired = request dispatched — never on
        the tap before it. Spent flag stops a double submit. */
     form.addEventListener('submit', (e) => {
-      if (form.dataset.mfLoginSpent) { e.preventDefault(); return; }
+      if (form.dataset.mfLoginSpent) {
+        e.preventDefault();
+        loginStatus.textContent = 'Login already sent — waiting for '
+          + 'the page to return. If nothing loads, reload and retry.';
+        return;
+      }
+      loginStatus.textContent = 'Logging in as '
+        + nation.replace(/_/g, ' ') + '…';
       form.action = mfStampIdentified(form.action, main);
       form.dataset.mfLoginSpent = '1';
       mfTap('login', nation);
@@ -5483,9 +5539,13 @@ function main() {
       if (form.requestSubmit) form.requestSubmit(submit);
       else submit.click();
     }, false);
+    submit.disabled = false;
     form.appendChild(submit);
     wrap.appendChild(form);
     document.body.appendChild(wrap);
+    /* Hide the motion overlay under the login screen right away;
+       it returns after login if shake is still unarmed. */
+    if (window.mfMotionOverlaySync) window.mfMotionOverlaySync();
     showBackEscape();
     showGear();
   }

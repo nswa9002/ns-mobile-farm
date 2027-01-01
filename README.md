@@ -458,6 +458,17 @@ an advance trigger. Junk, Keep and Proceed are also removed from
 tap-stats tracking and display (encoding v2; v1 snapshots still
 decode, dropping those three counts).
 
+## v3.48.0 — dead login tap fix
+
+With shake on but motion unarmed, the "Tap to enable motion" overlay
+sat invisibly under the opaque login screen and the bar click gate
+silently swallowed the Log in tap. The overlay now never shows on
+the login screen, the login submit is never blocked by the overlay
+or its grace window, stale lock/grace clear when login shows, and a
+blocked tap shows its reason on the login status line ("Logging in
+as …" on submit). Diagnostics gain a login present/disabled/spent +
+overlay/grace line. Re-paste the farm userscript; refresh the sheet.
+
 ## v3.47.0 — card ask/bid script; farm excluded there
 
 `card-askbid.user.js` is a separate standalone userscript that matches
