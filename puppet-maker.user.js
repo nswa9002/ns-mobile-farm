@@ -1,11 +1,13 @@
 // ==UserScript==
 // @name         Puppet Maker Helper
 // @namespace    ns-mobile-farm
-// @version      1.0.0
-// @description  Tap-only NationStates puppet founding helper: settings for prefix, current number, password, email, currency, national animal and motto; big button taps Next on page=create_nation, fills the founding form (prefix+number name) and clicks Create Nation, counts up only on a ?founded=new success. Never auto-submits on load; no motion input.
+// @version      1.1.0
+// @description  Tap-only NationStates puppet founding helper: settings for prefix, current number, password, email, currency, national animal and motto; big button taps Next on page=create_nation, fills the founding form on page=create_nation1, runs on the nation=<name>?founded=new success page; fills prefix+number name and clicks Create Nation, counts up only on a ?founded=new success. Never auto-submits on load; no motion input.
 // @match        https://www.nationstates.net/page=create_nation*
+// @match        https://www.nationstates.net/page=create_nation1*
 // @match        https://www.nationstates.net/*/page=create_nation*
-// @match        https://www.nationstates.net/nation=*
+// @match        https://www.nationstates.net/*/page=create_nation1*
+// @match        https://www.nationstates.net/nation=*founded=new*
 // @grant        GM_getValue
 // @grant        GM_setValue
 // @run-at       document-end
@@ -14,7 +16,7 @@
 'use strict';
 
 /* ---- pure helpers (unit-tested in test-queue.js) ---- */
-const PM_VERSION = '1.0.0';
+const PM_VERSION = '1.1.0';
 
 function pmNextName(prefix, number) {
   return String(prefix || '').trim() + String(Math.max(0,
@@ -23,9 +25,19 @@ function pmNextName(prefix, number) {
 function pmParseUrl(href) {
   const s = String(href || '');
   const nation = s.match(/nation=([a-z0-9_]+)/i);
+  /* Page 1 is page=create_nation (Next), page 2 — the founding
+     form — is page=create_nation1. The digit is a word character,
+     so a \b after create_nation never matched page 2; test the
+     two pages explicitly and reject create_nation2 etc. */
+  const isCreateStart = /page=create_nation(?![0-9A-Za-z_])/.test(s);
+  const isCreateForm = /page=create_nation1(?![0-9A-Za-z_])/.test(s);
+  const isFounded = /[?&]founded=new(?![0-9A-Za-z_])/.test(s) && !!nation;
   return {
-    isCreate: /page=create_nation\b/.test(s),
-    isFounded: /[?&]founded=new\b/.test(s) && !!nation,
+    isCreateStart, isCreateForm,
+    isCreate: isCreateStart || isCreateForm,
+    isFounded,
+    page: isFounded ? 'founded' : isCreateForm ? 'create-form'
+      : isCreateStart ? 'create-start' : null,
     nation: nation ? nation[1].toLowerCase() : null,
   };
 }
@@ -217,7 +229,12 @@ if (typeof document !== 'undefined' && typeof location !== 'undefined') {
         return;
       }
       const { found, diag } = findFields();
-      const isForm = !!(found.name || found.password || found.email);
+      /* Route by page first: create_nation = Next page,
+         create_nation1 = founding form (even if field detection
+         misses, report the fields seen instead of offering Next). */
+      const isForm = here.isCreateForm ||
+        (!here.isCreateStart &&
+          !!(found.name || found.password || found.email));
       const missingSettings = pmValidate(settings);
       if (captcha()) {
         setStatus('Captcha — solve it yourself, then tap.');

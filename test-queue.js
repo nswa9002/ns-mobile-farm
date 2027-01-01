@@ -3602,6 +3602,34 @@ console.log('test-queue.js: compact settings assertions passed');
     'western_dra_palex3');
   assert(PM.pmParseUrl('https://www.nationstates.net/page=create_nation')
     .isCreate);
+  /* URL routing: page 1 Next, page 2 form, founded success. */
+  const start = PM.pmParseUrl(
+    'https://www.nationstates.net/page=create_nation');
+  assert.strictEqual(start.page, 'create-start');
+  assert(start.isCreateStart && !start.isCreateForm && !start.isFounded);
+  const form = PM.pmParseUrl(
+    'https://www.nationstates.net/page=create_nation1');
+  assert.strictEqual(form.page, 'create-form',
+    'create_nation1 is the founding form page');
+  assert(form.isCreateForm && form.isCreate && !form.isCreateStart);
+  const founded = PM.pmParseUrl(
+    'https://www.nationstates.net/nation=western_dra_palex?founded=new');
+  assert.strictEqual(founded.page, 'founded');
+  assert(founded.isFounded && founded.nation === 'western_dra_palex');
+  assert.strictEqual(PM.pmParseUrl(
+    'https://www.nationstates.net/nation=western_dra_palex').page, null,
+    'plain nation page does not run');
+  assert.strictEqual(PM.pmParseUrl(
+    'https://www.nationstates.net/page=create_nation2').page, null,
+    'create_nation2 is not a founding page');
+  assert(src.includes(
+    '// @match        https://www.nationstates.net/page=create_nation1*'),
+    'metadata matches create_nation1');
+  assert(src.includes(
+    '// @match        https://www.nationstates.net/nation=*founded=new*'),
+    'metadata matches founded=new page');
+  assert(!src.includes('// @match        https://www.nationstates.net/nation=*\n'),
+    'no broad nation match');
   const ok = PM.pmApplyOutcome({ number: 3 },
     { name: 'pup3', number: 3 },
     'https://www.nationstates.net/nation=pup3?founded=new', null);

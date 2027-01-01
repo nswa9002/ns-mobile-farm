@@ -782,7 +782,7 @@ Shake can trigger transfer login steps and bid/ask steps (ask/bid
 modes already could). Starting or resuming the transfer API phase
 remains tap-only.
 
-## Puppet Maker Helper v1.0.0 — tap-only founding
+## Puppet Maker Helper v1.1.0 — tap-only founding
 
 `puppet-maker.user.js` is a separate standalone userscript. **Tap
 only — no motion input.** ⚙ settings (stored only on the phone):
@@ -790,15 +790,16 @@ prefix, current number, password, email, currency, national animal,
 motto.
 
 Flow, one big-button tap per page: on `page=create_nation` the tap
-presses the page's own **Next** button; on the founding form the tap
+presses the page's own **Next** button; on the founding form
+(`page=create_nation1`) the tap
 fills Name (`prefix` + current number, the "Nation Name..." box),
 currency, national animal, motto, email, password and confirm
 password, ticks "I agree to the NationStates Terms & Conditions",
 and clicks the page's own **Create Nation** button. Nothing submits
 on load; a captcha locks the button for you to solve yourself.
 
-The number counts up **only** when the landing URL is
-`nation=<name>?founded=new`, and only once per founding (reloading
+The script also runs on the success page: the number counts up
+**only** when the landing URL is `nation=<name>?founded=new`, and only once per founding (reloading
 that page does not recount). A failed attempt that returns to the
 form does not count up and says so. On success the button offers the
 next puppet (`prefix` + new number) and links back to
