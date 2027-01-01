@@ -8,7 +8,7 @@
      extensions (the Userscripts app) do not run inside standalone
      home-screen web apps. -->
 <title>NS Mobile Farm</title>
-<!-- sheet v3.49.0 (NationStates dark theme) -->
+<!-- sheet v3.51.0 (NationStates dark theme) -->
 <style>
   /* NationStates dark theme: deep navy/charcoal, gold, cream text. Simple and flat. */
   :root{--bg:#0e1626;--card:#16233c;--ink:#f2e9d0;--mut:#b3a888;--navy:#f2e9d0;
@@ -22,7 +22,7 @@
   *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
   body{margin:0;background:var(--bg);color:var(--ink);
     font:17px/1.5 -apple-system,system-ui,sans-serif;
-    padding:20px 16px calc(var(--mf-btn-h) + 56px)}
+    padding:20px 16px calc(var(--mf-btn-h) + 104px)}
   h1{font-family:Georgia,'Times New Roman',serif;font-size:30px;font-weight:700;
     color:var(--navy);margin:0 0 4px;letter-spacing:.01em}
   h1::after{content:"";display:block;width:64px;height:3px;background:var(--gold-soft);
@@ -76,8 +76,15 @@
     font-size:15px;font-weight:600;opacity:.75}
   #primary.mf-swiping{filter:brightness(1.2)}
   #primary.blue{background:#24365e;color:#f2e9d0}
-  #sweepStatus{position:fixed;left:var(--mf-btn-left);right:var(--mf-btn-right);
+  #mfProgress{position:fixed;left:var(--mf-btn-left);right:var(--mf-btn-right);
     bottom:calc(var(--mf-btn-bottom) + var(--mf-btn-h) + 6px);z-index:99998;
+    background:rgba(14,22,38,.95);border:1px solid var(--gold-soft);border-radius:10px;
+    padding:6px 10px 8px;pointer-events:none}
+  #mfProgressText{font-size:14px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  #mfProgressBar{height:8px;background:#24365e;border-radius:4px;overflow:hidden;margin-top:5px}
+  #mfProgressFill{display:block;height:100%;background:var(--gold-soft);width:0%}
+  #sweepStatus{position:fixed;left:var(--mf-btn-left);right:var(--mf-btn-right);
+    bottom:calc(var(--mf-btn-bottom) + var(--mf-btn-h) + 58px);z-index:99998;
     background:rgba(14,22,38,.92);border:1px solid var(--line);border-radius:8px;
     padding:4px 10px;font-size:13px;pointer-events:none}
   #scriptError{position:fixed;left:var(--mf-btn-left);right:var(--mf-btn-right);
@@ -335,6 +342,7 @@ Every issue, pack and login is your own gesture — nothing fires on its own.</d
   </div>
 </div>
 <div id="scriptError" class="hidden" role="alert"></div>
+<div id="mfProgress" aria-label="Queue progress"><div id="mfProgressText">0/0 handled · live 0s · est. remaining —</div><div id="mfProgressBar"><i id="mfProgressFill"></i></div></div>
 <div id="sweepStatus" class="small">Last trigger: (none yet)</div>
 <!-- One primary button for every state; only its label/action change, never its spot. -->
 <button id="primary" class="blue">Build queue</button>
@@ -376,7 +384,7 @@ function parseIssuesPacks(xml){
   var pm=String(xml||'').match(/<PACKS>(\d+)<\/PACKS>/);
   return {issues:issues,packs:pm?parseInt(pm[1],10):0};
 }
-function scriptId(main){var m=canonNation(main)||'unknown';return 'MobileFarm_3_49_0__by_'+m+'__usedBy_'+m+'__contact_github.com/nswa9002/ns-mobile-farm';}
+function scriptId(main){var m=canonNation(main)||'unknown';return 'MobileFarm_3_51_0__by_'+m+'__usedBy_'+m+'__contact_github.com/nswa9002/ns-mobile-farm';}
 function itemUrl(item, main, returnUrl, inlinePacks, swipeDeck, opts){
   var base, n=encodeURIComponent(item.nation);
   if(item.type==='issue')
@@ -421,6 +429,7 @@ function itemUrl(item, main, returnUrl, inlinePacks, swipeDeck, opts){
     +((opts&&opts.tapSession)?'&mfTapSession='+encodeURIComponent(opts.tapSession)
       +'&mfTapSessionTs='+((opts.tapSessionTs)||0):'')
     +((opts&&opts.tapResetTs)?'&mfTapReset='+opts.tapResetTs:'')
+    +((opts&&opts.progress&&mfEncodeProgress(opts.progress))?'&mfProg='+encodeURIComponent(mfEncodeProgress(opts.progress)):'')
     +((opts&&opts.chain&&mfEncodeChain(opts.chain))
       ?'&mfChain='+encodeURIComponent(mfEncodeChain(opts.chain)):'')
     +'&script='+encodeURIComponent(scriptId(main))+'&userclick='+Date.now();
@@ -1094,6 +1103,77 @@ function mfDecodeDoneChain(str){
     if(/^[A-Za-z0-9_-]+$/.test(x)&&!seen[x]){seen[x]=1;out.push(x);}});
   return out;}
 
+
+/* ---- live progress + ETA (v3.51.0, mirrored in userscript) ----
+   Live time is foreground farming time only: visible page, recent
+   activity, tick gaps capped. Background/away/idle gaps never add
+   to liveMs, so ETA is liveMs per handled stop x stops left, never
+   total elapsed since build. Snapshot rides mfProg across origins. */
+var MF_LIVE_IDLE_MS=90000,MF_LIVE_GAP_MS=15000;
+function mfProgressNum(v){var n=Math.floor(Number(v));return isFinite(n)&&n>0?n:0;}
+function mfNormalizeProgress(raw){
+  var r=raw||{};
+  var total=mfProgressNum(r.total),handled=Math.min(total,mfProgressNum(r.handled));
+  return {v:1,qid:mfProgressNum(r.qid),handled:handled,total:total,
+    liveMs:mfProgressNum(r.liveMs),issuesLeft:mfProgressNum(r.issuesLeft),
+    packsLeft:mfProgressNum(r.packsLeft),loading:!!r.loading,
+    lastTickAt:mfProgressNum(r.lastTickAt),
+    lastActivityAt:mfProgressNum(r.lastActivityAt)};}
+function mfEncodeProgress(raw){
+  var p=mfNormalizeProgress(raw);if(!p.qid&&!p.total)return '';
+  return ['1',p.qid,p.handled,p.total,p.liveMs,p.issuesLeft,p.packsLeft,
+    p.loading?1:0,p.lastTickAt,p.lastActivityAt].join(',');}
+function mfDecodeProgress(str){
+  if(!str)return null;var a=String(str).split(',');
+  if(a[0]!=='1'||a.length<10)return null;
+  return mfNormalizeProgress({qid:a[1],handled:a[2],total:a[3],liveMs:a[4],
+    issuesLeft:a[5],packsLeft:a[6],loading:a[7]==='1',lastTickAt:a[8],
+    lastActivityAt:a[9]});}
+/* Advance live time to now. Visible + activity within idle window;
+   a tick/navigation gap over MF_LIVE_GAP_MS is away time (adds 0),
+   shorter gaps count (page loads are live farming). Hidden adds 0
+   and clears the tick anchor so return starts fresh. */
+function mfLiveAdvance(raw,now,visible){
+  var p=mfNormalizeProgress(raw);now=Number(now)||0;
+  if(!visible){p.lastTickAt=0;return p;}
+  if(p.lastTickAt&&now>p.lastTickAt){
+    var gap=now-p.lastTickAt;
+    var activeAt=p.lastActivityAt||p.lastTickAt;
+    if(gap<=MF_LIVE_GAP_MS&&now-activeAt<=MF_LIVE_IDLE_MS+gap)
+      p.liveMs+=gap;
+  }
+  p.lastTickAt=now;return p;}
+function mfProgressEtaMs(raw){
+  var p=mfNormalizeProgress(raw),left=Math.max(0,p.total-p.handled);
+  if(!left)return 0;
+  if(!p.handled||!p.liveMs)return null;
+  return Math.round(p.liveMs/p.handled*left);}
+function mfFormatLiveDur(ms){
+  if(ms==null||!isFinite(ms))return '—';
+  var s=Math.max(0,Math.round(ms/1000)),h=Math.floor(s/3600),
+    m=Math.floor((s%3600)/60),sec=s%60;
+  if(h)return h+'h '+m+'m';
+  if(m)return m+'m '+(sec<10?'0':'')+sec+'s';
+  return sec+'s';}
+function mfProgressLine(raw){
+  var p=mfNormalizeProgress(raw),eta=mfProgressEtaMs(p);
+  var pct=p.total?Math.round(100*p.handled/p.total):0;
+  return p.handled+'/'+p.total+' handled · '+pct+'%'
+    +' · live '+mfFormatLiveDur(p.liveMs)
+    +' · est. remaining '+(eta==null?'—':mfFormatLiveDur(eta))
+    +(p.loading?' + loading':'');}
+function mfMergeProgress(local,incoming){
+  var a=mfNormalizeProgress(local),b=mfNormalizeProgress(incoming);
+  if(!b.qid&&!b.total)return a;
+  if(a.qid&&b.qid&&a.qid!==b.qid)return b.qid>a.qid?b:a;
+  return mfNormalizeProgress({qid:b.qid||a.qid,
+    handled:Math.max(a.handled,b.handled),total:Math.max(a.total,b.total),
+    liveMs:Math.max(a.liveMs,b.liveMs),
+    issuesLeft:b.total>=a.total?b.issuesLeft:a.issuesLeft,
+    packsLeft:b.total>=a.total?b.packsLeft:a.packsLeft,
+    loading:b.loading,lastTickAt:Math.max(a.lastTickAt,b.lastTickAt),
+    lastActivityAt:Math.max(a.lastActivityAt,b.lastActivityAt)});}
+
 /* Apply a Back-to-queue return (?done=<id>) to the persisted queue.
    Falls back to the pending item when the id is missing/unknown (params
    can be dropped by redirects), never moves the index backwards, and
@@ -1142,6 +1222,11 @@ if(typeof module!=='undefined'&&module.exports){
     mfInlineSellDecision:mfInlineSellDecision,mfEncodeResults:mfEncodeResults,mfDecodeResults:mfDecodeResults,mfApplyReturn:mfApplyReturn,
     MF_CHAIN_MAX:MF_CHAIN_MAX,mfEncodeChain:mfEncodeChain,mfDecodeChain:mfDecodeChain,
     mfEncodeDoneChain:mfEncodeDoneChain,mfDecodeDoneChain:mfDecodeDoneChain,
+    MF_LIVE_IDLE_MS:MF_LIVE_IDLE_MS,MF_LIVE_GAP_MS:MF_LIVE_GAP_MS,
+    mfNormalizeProgress:mfNormalizeProgress,mfEncodeProgress:mfEncodeProgress,
+    mfDecodeProgress:mfDecodeProgress,mfLiveAdvance:mfLiveAdvance,
+    mfProgressEtaMs:mfProgressEtaMs,mfFormatLiveDur:mfFormatLiveDur,
+    mfProgressLine:mfProgressLine,mfMergeProgress:mfMergeProgress,
     MF_TAP_ACTIONS:MF_TAP_ACTIONS,MF_TAP_LABELS:MF_TAP_LABELS,MF_TAP_IDLE_MS:MF_TAP_IDLE_MS,
     mfNormalizeTapStats:mfNormalizeTapStats,mfTapTotal:mfTapTotal,mfTapRatios:mfTapRatios,
     mfNewTapSession:mfNewTapSession,mfResetTapStats:mfResetTapStats,mfCountTap:mfCountTap,
@@ -1172,6 +1257,39 @@ setup.sellCfg=mfNormalizeSellCfg(setup.sellCfg);
 var queue=lsGet(LS.queue,null); /* {items:[],idx:0,pendingId:null,builtAt} */
 var stats=lsGet(LS.stats,{issues:0,packs:0,startedAt:null,sold:0,gifted:0,sellTotal:0,lastPack:null});
 var tapStats=mfNormalizeTapStats(lsGet(LS.tapStats,null));
+/* Live progress state: stats.liveMs is the durable accumulator;
+   progressSnap mirrors queue counts for the strip + mfProg hops. */
+var progressSnap=mfNormalizeProgress({qid:queue&&queue.builtAt,
+  liveMs:stats.liveMs,lastActivityAt:stats.lastActivityAt});
+function queueProgressSnap(){
+  if(!queue)return mfNormalizeProgress({liveMs:stats.liveMs,
+    lastActivityAt:stats.lastActivityAt});
+  var handled=queue.items.filter(function(x){return x.status==='done'||x.status==='skipped';}).length;
+  var left=queue.items.slice(queue.idx);
+  return mfNormalizeProgress({qid:queue.builtAt,handled:handled,
+    total:queue.items.length,liveMs:stats.liveMs||0,
+    issuesLeft:left.filter(function(x){return x.type==='issue'||x.type==='issues-page';}).length,
+    packsLeft:left.filter(function(x){return x.type==='pack'||x.type==='deck';}).length,
+    loading:buildActive(),lastTickAt:progressSnap.lastTickAt,
+    lastActivityAt:stats.lastActivityAt});}
+function renderProgressStrip(){
+  progressSnap=queueProgressSnap();
+  var el=$('mfProgressText'),fill=$('mfProgressFill');
+  if(el)el.textContent=mfProgressLine(progressSnap);
+  if(fill)fill.style.width=(progressSnap.total
+    ?Math.round(100*progressSnap.handled/progressSnap.total):0)+'%';
+  return progressSnap;}
+var livePersistAt=0;
+function liveTick(activity){
+  var now=Date.now();
+  if(activity)stats.lastActivityAt=now;
+  var advanced=mfLiveAdvance({liveMs:stats.liveMs||0,
+    lastTickAt:progressSnap.lastTickAt,
+    lastActivityAt:stats.lastActivityAt},now,!document.hidden);
+  stats.liveMs=advanced.liveMs;progressSnap.lastTickAt=advanced.lastTickAt;
+  if(now-livePersistAt>5000||activity){livePersistAt=now;lsSet(LS.stats,stats);}
+  renderProgressStrip();}
+function markLiveActivity(){liveTick(true);}
 try{localStorage.removeItem('mf_bank_stats');}catch(e){}
 function genTapSessionId(){return 's'+Date.now().toString(36)+Math.random().toString(36).slice(2,8);}
 function persistTapStats(){lsSet(LS.tapStats,tapStats);}
@@ -1288,7 +1406,7 @@ function startBuild(mode){
   buildPaused=false;navigatingAway=false;
   queue={items:[],idx:0,pendingId:null,builtAt:Date.now(),
     build:newBuildState(puppets,mode)};
-  stats={issues:0,packs:0,startedAt:Date.now(),sold:0,gifted:0,sellTotal:0,lastPack:null};lsSet(LS.stats,stats);
+  stats={issues:0,packs:0,startedAt:Date.now(),liveMs:0,lastActivityAt:Date.now(),sold:0,gifted:0,sellTotal:0,lastPack:null};progressSnap=mfNormalizeProgress({qid:queue.builtAt,lastActivityAt:Date.now()});lsSet(LS.stats,stats);
   tapStats=mfNewTapSession(tapStats,Date.now(),genTapSessionId());persistTapStats();
   persistQueue();
   view='queue';render();
@@ -1682,6 +1800,7 @@ mfMotionOverlaySync();
 
 
 function render(){
+  renderProgressStrip();
   if(settingsOpen){
     /* Overlay stays up while editing (toggle handlers call render);
        queue/primary refresh on close. */
@@ -1728,14 +1847,14 @@ function render(){
     $('buildBarWrap').classList.add('hidden');
     $('buildText').textContent='';$('buildNote').textContent='';
   }
-  var elapsed=stats.startedAt?Date.now()-stats.startedAt:0;
   var handled=done+skipped;
-  var eta=handled>0?fmtDur(elapsed/handled*(total-handled))+(buildActive()?' + loading':''):'—';
+  var etaMs=mfProgressEtaMs(queueProgressSnap());
+  var eta=etaMs==null?'—':mfFormatLiveDur(etaMs)+(buildActive()?' + loading':'');
   $('stats').innerHTML='<div>Issues done: <b>'+stats.issues+'</b></div>'
     +'<div>Packs done: <b>'+stats.packs+'</b></div>'
     +((stats.sold||stats.gifted)?'<div>Sold: <b>'+(stats.sold||0)+' @ '+(stats.sellTotal||0).toFixed(2)+'</b></div>'
       +'<div>Gifted: <b>'+(stats.gifted||0)+'</b></div>':'')
-    +'<div>Elapsed: <b>'+fmtDur(elapsed)+'</b></div>'
+    +'<div>Live time: <b>'+mfFormatLiveDur(stats.liveMs||0)+'</b></div>'
     +'<div>Est. remaining: <b>'+eta+'</b></div>';
   renderTapStats();
   if(stats.lastPack){var lp=stats.lastPack;
@@ -1783,13 +1902,13 @@ function advance(status){
 async function openCurrent(){
   var cur=current();if(!cur||navigatingAway)return;
   readSetup();
-  queue.pendingId=cur.id;lsSet(LS.queue,queue);
+  queue.pendingId=cur.id;lsSet(LS.queue,queue);liveTick(true);
   await pauseBuild(); /* pause + abort in-flight fetch BEFORE navigating */
   var chain=setup.skipQueue!==false
     ?queue.items.slice(queue.idx+1)
       .filter(function(x){return x.status==='todo';}).slice(0,MF_CHAIN_MAX)
     :[];
-  location.href=itemUrl(cur,setup.main,returnUrl(),setup.inlinePacks,setup.swipeDeck,{sellMode:setup.sellMode,sellCfg:setup.sellCfg,sellTs:setup.sellTs,autoFlip:setup.autoFlip,autoFlipTs:setup.autoFlipTs,ultraLight:setup.ultraLight,ultraLightTs:setup.ultraLightTs,sweep:setup.sweep,sweepTs:setup.sweepTs,tapAnywhere:setup.tapAnywhere,tapAnywhereTs:setup.tapAnywhereTs,shake:setup.shake,shakeTs:setup.shakeTs,shakeSens:setup.shakeSens,shakeSensTs:setup.shakeSensTs,shakeLockout:setup.shakeLockout,shakeLockoutTs:setup.shakeLockoutTs,anyInput:setup.anyInput,anyInputTs:setup.anyInputTs,skipQueue:setup.skipQueue,skipTs:setup.skipTs,chain:chain,tapSession:tapStats.session.id,tapSessionTs:tapStats.session.startedAt,tapResetTs:tapStats.resetTs});
+  location.href=itemUrl(cur,setup.main,returnUrl(),setup.inlinePacks,setup.swipeDeck,{sellMode:setup.sellMode,sellCfg:setup.sellCfg,sellTs:setup.sellTs,autoFlip:setup.autoFlip,autoFlipTs:setup.autoFlipTs,ultraLight:setup.ultraLight,ultraLightTs:setup.ultraLightTs,sweep:setup.sweep,sweepTs:setup.sweepTs,tapAnywhere:setup.tapAnywhere,tapAnywhereTs:setup.tapAnywhereTs,shake:setup.shake,shakeTs:setup.shakeTs,shakeSens:setup.shakeSens,shakeSensTs:setup.shakeSensTs,shakeLockout:setup.shakeLockout,shakeLockoutTs:setup.shakeLockoutTs,anyInput:setup.anyInput,anyInputTs:setup.anyInputTs,skipQueue:setup.skipQueue,skipTs:setup.skipTs,chain:chain,tapSession:tapStats.session.id,tapSessionTs:tapStats.session.startedAt,tapResetTs:tapStats.resetTs,progress:queueProgressSnap()});
 }
 
 
@@ -1841,6 +1960,12 @@ function showScriptError(){
   /* Accumulated chain results count ONCE: only when this return
      newly finished at least one stop (a revisited URL whose stops
      are all already done adds nothing). */
+  if(q.get('mfProg')){
+    var progSnap=mfDecodeProgress(q.get('mfProg'));
+    if(progSnap&&(!queue||!progSnap.qid||progSnap.qid===queue.builtAt)){
+      stats.liveMs=Math.max(stats.liveMs||0,progSnap.liveMs);
+      stats.lastActivityAt=Math.max(stats.lastActivityAt||0,progSnap.lastActivityAt);
+      lsSet(LS.stats,stats);}}
   if(q.get('mfTaps')){
     var tapSnap=mfDecodeTapStats(q.get('mfTaps'));
     if(tapSnap){tapStats=mfMergeTapStats(tapStats,tapSnap);persistTapStats();}
@@ -1857,7 +1982,7 @@ function showScriptError(){
     if(errRec&&errRec.src!=='page'){try{localStorage.setItem(
       'mf_last_script_error',JSON.stringify(errRec));}catch(e){}}
   }
-  if(doneId||doneChain||q.get('mfResults')||q.get('mfTaps')||q.get('mfErr'))
+  if(doneId||doneChain||q.get('mfResults')||q.get('mfTaps')||q.get('mfErr')||q.get('mfProg'))
     history.replaceState(null,'',returnUrl());
 })();
 /* Back-button return: bfcache restore re-renders and shows the pending prompt. */
@@ -1865,10 +1990,14 @@ window.addEventListener('pageshow',function(){
   navigatingAway=false;render();maybeResumeBuild();showScriptError();
 });
 showScriptError();
-window.addEventListener('pagehide',function(){pauseBuildNow();});
+window.addEventListener('pagehide',function(){liveTick(false);lsSet(LS.stats,stats);pauseBuildNow();});
+['pointerdown','touchstart','keydown'].forEach(function(ev){
+  document.addEventListener(ev,function(){markLiveActivity();},{capture:true,passive:true});});
+setInterval(function(){liveTick(false);
+  if(view==='queue'&&queue&&!settingsOpen)render();},1000);
 document.addEventListener('visibilitychange',function(){
-  if(document.hidden)pauseBuildNow();
-  else{render();maybeResumeBuild();}
+  if(document.hidden){liveTick(false);lsSet(LS.stats,stats);pauseBuildNow();}
+  else{progressSnap.lastTickAt=0;stats.lastActivityAt=Date.now();render();maybeResumeBuild();}
 });
 
 /* Inline-sell toggle/knobs auto-save the moment they change — one global
@@ -1910,7 +2039,7 @@ $('clear').onclick=function(){
   if(!confirm('Delete setup, queue and stats from this phone?'))return;
   pauseBuildNow(); /* cancel any pending build */
   Object.values(LS).forEach(function(k){localStorage.removeItem(k);});
-  setup={main:'',shared:'',puppets:'',inlinePacks:true,swipeDeck:true,sellMode:false,sellCfg:mfDefaultSellCfg(),sellTs:0,autoFlip:true,autoFlipTs:0,ultraLight:false,ultraLightTs:0,sweep:true,sweepTs:0,tapAnywhere:true,tapAnywhereTs:0,shake:true,shakeTs:0,shakeSens:8,shakeSensTs:0,shakeLockout:300,shakeLockoutTs:0,anyInput:true,anyInputTs:0,skipQueue:true,skipTs:0};queue=null;stats={issues:0,packs:0,startedAt:null,sold:0,gifted:0,sellTotal:0,lastPack:null};tapStats=mfNormalizeTapStats(null);
+  setup={main:'',shared:'',puppets:'',inlinePacks:true,swipeDeck:true,sellMode:false,sellCfg:mfDefaultSellCfg(),sellTs:0,autoFlip:true,autoFlipTs:0,ultraLight:false,ultraLightTs:0,sweep:true,sweepTs:0,tapAnywhere:true,tapAnywhereTs:0,shake:true,shakeTs:0,shakeSens:8,shakeSensTs:0,shakeLockout:300,shakeLockoutTs:0,anyInput:true,anyInputTs:0,skipQueue:true,skipTs:0};queue=null;stats={issues:0,packs:0,startedAt:null,liveMs:0,lastActivityAt:0,sold:0,gifted:0,sellTotal:0,lastPack:null};progressSnap=mfNormalizeProgress(null);tapStats=mfNormalizeTapStats(null);
   closeSettingsForAction();
   view='setup';fillSetup();$('log').textContent='Cleared.';render();
 };

@@ -458,6 +458,36 @@ an advance trigger. Junk, Keep and Proceed are also removed from
 tap-stats tracking and display (encoding v2; v1 snapshots still
 decode, dropping those three counts).
 
+## v3.51.0 — live-time ETA + progress on every page
+
+A progress strip now sits directly above the big button on every
+page that has one — the sheet (setup and queue) and every
+NationStates state (login, dilemma, deck/pack, captcha, result,
+next/back): handled/total stops, percent, a progress bar, live
+time, and estimated remaining time. The estimate tracks **live
+time only** — foreground page time with recent activity. Time in
+the background, away from the farm, or idle past the activity
+window does not count, and neither does total elapsed since the
+queue was built; ETA is live time per handled stop times stops
+left (plus "+ loading" while the queue is still streaming). The
+snapshot rides between sheet and NationStates in `mfProg` and is
+stored on each origin, so chain hops and form submits keep it.
+Re-paste the farm userscript; refresh the sheet.
+
+## v3.50.0 — page-junk false "Junked" fix
+
+The page-junk fallback (no password / missing card id, or API
+junk failed) could declare "Junked" and unlock about 120ms
+after the tap, while the page ajax was still in flight — and
+even if it went on to fail. The lock disabled the page's junk
+button, and the settle check treated that disabled state as
+the page confirming the junk: it was reading our own lock.
+The junk button is now exempt from the lock's disabling
+(pointer-events off instead, restored if no change shows),
+settled means the page actually changed/removed the card, and
+a confirm-dialog button is clicked at most once. Re-paste the
+farm userscript; refresh the sheet.
+
 ## v3.49.0 — issue answer "invalid choice" fix
 
 Answering an issue could reply "invalid choice" and not answer.

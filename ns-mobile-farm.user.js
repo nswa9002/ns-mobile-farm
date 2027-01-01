@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NS Mobile Farm
 // @namespace    ns-mobile-farm
-// @version      3.49.0
+// @version      3.51.0
 // @description  Touch companion for the Mobile Farm tap-through sheet: ONE huge fixed right-side button (tap, swipe up, or any swipe/scroll motion anywhere on the page) drives everything in inline mode — Next, log in, answer, open pack, back to queue. Pack opening feels like a power-pack app: burst, cards dealt one at a time, highest value first, auto-flipped face-up as shown (toggleable, rarity glow); KEEP or SELL never locked — values read from the card before flipping — sell at the standing bid price only when bid >= MV (bid below MV never sells — gift rules or skip; manual Sell disabled) — the Sell button itself becomes Confirm — + localid, disabled with no MV/bid. Optional inline-sell mode: big bar two-tap sells and one-tap gifts pack cards by per-rarity thresholds (gift when value is over 1.00 by default, legendaries always gift, gift beats sell; bid below MV never sells), results pass back to queue. Captcha ("Paperwork Inspection") pages lock the big bar until you solve the captcha yourself, then the bar becomes Proceed and clicks the page's own Proceed control — never solved or bypassed for you. Tap stats count every action tap by type per session and overall (sheet panel + diagnostics). The big bar does NOT lock on tap or on page arrival/navigation; it locks only once a request has actually been dispatched (fetch sent, form submit fired, page ajax clicked) and unlocks immediately when that response returns or errors, with a 15s watchdog auto-release if a dispatched request never returns (captcha lock exempt); per-action spent flags prevent double-taps/double submits without a grey lockout. Skip-queue-between-puppets (default on): after a stop finishes the bar goes straight to the next puppet in the chain, Back to queue stays as the small escape; gift is API c=giftcard prepare+execute in one tap, no page form. Only acts on URLs carrying mobilefarm=1. Never auto-clicks a restricted action — every login/answer/open/sell is your gesture (card flips are display-only; auto-flip removes the page's "flipped" class (flipped+ready = back showing; ready alone = face showing) in the DOM, display-only, no clicks or requests).
 // @match        https://www.nationstates.net/*
 // @exclude      https://www.nationstates.net/page=deck/card=6271913/season=4*
@@ -55,7 +55,7 @@
         var list = [];
         try { list = JSON.parse(localStorage.getItem(key) || '[]'); } catch (e) {}
         if (!Array.isArray(list)) list = [];
-        var rec = { t: Date.now(), v: '3.49.0', src: src,
+        var rec = { t: Date.now(), v: '3.51.0', src: src,
           where: String(where || 'error').slice(0, 40),
           msg: String(msg || 'unknown error').slice(0, 300),
           stack: String(stack || '').split('\n').slice(0, 4).join('\n').slice(0, 500),
@@ -1356,10 +1356,98 @@ function mfBuildChainItemUrl(item, opts) {
   if (done) u += '&mfDoneChain=' + encodeURIComponent(done);
   if (o.results) u += '&mfResults='
     + encodeURIComponent(mfEncodeResults(o.results));
+  if (o.progress && mfEncodeProgress(o.progress))
+    u += '&mfProg=' + encodeURIComponent(mfEncodeProgress(o.progress));
   u += '&script=' + encodeURIComponent(mfScriptId(o.main))
     + '&userclick=' + Date.now();
   return u;
 }
+
+/* ---- live progress + ETA (v3.51.0, mirrored in sheet) ----
+   Live time is foreground farming time only: visible page, recent
+   activity, tick gaps capped. Background/away/idle gaps never add
+   to liveMs, so ETA is liveMs per handled stop x stops left, never
+   total elapsed since build. Snapshot rides mfProg across origins. */
+const MF_LIVE_IDLE_MS = 90000, MF_LIVE_GAP_MS = 15000;
+function mfProgressNum(v) {
+  const n = Math.floor(Number(v));
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+function mfNormalizeProgress(raw) {
+  const r = raw || {};
+  const total = mfProgressNum(r.total);
+  return { v: 1, qid: mfProgressNum(r.qid),
+    handled: Math.min(total, mfProgressNum(r.handled)), total,
+    liveMs: mfProgressNum(r.liveMs),
+    issuesLeft: mfProgressNum(r.issuesLeft),
+    packsLeft: mfProgressNum(r.packsLeft), loading: !!r.loading,
+    lastTickAt: mfProgressNum(r.lastTickAt),
+    lastActivityAt: mfProgressNum(r.lastActivityAt) };
+}
+function mfEncodeProgress(raw) {
+  const p = mfNormalizeProgress(raw);
+  if (!p.qid && !p.total) return '';
+  return ['1', p.qid, p.handled, p.total, p.liveMs, p.issuesLeft,
+    p.packsLeft, p.loading ? 1 : 0, p.lastTickAt,
+    p.lastActivityAt].join(',');
+}
+function mfDecodeProgress(str) {
+  if (!str) return null;
+  const a = String(str).split(',');
+  if (a[0] !== '1' || a.length < 10) return null;
+  return mfNormalizeProgress({ qid: a[1], handled: a[2], total: a[3],
+    liveMs: a[4], issuesLeft: a[5], packsLeft: a[6],
+    loading: a[7] === '1', lastTickAt: a[8], lastActivityAt: a[9] });
+}
+function mfLiveAdvance(raw, now, visible) {
+  const p = mfNormalizeProgress(raw); now = Number(now) || 0;
+  if (!visible) { p.lastTickAt = 0; return p; }
+  if (p.lastTickAt && now > p.lastTickAt) {
+    const gap = now - p.lastTickAt;
+    const activeAt = p.lastActivityAt || p.lastTickAt;
+    if (gap <= MF_LIVE_GAP_MS && now - activeAt <= MF_LIVE_IDLE_MS + gap)
+      p.liveMs += gap;
+  }
+  p.lastTickAt = now; return p;
+}
+function mfProgressEtaMs(raw) {
+  const p = mfNormalizeProgress(raw);
+  const left = Math.max(0, p.total - p.handled);
+  if (!left) return 0;
+  if (!p.handled || !p.liveMs) return null;
+  return Math.round(p.liveMs / p.handled * left);
+}
+function mfFormatLiveDur(ms) {
+  if (ms == null || !Number.isFinite(ms)) return '—';
+  const s = Math.max(0, Math.round(ms / 1000));
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
+  if (h) return h + 'h ' + m + 'm';
+  if (m) return m + 'm ' + (sec < 10 ? '0' : '') + sec + 's';
+  return sec + 's';
+}
+function mfProgressLine(raw) {
+  const p = mfNormalizeProgress(raw), eta = mfProgressEtaMs(p);
+  const pct = p.total ? Math.round(100 * p.handled / p.total) : 0;
+  return p.handled + '/' + p.total + ' handled · ' + pct + '%'
+    + ' · live ' + mfFormatLiveDur(p.liveMs)
+    + ' · est. remaining ' + (eta == null ? '—' : mfFormatLiveDur(eta))
+    + (p.loading ? ' + loading' : '');
+}
+function mfMergeProgress(local, incoming) {
+  const a = mfNormalizeProgress(local), b = mfNormalizeProgress(incoming);
+  if (!b.qid && !b.total) return a;
+  if (a.qid && b.qid && a.qid !== b.qid) return b.qid > a.qid ? b : a;
+  return mfNormalizeProgress({ qid: b.qid || a.qid,
+    handled: Math.max(a.handled, b.handled),
+    total: Math.max(a.total, b.total),
+    liveMs: Math.max(a.liveMs, b.liveMs),
+    issuesLeft: b.total >= a.total ? b.issuesLeft : a.issuesLeft,
+    packsLeft: b.total >= a.total ? b.packsLeft : a.packsLeft,
+    loading: b.loading,
+    lastTickAt: Math.max(a.lastTickAt, b.lastTickAt),
+    lastActivityAt: Math.max(a.lastActivityAt, b.lastActivityAt) });
+}
+
 /* Skip-queue toggle: global, default ON, newest sheet/⚙ change wins
    (same sync as auto-flip). Stored undefined counts as ON. */
 function mfResolveSkipSync(param, paramTs, stored, storedTs) {
@@ -1485,12 +1573,12 @@ function mfLabelRequestError(context, e, retryHint) {
 /* Build the Back-to-queue URL. Strips any stale done/mfResults already
    on the return URL so params never duplicate, and rejects non-http(s)
    return URLs (caller falls back to history). */
-function mfBuildReturnUrl(ret, item, results, doneChain, taps, errRec) {
+function mfBuildReturnUrl(ret, item, results, doneChain, taps, errRec, progress) {
   if (!ret || !/^https?:\/\//i.test(ret)) return null;
   const hashAt = ret.indexOf('#');
   const hash = hashAt >= 0 ? ret.slice(hashAt) : '';
   let base = hashAt >= 0 ? ret.slice(0, hashAt) : ret;
-  base = base.replace(/([?&])(done|mfResults|mfDoneChain|mfTaps|mfBank|mfErr)=[^&]*/g, '$1')
+  base = base.replace(/([?&])(done|mfResults|mfDoneChain|mfTaps|mfBank|mfErr|mfProg)=[^&]*/g, '$1')
     .replace(/[?]&+/, '?').replace(/[?&]$/, '');
   let u = base + (base.includes('?') ? '&' : '?')
     + 'done=' + encodeURIComponent(item || '');
@@ -1500,6 +1588,8 @@ function mfBuildReturnUrl(ret, item, results, doneChain, taps, errRec) {
   if (taps) u += '&mfTaps=' + encodeURIComponent(mfEncodeTapStats(taps));
   const errParam = mfEncodeErrParam(errRec);
   if (errParam) u += '&mfErr=' + encodeURIComponent(errParam);
+  if (progress && mfEncodeProgress(progress))
+    u += '&mfProg=' + encodeURIComponent(mfEncodeProgress(progress));
   return u + hash;
 }
 /* NationStates form submits and redirects can drop our query params.
@@ -1941,7 +2031,7 @@ function mfAnyInputEvent(kind, detail) {
    gesture (tap anywhere or a deliberate 48px alternating sweep);
    any-input tiny motion, key, wheel, mouse-move and momentum
    scroll fire ONLY non-restricted navigation states. */
-const MF_VERSION = '3.49.0';
+const MF_VERSION = '3.51.0';
 function mfScriptId(main) {
   const m = mfCanonNationName(main) || 'unknown';
   return 'MobileFarm_' + MF_VERSION.replace(/\./g, '_')
@@ -2061,6 +2151,9 @@ if (typeof module !== 'undefined' && module.exports) {
     mfTapTotal, mfTapRatios, mfNewTapSession, mfResetTapStats, mfCountTap,
     mfEncodeTapStats, mfDecodeTapStats, mfMergeTapStats,
     MF_LOCK_WATCHDOG_MS, mfLockWatchdogDue,
+    MF_LIVE_IDLE_MS, MF_LIVE_GAP_MS, mfNormalizeProgress,
+    mfEncodeProgress, mfDecodeProgress, mfLiveAdvance,
+    mfProgressEtaMs, mfFormatLiveDur, mfProgressLine, mfMergeProgress,
     mfTrimErrorText, mfClassifyErrorSource, mfMakeErrorRecord,
     mfPushErrorRecord,
     mfEncodeErrParam, mfDecodeErrParam, mfRecentError,
@@ -2399,6 +2492,79 @@ function main() {
       }
     }
   } catch (e) { /* chain is an optimization; back-to-queue still works */ }
+  /* Live progress snapshot (v3.51.0): mfProg param wins/merges over
+     stored; ticked every second while visible + recently active. */
+  let mfProgress = mfNormalizeProgress(null);
+  try {
+    const storedProg = mfDecodeProgress(safeLs('mf_progress') || '');
+    const paramProg = mfDecodeProgress(params.get('mfProg') || '');
+    mfProgress = mfMergeProgress(storedProg, paramProg);
+    if (params.has('mfitem') && paramProg) mfProgress = paramProg;
+    /* Navigation gap counts only if short + recently active. */
+    mfProgress = mfLiveAdvance(mfProgress, Date.now(), !document.hidden);
+    if (!mfProgress.lastActivityAt) mfProgress.lastActivityAt = Date.now();
+    localStorage.setItem('mf_progress', mfEncodeProgress(mfProgress));
+  } catch (e) { /* progress is a bonus; never block the flow */ }
+  let mfProgressPersistAt = 0;
+  let mfProgressCounted = false; /* current stop already in handled */
+  function mfSaveProgress() {
+    try { localStorage.setItem('mf_progress', mfEncodeProgress(mfProgress)); }
+    catch (e) {}
+  }
+  function mfRenderProgress() {
+    let el = document.getElementById('mf-progress');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'mf-progress';
+      el.setAttribute('aria-label', 'Queue progress');
+      el.innerHTML = '<div id="mf-progress-text"></div>'
+        + '<div id="mf-progress-bar"><i id="mf-progress-fill"></i></div>';
+      document.documentElement.appendChild(el);
+    }
+    const text = el.querySelector('#mf-progress-text');
+    const fill = el.querySelector('#mf-progress-fill');
+    if (text) text.textContent = mfProgressLine(mfProgress);
+    if (fill) fill.style.width = (mfProgress.total
+      ? Math.round(100 * mfProgress.handled / mfProgress.total) : 0) + '%';
+    return el;
+  }
+  function mfLiveTick(activity) {
+    const now = Date.now();
+    if (activity) mfProgress.lastActivityAt = now;
+    mfProgress = mfLiveAdvance(mfProgress, now, !document.hidden);
+    if (activity || now - mfProgressPersistAt > 5000) {
+      mfProgressPersistAt = now; mfSaveProgress();
+    }
+    mfRenderProgress();
+  }
+  function mfProgressForHop(handledDelta) {
+    mfLiveTick(true);
+    const p = mfNormalizeProgress(mfProgress);
+    if (handledDelta) {
+      p.handled = Math.min(p.total || p.handled + handledDelta,
+        p.handled + handledDelta);
+      if (p.issuesLeft + p.packsLeft > 0) {
+        if (mfkind === 'pack' || mfkind === 'deck')
+          p.packsLeft = Math.max(0, p.packsLeft - handledDelta);
+        else p.issuesLeft = Math.max(0, p.issuesLeft - handledDelta);
+      }
+    }
+    mfProgress = p; mfSaveProgress(); mfRenderProgress();
+    return p;
+  }
+  try {
+    ['pointerdown', 'touchstart', 'keydown'].forEach(ev =>
+      document.addEventListener(ev, () => mfLiveTick(true),
+        { capture: true, passive: true }));
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) { mfLiveTick(false); mfSaveProgress(); }
+      else { mfProgress.lastTickAt = 0;
+        mfProgress.lastActivityAt = Date.now(); mfLiveTick(false); }
+    });
+    window.addEventListener('pagehide', () => {
+      mfLiveTick(false); mfSaveProgress(); });
+    setInterval(() => mfLiveTick(false), 1000);
+  } catch (e) { /* ticking is a bonus */ }
   let mfAutoFlippedIds = new Set(); /* per pack: never re-flip */
   let mfFlipDiag = '';
   let mfCaptchaInfo = null; /* captcha branch state for diagnostics */ /* first card classes/transform before/after DOM flip */
@@ -2697,6 +2863,8 @@ function main() {
       + (mfResultsPrior
         ? '&mfResults=' + encodeURIComponent(mfEncodeResults(mfResultsPrior)) : '')
       + '&mfmain=' + encodeURIComponent(mainNation || '')
+      + (mfEncodeProgress(mfProgressForHop(0))
+        ? '&mfProg=' + encodeURIComponent(mfEncodeProgress(mfProgress)) : '')
       + '&script=' + encodeURIComponent(mfScriptId(loadCreds().main))
       + '&userclick=' + Date.now();
   }
@@ -2958,6 +3126,7 @@ function main() {
         ? { mfDoneChain: mfEncodeDoneChain(mfDoneChainPrior) } : {}),
       ...(mfResultsPrior ? { mfResults: mfEncodeResults(mfResultsPrior) } : {}),
       mfmain: mainNation || '',
+      mfProg: mfEncodeProgress(mfProgressForHop(0)),
       mfkind: mfkind || 'pack',
       script: mfScriptId(loadCreds().main),
       userclick: String(Date.now()),
@@ -2974,7 +3143,10 @@ function main() {
   function backButton(ret, item) {
     const doneChain = mfDoneChainPrior.concat(item ? [item] : []);
     const href = mfBuildReturnUrl(ret, item, null, doneChain, tapState,
-      mfRecentError(mfLoadErrors(), Date.now()));
+      mfRecentError(mfLoadErrors(), Date.now()),
+      mfNormalizeProgress(Object.assign({}, mfProgress,
+        { handled: Math.min(mfProgress.total || mfProgress.handled + 1,
+            mfProgress.handled + 1) })));
     let spent = false; /* double-tap guard without a lockout */
     return {
       label: '⬅ Back to queue', cls: 'mf-back', href,
@@ -2988,7 +3160,8 @@ function main() {
           const results = (mfPackCards.length || mfSessionResults)
             ? mfCurrentResults() : null;
           u = mfBuildReturnUrl(ret, item, results, doneChain, tapState,
-            mfRecentError(mfLoadErrors(), Date.now())) || href;
+            mfRecentError(mfLoadErrors(), Date.now()),
+            mfProgressForHop(mfProgressCounted ? 0 : 1)) || href;
         } catch (e) { /* results are a bonus; never block going back */ }
         try { sessionStorage.removeItem('mf_active_at'); } catch (e) {}
         try {
@@ -2996,6 +3169,7 @@ function main() {
           localStorage.removeItem('mf_chain');
           localStorage.removeItem('mf_done_chain');
           localStorage.removeItem('mf_results_prior');
+          localStorage.removeItem('mf_progress');
         } catch (e) {}
         if (u) location.href = u;
         else history.back();
@@ -3042,6 +3216,7 @@ function main() {
           tapSession: tapState.session.id,
           tapSessionTs: tapState.session.startedAt,
           tapResetTs: tapState.resetTs,
+          progress: mfProgressForHop(mfProgressCounted ? 0 : 1),
         });
       },
     };
@@ -3049,6 +3224,10 @@ function main() {
   /* Primary bar at a finished stop: Next puppet when chained, else
      Back to queue. Small top-left escape is always Back to queue. */
   function showNextOrBack() {
+    if (!mfProgressCounted) {
+      mfProgressCounted = true;
+      mfProgressForHop(1); /* stop finished: strip shows it handled */
+    }
     const nxt = nextStopButton();
     if (nxt) {
       hidePack();
@@ -3576,7 +3755,8 @@ function main() {
       if (packLabel) packBtn.textContent = packLabel;
     }
     primaryBtn.style.display = '';
-    document.body.style.paddingBottom = 'calc(156px + env(safe-area-inset-bottom))';
+    mfRenderProgress();
+    document.body.style.paddingBottom = 'calc(204px + env(safe-area-inset-bottom))';
     return primaryBtn;
   }
   function showPack(label, fn) {
@@ -3594,8 +3774,9 @@ function main() {
     delete packBtn.dataset.mfPrevLabel;
     packBtn.disabled = mfBarLocked;
     packBtn.style.display = '';
+    mfRenderProgress();
     document.body.classList.add('mf-packbtn-shown');
-    document.body.style.paddingBottom = 'calc(288px + env(safe-area-inset-bottom))';
+    document.body.style.paddingBottom = 'calc(336px + env(safe-area-inset-bottom))';
     return packBtn;
   }
   function hidePack() {
@@ -3603,7 +3784,7 @@ function main() {
     packFn = null; packLabel = '';
     if (packBtn) packBtn.style.display = 'none';
     document.body.classList.remove('mf-packbtn-shown');
-    document.body.style.paddingBottom = 'calc(156px + env(safe-area-inset-bottom))';
+    document.body.style.paddingBottom = 'calc(204px + env(safe-area-inset-bottom))';
   }
   /* Small top-left secondary (escape / try-open) — never a thumb button. */
   function showEscape(label, fn, href) {
@@ -3659,7 +3840,7 @@ function main() {
           + ' dpr ' + window.devicePixelRatio
           + '\nviewport meta: ' + (meta ? meta.getAttribute('content') : '(missing)');
       } catch (e) { /* diagnostics only */ }
-      const text = 'Mobile Farm v3.49.0\nbranch: ' + mfBranch
+      const text = 'Mobile Farm v' + MF_VERSION + '\nbranch: ' + mfBranch
         + '\nbranch reason: ' + mfBranchReason
         + '\npage: ' + location.pathname
         + '\nitem: ' + (itemId || '(none)')
@@ -3704,6 +3885,7 @@ function main() {
           + ', overlay ' + (mfMotionOverlayVisible ? 'up' : 'down')
           + ', grace ' + Math.max(0, mfMotionGraceUntil - Date.now()) + 'ms'
         + (mfDilemmaDiag ? '\n' + mfDilemmaDiag : '')
+        + '\nprogress: ' + mfProgressLine(mfProgress)
         + '\nbar locked: ' + (mfBarLocked ? 'yes' : 'no')
         + ' watchdog fires: ' + mfWatchdogFires
         + '\ntap stats: session ' + mfTapTotal(tapState.session)
@@ -3795,6 +3977,8 @@ function main() {
       + (mfResultsPrior
         ? '&mfResults=' + encodeURIComponent(mfEncodeResults(mfResultsPrior)) : '')
       + '&mfmain=' + encodeURIComponent(mainNation || '')
+      + (mfEncodeProgress(mfProgressForHop(0))
+        ? '&mfProg=' + encodeURIComponent(mfEncodeProgress(mfProgress)) : '')
       + '&mfkind=' + encodeURIComponent(mfkind || '');
     const add = (u) => u + (u.includes('?') ? '&' : '?') + extra;
     if (el.tagName === 'A' && el.href) el.href = add(el.href);
@@ -5015,9 +5199,19 @@ function main() {
     const origConfirm = window.confirm;
     window.confirm = () => true;
     let done = false;
+    const clickedDlgBtns = new Set();
     try {
       junkBtn.click(); /* page ajax dispatched */
-      mfLockBar(); /* lock until it visibly settles / times out */
+      /* Exempt junkBtn from the lock's disabling (v3.50.0): the
+         settle check below must never read OUR OWN lock as the
+         page confirming the junk. Before this, mfLockBar disabled
+         .deckcard-junk-button and the first poll saw
+         junkBtn.disabled, declared "Junked" and unlocked ~120ms
+         in — while the ajax was still in flight, and even if it
+         went on to fail. Pointer-events off stops a second direct
+         tap without touching disabled state. */
+      try { junkBtn.style.pointerEvents = 'none'; } catch (e) {}
+      mfLockBar('Junking…', { except: junkBtn });
       const deadline = Date.now() + 4000;
       while (Date.now() < deadline) {
         await mfSleep(120);
@@ -5028,9 +5222,15 @@ function main() {
             && b.id !== 'mf-primary' && b.id !== 'mf-pack'
             && b.offsetParent !== null
             && /^(confirm|junk|yes|ok)\b/i.test((b.textContent || b.value || '').trim()));
-        if (dlgBtn) { dlgBtn.disabled = false; dlgBtn.click(); continue; }
+        if (dlgBtn && !clickedDlgBtns.has(dlgBtn)) {
+          clickedDlgBtns.add(dlgBtn); /* one click per dialog button */
+          dlgBtn.disabled = false; dlgBtn.click(); continue;
+        }
+        /* Settled = the PAGE changed the card. junkBtn.disabled is
+           deliberately NOT a signal: our lock disables page
+           controls, so it proves nothing about the junk (v3.50.0). */
         if (!document.contains(card.container)
-          || !document.contains(junkBtn) || junkBtn.disabled
+          || !document.contains(junkBtn)
           || (card.container.className || '') !== before.cls
           || (card.container.textContent || '').length !== before.text) {
           done = true; break;
@@ -5045,6 +5245,7 @@ function main() {
       mfMarkCard(card, cards, titleEl, 'junked', 'Junked ');
       return true;
     }
+    try { junkBtn.style.pointerEvents = ''; } catch (e) {}
     statusEl.textContent = 'Junk showed no change for ' + card.info.name +
       ' — it may not have junked. Nothing auto-retried; tap Junk again or Keep.';
     mfSetBusy(cards, false);
@@ -5565,6 +5766,7 @@ function main() {
       note.textContent = 'No password saved yet. Tap ⚙ Settings (top-right), enter your shared puppet password — it lives only on this phone — enter the same password in the sheet too, for its API queue — then come back.';
       wrap.appendChild(note);
       document.body.appendChild(wrap);
+      mfRenderProgress();
       if (window.mfMotionOverlaySync) window.mfMotionOverlaySync();
       showPrimary('⚙ Settings', 'mf-go', showSettings);
       showBackEscape();
@@ -5638,6 +5840,7 @@ function main() {
     form.appendChild(submit);
     wrap.appendChild(form);
     document.body.appendChild(wrap);
+    mfRenderProgress();
     /* Hide the motion overlay under the login screen right away;
        it returns after login if shake is still unarmed. */
     if (window.mfMotionOverlaySync) window.mfMotionOverlaySync();
@@ -5872,6 +6075,17 @@ function main() {
         background:#24365e;color:#f2e9d0}
       #mf-pack{bottom:calc(144px + env(safe-area-inset-bottom))!important;
         background:#c9a227;color:#1a1405}
+      #mf-progress{position:fixed!important;z-index:99998!important;
+        left:calc(12px + env(safe-area-inset-left))!important;
+        right:calc(12px + env(safe-area-inset-right))!important;
+        bottom:calc(138px + env(safe-area-inset-bottom))!important;
+        background:rgba(14,22,38,.95);border:1px solid #c9a227;border-radius:10px;
+        padding:6px 10px 8px;pointer-events:none;box-sizing:border-box;
+        font-family:-apple-system,system-ui,sans-serif;color:#f2e9d0}
+      body.mf-packbtn-shown #mf-progress{bottom:calc(270px + env(safe-area-inset-bottom))!important}
+      #mf-progress-text{font-size:14px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+      #mf-progress-bar{height:8px;background:#24365e;border-radius:4px;overflow:hidden;margin-top:5px}
+      #mf-progress-fill{display:block;height:100%;background:#c9a227;width:0%}
       .mf-inlinesell-tag{display:block;font-size:14px;font-weight:700;opacity:.85;margin-top:2px}
       #mf-primary::after,#mf-pack::after{content:"tap or swipe/scroll anywhere";display:block;margin-top:4px;
         font-size:15px;font-weight:600;opacity:.75}
@@ -5897,7 +6111,7 @@ function main() {
         right:calc(10px + env(safe-area-inset-right));width:52px;height:52px;font-size:24px;
         border:1px solid #c9a227;border-radius:12px;background:#24365e;color:#f2e9d0}
       #mf-login{position:fixed;inset:0;z-index:99998;background:rgba(14,22,38,.98);color:#f2e9d0;
-        display:flex;flex-direction:column;justify-content:center;padding:24px 24px calc(156px + env(safe-area-inset-bottom));
+        display:flex;flex-direction:column;justify-content:center;padding:24px 24px calc(204px + env(safe-area-inset-bottom));
         font-family:-apple-system,system-ui,sans-serif}
       .mf-login-title{font-family:Georgia,'Times New Roman',serif;font-size:28px;font-weight:700;margin-bottom:20px;text-align:center}
       .mf-auto{display:block;text-align:center;margin:12px;color:#b3a888}
@@ -5909,10 +6123,10 @@ function main() {
       .mf-escape{position:fixed;top:calc(10px + env(safe-area-inset-top));left:calc(10px + env(safe-area-inset-left));z-index:99999;
         background:#24365e;color:#f2e9d0;border:1px solid #c9a227;border-radius:10px;padding:14px 16px;font-size:16px}
       /* compact dilemma: giant touch options, fluff hidden (CompactorRand, touch-sized) */
-      body.mf-compact > *:not(#dilemma):not(#main):not(.mf-escape):not(#mf-primary):not(#mf-pack):not(.mf-gear){display:none!important}
+      body.mf-compact > *:not(#dilemma):not(#main):not(.mf-escape):not(#mf-primary):not(#mf-pack):not(.mf-gear):not(#mf-progress){display:none!important}
       body.mf-compact .dilemmapaper,body.mf-compact .smalltext{display:none!important}
       body.mf-compact ol{list-style:none;padding:0;margin:0}
-      body.mf-compact{padding-bottom:calc(156px + env(safe-area-inset-bottom))} body.mf-compact button.mf-option{display:block;width:100%;min-height:76px;font-size:20px;
+      body.mf-compact{padding-bottom:calc(204px + env(safe-area-inset-bottom))} body.mf-compact button.mf-option{display:block;width:100%;min-height:76px;font-size:20px;
         margin:12px 0;border-radius:16px;white-space:normal;text-align:left;padding:18px}
       body.mf-compact button.mf-chosen{outline:4px solid #c9a227;font-weight:700}
       body.mf-compact button.mf-dismiss{opacity:.55;min-height:56px;width:100%;margin-top:24px;border-radius:12px}
@@ -5943,8 +6157,8 @@ function main() {
       /* pack processing: power-pack stage, chrome minimized */
       body.mf-packmode #banner,body.mf-packmode #header,body.mf-packmode header,
       body.mf-packmode nav,body.mf-packmode .banner{display:none!important}
-      body.mf-packmode{padding-bottom:calc(156px + env(safe-area-inset-bottom));background:#0e1626}
-      body.mf-packbtn-shown{padding-bottom:calc(288px + env(safe-area-inset-bottom))}
+      body.mf-packmode{padding-bottom:calc(204px + env(safe-area-inset-bottom));background:#0e1626}
+      body.mf-packbtn-shown{padding-bottom:calc(336px + env(safe-area-inset-bottom))}
       .mf-original-hidden{display:none!important}
       #mf-pack-panel{position:sticky;top:calc(6px + env(safe-area-inset-top));z-index:99990;
         margin:calc(52px + env(safe-area-inset-top)) 8px 8px;overflow:hidden;

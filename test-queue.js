@@ -49,7 +49,7 @@ assert(!pu.includes('open_loot_box'), 'pack URL has no open_loot_box');
 assert(!pu.includes('template-overall'), 'pack URL has no template-overall');
 assert(pu.includes('mfkind=pack'), 'pack URL carries mfkind=pack');
 assert(pu.includes('mobilefarm=1') && pu.includes('mfitem=' + apiItems[2].id));
-assert(pu.includes('script=MobileFarm_3_49_0__by_main_nation__usedBy_main_nation__contact_github.com%2Fnswa9002%2Fns-mobile-farm'));
+assert(pu.includes('script=MobileFarm_3_51_0__by_main_nation__usedBy_main_nation__contact_github.com%2Fnswa9002%2Fns-mobile-farm'));
 
 /* links-only queue: issues page then deck page per puppet, grouped by nation */
 const items = H.buildQueueItems(puppets);
@@ -65,7 +65,7 @@ assert.deepStrictEqual(H.buildQueueItems([]), []);
 const u = H.itemUrl(items[0], 'main_nation', 'https://example.com/farm/');
 assert(u.startsWith('https://www.nationstates.net/nation=puppet_one/page=dilemmas/template-overall=none/?'));
 assert(u.includes('mobilefarm=1') && u.includes('mfitem=' + items[0].id));
-assert(u.includes('script=MobileFarm_3_49_0__by_main_nation__usedBy_main_nation__contact_github.com%2Fnswa9002%2Fns-mobile-farm'));
+assert(u.includes('script=MobileFarm_3_51_0__by_main_nation__usedBy_main_nation__contact_github.com%2Fnswa9002%2Fns-mobile-farm'));
 assert(/userclick=\d+/.test(u));
 const du = H.itemUrl(items[1], 'main_nation', 'https://example.com/farm/');
 assert(du.startsWith('https://www.nationstates.net/page=deck/nation=puppet_one/?'));
@@ -372,7 +372,7 @@ for (const frag of ['initPackProcessing', 'mfFaceDownControl', 'mf-pack-panel',
   'mfAssembleSellFields', 'Junk', 'Sell @ ']) {
   assert(user.includes(frag), 'pack processing wiring: ' + frag);
 }
-assert(user.includes('@version      3.49.0'), 'userscript version bumped');
+assert(user.includes('@version      3.51.0'), 'userscript version bumped');
 
 /* bid badge labeling: NO automatic auction fetches (10/min rule).
    .deckcard-card-buyers is the pack-reveal badge community scripts read. */
@@ -472,7 +472,7 @@ console.log('test-queue.js: bid-badge assertions passed');
 console.log('test-queue.js: pack-processing assertions passed');
 
 /* ---- inline pack opening: toggle + literal real-button click ---- */
-assert(user.includes('@version      3.49.0'), 'userscript version bumped');
+assert(user.includes('@version      3.51.0'), 'userscript version bumped');
 /* no fetch-based opening left: no constructed open URL, no form copying,
    no retry ladder */
 for (const gone of ['mfInlineOpenUrl', 'mfPlainDeckUrl', 'mfExtractOpenPackAction',
@@ -783,8 +783,8 @@ console.log('test-queue.js: inline-confirm/removal assertions passed');
 /* ---- full-width bottom bar + no-bid Junk ---- */
 for (const frag of ['mfJunkCard', "querySelector('.deckcard-junk-button')",
   'window.confirm = () => true', 'mf-junking', 'Junked',
-  'calc(156px + env(safe-area-inset-bottom))',
-  'calc(288px + env(safe-area-inset-bottom))',
+  'calc(204px + env(safe-area-inset-bottom))',
+  'calc(336px + env(safe-area-inset-bottom))',
   'body.mf-packbtn-shown', 'height:120px',
   /* Answer and Open pack share ONE geometry rule, so every big-button
      state (Answer/Open pack/Sell/Gift/Back) is the same size */
@@ -1451,7 +1451,7 @@ console.log('test-queue.js: compact settings assertions passed');
   assert.strictEqual(nq.get('mfDoneChain'), 'i1');
   assert.deepStrictEqual(U7.mfDecodeResults(nq.get('mfResults')),
     { sold: 1, gifted: 2, kept: 0, junked: 0, placed: 0, skipped: 0, soldTotal: 0.5 });
-  assert(nq.get('script').includes('MobileFarm_3_49_0__by_main_nation'));
+  assert(nq.get('script').includes('MobileFarm_3_51_0__by_main_nation'));
   /* pack chain stop = plain deck (bare only ultra), login is its own tap there */
   const packUrl = U7.mfBuildChainItemUrl(dec[1],
     { main: 'main_nation', returnUrl: 'https://example.com/farm/' });
@@ -1591,8 +1591,8 @@ console.log('test-queue.js: compact settings assertions passed');
 /* ---- tap stats session + overall (v3.20.0) ---- */
 {
   const U10 = require(path.join(__dirname, 'ns-mobile-farm.user.js'));
-  assert(user.includes('@version      3.49.0'), 'userscript version bumped');
-  assert(html.includes('sheet v3.49.0'), 'sheet version bumped');
+  assert(user.includes('@version      3.51.0'), 'userscript version bumped');
+  assert(html.includes('sheet v3.51.0'), 'sheet version bumped');
   assert.deepStrictEqual(H.MF_TAP_ACTIONS, U10.MF_TAP_ACTIONS);
   assert.deepStrictEqual(H.MF_TAP_ACTIONS,
     ['login','answer','openPack','sellFetch','sellConfirm','gift',
@@ -1764,8 +1764,13 @@ console.log('test-queue.js: compact settings assertions passed');
     'captcha lock unchanged');
   const junkFn = user.slice(user.indexOf('async function mfPageJunkCard('),
     user.indexOf('/* Sell tap = preparation only'));
-  assert(junkFn.indexOf('junkBtn.click()') < junkFn.indexOf('mfLockBar()'),
-    'page junk locks after ajax dispatch');
+  assert(junkFn.indexOf('junkBtn.click()')
+      < junkFn.indexOf("mfLockBar('Junking…', { except: junkBtn })"),
+    'page junk locks after ajax dispatch, junk button exempt');
+  assert(!junkFn.includes('|| junkBtn.disabled'),
+    'page junk settle check never reads our own lock as success');
+  assert(junkFn.includes('clickedDlgBtns'),
+    'page junk dialog button clicked at most once');
   assert(junkFn.includes('mfUnlockBar(); /* ajax settled'),
     'page junk unlocks when settled');
   console.log('test-queue.js: request-only lockout assertions passed');
@@ -1809,11 +1814,11 @@ console.log('test-queue.js: compact settings assertions passed');
 /* ---- dark mode + minimal pack view (v3.26.0) ---- */
 {
   for (const frag of ['--bg:#0e1626','--card:#16233c','--ink:#f2e9d0','--gold-soft:#c9a227',
-    'color-scheme:dark',"font-family:Georgia,'Times New Roman',serif",'sheet v3.49.0'])
+    'color-scheme:dark',"font-family:Georgia,'Times New Roman',serif",'sheet v3.51.0'])
     assert(html.includes(frag), 'sheet dark theme: ' + frag);
   for (const frag of ['background:#24365e;color:#f2e9d0','border:2px solid #c9a227!important',
     "font-family:Georgia,'Times New Roman',serif",'height:120px!important',
-    'body.mf-packmode{padding-bottom:calc(156px + env(safe-area-inset-bottom));background:#0e1626}'])
+    'body.mf-packmode{padding-bottom:calc(204px + env(safe-area-inset-bottom));background:#0e1626}'])
     assert(user.includes(frag), 'userscript dark theme: ' + frag);
   for (const light of ['#f1e8d2','#fffaf0','#f7efdb'])
     assert(!user.includes(light) && !html.includes(light), 'no light surfaces: ' + light);
@@ -1885,14 +1890,16 @@ console.log('test-queue.js: compact settings assertions passed');
   assert(!ret2.includes('mfBank='), 'stale mfBank stripped from return');
   assert.strictEqual((ret2.match(/mfTaps=/g) || []).length, 1,
     'exactly one mfTaps on return');
-  assert(user.includes('@version      3.49.0'), 'userscript version bumped');
-  assert(html.includes('sheet v3.49.0'), 'sheet version bumped');
+  assert(user.includes('@version      3.51.0'), 'userscript version bumped');
+  assert(html.includes('sheet v3.51.0'), 'sheet version bumped');
   console.log('test-queue.js: bank removal + robustness assertions passed');
 }
 
-/* ---- v3.26.0: v3.25 progress/no-zoom reverted, bar fixed ---- */
+/* ---- v3.26.0: v3.25 no-zoom reverted, bar fixed ----
+   (mfProg progress returned v3.51.0 at Jeremy's request, as a strip
+   above the bar; the bar itself still never moves/scales.) */
 {
-  for (const frag of ['mfProg', 'maximum-scale', 'user-scalable=no',
+  for (const frag of ['maximum-scale', 'user-scalable=no',
     'mfLastTouchEnd', 'touch-action:manipulation', 'overflow-anchor:none'])
     assert(!user.includes(frag) && !html.includes(frag),
       'v3.25 change reverted: ' + frag);
@@ -2043,8 +2050,8 @@ console.log('test-queue.js: compact settings assertions passed');
     assert(!user.includes(frag) && !html.includes(frag), 'sweep removed: ' + frag);
   assert(!html.includes('id="sweep"'), 'sheet sweep toggle removed');
   assert(user.includes("fireTrigger('shake')"), 'shake trigger remains');
-  assert(user.includes('@version      3.49.0'), 'userscript version bumped');
-  assert(html.includes('sheet v3.49.0'), 'sheet version bumped');
+  assert(user.includes('@version      3.51.0'), 'userscript version bumped');
+  assert(html.includes('sheet v3.51.0'), 'sheet version bumped');
   console.log('test-queue.js: sweep-removed assertions passed');
 }
 
@@ -2121,8 +2128,8 @@ console.log('test-queue.js: compact settings assertions passed');
 
   assert(!html.includes('installSheetSweep'), 'sheet sweep installer removed');
   assert(html.includes("fireSheetSweep('shake','motion')"), 'sheet shake remains');
-  assert(html.includes('sheet v3.49.0'), 'sheet version bumped');
-  assert(user.includes('@version      3.49.0'), 'userscript version bumped');
+  assert(html.includes('sheet v3.51.0'), 'sheet version bumped');
+  assert(user.includes('@version      3.51.0'), 'userscript version bumped');
   console.log('test-queue.js: sheet sweep-removed assertions passed');
 }
 
@@ -2276,8 +2283,8 @@ console.log('test-queue.js: compact settings assertions passed');
     'mf-set-voice','enableVoice','id="voice"'])
     assert(!user.includes(frag) && !html.includes(frag),
       'voice/sound trigger removed: ' + frag);
-  assert(user.includes('@version      3.49.0'), 'userscript version bumped');
-  assert(html.includes('sheet v3.49.0'), 'sheet version bumped');
+  assert(user.includes('@version      3.51.0'), 'userscript version bumped');
+  assert(html.includes('sheet v3.51.0'), 'sheet version bumped');
   console.log('test-queue.js: any-input-removed assertions passed');
 }
 
@@ -2303,8 +2310,8 @@ console.log('test-queue.js: compact settings assertions passed');
   /* every trigger path checks the gate */
   const gateChecks = (html.match(/triggerGate\(\)\.allowed/g) || []).length;
   assert(gateChecks >= 2, 'gear: gate checked on all paths (' + gateChecks + ')');
-  assert(html.includes('sheet v3.49.0'), 'sheet version bumped');
-  assert(user.includes('@version      3.49.0'), 'userscript version bumped');
+  assert(html.includes('sheet v3.51.0'), 'sheet version bumped');
+  assert(user.includes('@version      3.51.0'), 'userscript version bumped');
   console.log('test-queue.js: floating gear assertions passed');
 }
 
@@ -2325,8 +2332,8 @@ console.log('test-queue.js: compact settings assertions passed');
   for(const frag of ['motion: tap overlay to enable','mfEnableShake(false)','mfEnableShake(true)'])
     {assert(html.includes(frag),'sheet motion wiring: '+frag);
      assert(user.includes(frag),'userscript motion wiring: '+frag);}
-  assert(html.includes('sheet v3.49.0'),'sheet version bumped');
-  assert(user.includes('@version      3.49.0'),'userscript version bumped');
+  assert(html.includes('sheet v3.51.0'),'sheet version bumped');
+  assert(user.includes('@version      3.51.0'),'userscript version bumped');
   console.log('test-queue.js: motion auto-arm assertions passed');
 }
 
@@ -2395,9 +2402,9 @@ console.log('test-queue.js: compact settings assertions passed');
 
 /* ---- v3.47.0 rules-audit fixes ---- */
 {
-  assert.strictEqual(U.MF_VERSION, '3.49.0', 'version constant');
+  assert.strictEqual(U.MF_VERSION, '3.51.0', 'version constant');
   assert.strictEqual(U.mfScriptId('9005'),
-    'MobileFarm_3_49_0__by_9005__usedBy_9005__contact_github.com/nswa9002/ns-mobile-farm',
+    'MobileFarm_3_51_0__by_9005__usedBy_9005__contact_github.com/nswa9002/ns-mobile-farm',
     'ID has version + contact + user');
   assert.strictEqual(U.mfActionClass('▶ Answer (highlighted)'), 'answer');
   for (const l of ['Open pack','Sell X @ 1.00','✓ Confirm sell @ 1.00',
@@ -2431,7 +2438,7 @@ console.log('test-queue.js: compact settings assertions passed');
   for (const frag of ['mfDisablePageRestricted', 'mfRestorePageRestricted',
       'mfStampIdentified(form.action, main)', 'tap-big-button-or-shake-only'])
     assert(user.includes(frag), 'audit fix wiring: ' + frag);
-  assert(html.includes('MobileFarm_3_49_0__by_'), 'sheet ID version+contact');
+  assert(html.includes('MobileFarm_3_51_0__by_'), 'sheet ID version+contact');
   console.log('test-queue.js: v3.47.0 rules-audit assertions passed');
 }
 
@@ -2531,8 +2538,8 @@ console.log('test-queue.js: compact settings assertions passed');
   for (const frag of ['id="scriptError"', 'mf_last_script_error',
       'showScriptError', "q.get('mfErr')"])
     assert(html.includes(frag), 'sheet error wiring: ' + frag);
-  assert(user.includes('@version      3.49.0'), 'userscript version bumped');
-  assert(html.includes('sheet v3.49.0'), 'sheet version bumped');
+  assert(user.includes('@version      3.51.0'), 'userscript version bumped');
+  assert(html.includes('sheet v3.51.0'), 'sheet version bumped');
   console.log('test-queue.js: v3.47.0 error visibility assertions passed');
 }
 
@@ -2634,8 +2641,8 @@ console.log('test-queue.js: compact settings assertions passed');
       "mfSetBranchReason('deck: no open-pack control"])
     assert(user.includes(frag), 'branch wiring: ' + frag);
   assert(!/mfBranchReason \+=/.test(user), 'no unsynced branch appends');
-  assert(user.includes('@version      3.49.0'), 'userscript version bumped');
-  assert(html.includes('sheet v3.49.0'), 'sheet version bumped');
+  assert(user.includes('@version      3.51.0'), 'userscript version bumped');
+  assert(html.includes('sheet v3.51.0'), 'sheet version bumped');
   console.log('test-queue.js: v3.47.0 load-failed assertions passed');
 }
 
@@ -3456,7 +3463,7 @@ console.log('test-queue.js: compact settings assertions passed');
   console.log('test-queue.js: card motion login/ask/bid assertions passed');
 }
 
-/* ---- invalid choice fix (v3.49.0): submitter never disabled ---- */
+/* ---- invalid choice fix (v3.50.0): submitter never disabled ---- */
 {
   /* Fixture: one enact form, hidden dilemma id + three option
      buttons carrying the choice as name=value (submitter only). */
@@ -3516,4 +3523,72 @@ console.log('test-queue.js: compact settings assertions passed');
     'lock passes except through');
   assert(user.includes('mfDilemmaDiag'), 'dilemma diagnostics wired');
   console.log('test-queue.js: invalid-choice assertions passed');
+}
+
+
+/* ---- live progress + ETA (v3.51.0) ---- */
+{
+  for (const [name, M] of [['sheet', H], ['userscript', U]]) {
+    /* Live tick: visible + recent activity counts; hidden, away
+       gaps, and idle-past-window add nothing. */
+    let p = M.mfNormalizeProgress({ qid: 7, handled: 2, total: 10,
+      liveMs: 60000, lastTickAt: 100000, lastActivityAt: 100000 });
+    p = M.mfLiveAdvance(p, 101000, true);
+    assert.strictEqual(p.liveMs, 61000, name + ': visible second counts');
+    p = M.mfLiveAdvance(p, 101000 + 10 * 60 * 1000, true);
+    assert.strictEqual(p.liveMs, 61000, name + ': away gap excluded');
+    p.lastActivityAt = p.lastTickAt;
+    p = M.mfLiveAdvance(p, p.lastTickAt + 1000, false);
+    assert.strictEqual(p.liveMs, 61000, name + ': hidden excluded');
+    assert.strictEqual(p.lastTickAt, 0, name + ': hidden clears anchor');
+    /* Idle visible: activity 10 min ago, ticking each second adds 0
+       once past the idle window. */
+    let idle = M.mfNormalizeProgress({ qid: 7, handled: 1, total: 4,
+      liveMs: 0, lastTickAt: 1000000, lastActivityAt: 1000000 });
+    for (let t = 1001000; t <= 1000000 + 10 * 60 * 1000; t += 1000)
+      idle = M.mfLiveAdvance(idle, t, true);
+    assert(idle.liveMs <= M.MF_LIVE_IDLE_MS + 1000,
+      name + ': idle visible capped at activity window, got ' + idle.liveMs);
+    assert(idle.liveMs >= M.MF_LIVE_IDLE_MS - 1000,
+      name + ': active window counted');
+    /* ETA from live time per handled stop, not total elapsed. */
+    assert.strictEqual(M.mfProgressEtaMs({ handled: 2, total: 10,
+      liveMs: 60000 }), 240000, name + ': ETA live/handles x left');
+    assert.strictEqual(M.mfProgressEtaMs({ handled: 0, total: 10,
+      liveMs: 60000 }), null, name + ': no handled yet, no ETA');
+    assert.strictEqual(M.mfProgressEtaMs({ handled: 10, total: 10,
+      liveMs: 60000 }), 0, name + ': finished ETA zero');
+    /* Encode/decode round-trip + merge keeps max live/handled. */
+    const snap = { qid: 123, handled: 3, total: 12, liveMs: 90000,
+      issuesLeft: 5, packsLeft: 4, loading: true,
+      lastTickAt: 5000, lastActivityAt: 4000 };
+    assert.deepStrictEqual(M.mfDecodeProgress(M.mfEncodeProgress(snap)),
+      M.mfNormalizeProgress(snap), name + ': mfProg round-trip');
+    const merged = M.mfMergeProgress(snap,
+      Object.assign({}, snap, { handled: 4, liveMs: 80000 }));
+    assert.strictEqual(merged.handled, 4, name + ': merge handled max');
+    assert.strictEqual(merged.liveMs, 90000, name + ': merge live max');
+    assert(M.mfProgressLine(snap).includes('3/12 handled · 25%'),
+      name + ': progress line counts');
+    assert(M.mfProgressLine(snap).includes('live 1m 30s'),
+      name + ': progress line live time');
+    assert(M.mfProgressLine(snap).includes('est. remaining 4m 30s + loading'),
+      name + ': progress line ETA');
+  }
+  /* Wiring: strip on sheet + userscript button renders, mfProg hops. */
+  assert(html.includes('id="mfProgress"'), 'sheet progress strip');
+  assert(html.includes('renderProgressStrip();'), 'sheet renders strip');
+  assert(!html.includes("'<div>Elapsed:"), 'sheet total elapsed gone');
+  assert(html.includes('Live time:'), 'sheet live time label');
+  assert(html.includes('mfProg='), 'sheet sends mfProg');
+  assert(html.includes("q.get('mfProg')"), 'sheet merges mfProg return');
+  assert(user.includes("el.id = 'mf-progress'"), 'userscript progress strip');
+  assert(user.includes('mfRenderProgress();'), 'userscript renders strip');
+  assert(user.includes('#mf-progress{position:fixed'), 'strip fixed above button');
+  assert(user.includes('bottom:calc(138px'), 'strip clears 120px button');
+  assert(user.includes("params.get('mfProg')"), 'userscript reads mfProg');
+  assert(user.includes('mfProg='), 'userscript carries mfProg');
+  assert(user.includes('progress: mfProgressForHop(mfProgressCounted ? 0 : 1)'),
+    'chain hop increments handled');
+  console.log('test-queue.js: live progress/ETA assertions passed');
 }
