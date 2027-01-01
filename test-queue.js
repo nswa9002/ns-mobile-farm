@@ -3134,14 +3134,47 @@ console.log('test-queue.js: compact settings assertions passed');
   assert.strictEqual(CMD.cmdParseMarketValue(
     [{ text: '7.25', fromMvElement: false }]), null,
     'bare price without MV label ignored');
+  /* The card page's own MV row, exactly as Jeremy reported it. */
+  assert.strictEqual(CMD.cmdParseMarketValue(
+    [{ text: 'Market Value (estimated)\t0.20', fromMvElement: false }]),
+    0.20, 'Market Value (estimated) row parses');
+  assert.strictEqual(CMD.cmdParseMarketValue(
+    [{ text: 'Market Value (estimated)0.20', fromMvElement: false }]),
+    0.20, 'row with no space before value parses');
+  const mvInfo = CMD.cmdParseMarketValueDetailed([
+    { text: 'Market Value (estimated) 0.20', fromMvElement: false,
+      source: 'Market Value (estimated) row' },
+    { text: '9.99', fromMvElement: true, source: 'MV element' }]);
+  assert.strictEqual(mvInfo.value, 0.20, 'estimated row beats MV element');
+  assert.strictEqual(mvInfo.source, 'Market Value (estimated) row');
   assert.strictEqual(CMD.cmdIsEmptyDefault(''), true);
   assert.strictEqual(CMD.cmdIsEmptyDefault('0.00'), true);
   assert.strictEqual(CMD.cmdIsEmptyDefault('5.00'), false);
-  const plan = CMD.cmdFillPlan(best, '', '9.99');
-  assert.strictEqual(plan.ask, 12.34, 'ask gets highest bid');
-  assert.strictEqual(plan.bid, null, 'non-empty bid box untouched');
-  assert.strictEqual(CMD.cmdFillPlan(best, '1.00', '').bid, 15.00,
-    'bid gets lowest ask');
+  /* Page-prefilled defaults are overwritten once on load (v1.0.0
+     left them, so nothing filled); user edits are never overwritten. */
+  const plan = CMD.cmdFillPlan(best, '0.20', '9.99');
+  assert.strictEqual(plan.ask, 12.34,
+    'ask overwrites page default with highest bid');
+  assert.strictEqual(plan.bid, 15.00,
+    'bid overwrites page default with lowest ask');
+  assert.strictEqual(plan.askReason, null);
+  const editing = CMD.cmdFillPlan(best,
+    { found: true, value: '1.00', userEdited: true }, '');
+  assert.strictEqual(editing.ask, null, 'user-edited ask untouched');
+  assert.strictEqual(editing.askReason, 'user already editing');
+  const missing = CMD.cmdFillPlan(best, null, null);
+  assert.strictEqual(missing.ask, null);
+  assert.strictEqual(missing.askReason, 'box not found');
+  const noOffers = CMD.cmdFillPlan(
+    { highestBid: null, lowestAsk: null }, '', '');
+  assert.strictEqual(noOffers.askReason, 'no bids on page');
+  assert.strictEqual(noOffers.bidReason, 'no asks on page');
+  assert(CMD.cmdBoxDiag('ask', 'auction_ask', '0.20', 12.34, null)
+    .includes('auction_ask "0.20"→12.34'), 'box diag shows overwrite');
+  assert(CMD.cmdBoxDiag('bid', 'auction_bid', null, null, 'box not found')
+    .includes('auction_bid not found'));
+  assert(CMD.cmdBoxDiag('ask', 'auction_ask', '', null, 'no bids on page')
+    .includes('not filled: no bids on page'));
   assert.strictEqual(CMD.cmdIsBelowMv('9.99', 10.50), true);
   assert.strictEqual(CMD.cmdIsBelowMv('10.50', 10.50), false, 'equal not red');
   assert.strictEqual(CMD.cmdIsBelowMv('11.00', 10.50), false);
@@ -3153,7 +3186,9 @@ console.log('test-queue.js: compact settings assertions passed');
       '@exclude      https://www.nationstates.net/page=deck/card=6271913/season=4*',
       '@exclude      https://www.nationstates.net/*/page=deck/card=6271913/season=4*',
       'cardauctionunmatchedrow-bid', 'deckcard-card-mv',
-      'auction_ask', 'auction_bid', '@version      1.0.0'])
+      'auction_ask', 'auction_bid', 'Submit offer to sell',
+      'Submit Bid to Buy', 'Market Value (estimated) row',
+      'page default overwritten again', '@version      1.1.0'])
     assert(src.includes(frag), 'market-default wiring: ' + frag);
   assert(!/\.click\(\)|submit\(\)|fetch\(/.test(src),
     'never submits or fetches');

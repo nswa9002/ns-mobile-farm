@@ -625,7 +625,7 @@ errors, and the bar/status always shows the error plus the next step
 passwords) for reporting a repeat failure.
 
 
-## Card market default v1.0.0 — opposite-best box defaults
+## Card market default v1.1.0 — opposite-best box defaults
 
 `card-market-default.user.js` is a small standalone userscript for
 every card page **except** the transfer card 6271913 season 4
@@ -634,13 +634,17 @@ every card page **except** the transfer card 6271913 season 4
 Userscripts app.
 
 On a card page it reads the page's own market table (unmatched
-bid/ask rows) and market value, then defaults the boxes to the
-opposite best: the **ask box gets the highest current bid** and
-the **bid box gets the lowest current ask**. Only empty/default
-boxes are filled — a value already there, or anything you type,
-is never overwritten. A box whose value is **below market
-value is highlighted red** (border + background), updating live
-as you edit; at or above MV the highlight clears. A small status
-chip at the bottom shows the MV, high bid, low ask, and what was
-filled, so a missed read is reportable. It never submits
-anything and makes no API calls.
+bid/ask rows) and market value from the **"Market Value
+(estimated)"** row, then defaults the boxes to the opposite
+best: the **ask box gets the highest current bid** and the
+**bid box gets the lowest current ask**. The page's own initial
+box values are overwritten once on load (v1.0.0 left pre-filled
+boxes alone, so nothing filled, and its MV parser missed the
+"(estimated)" row); anything you type after that is never
+overwritten. A box whose value is **below market value is
+highlighted red** (border + background), updating live as you
+edit; at or above MV the highlight clears. A small status chip
+at the bottom shows the MV and its source, high bid, low ask,
+each box's name and page value, and what filled or why not, so
+a missed read is reportable. It never submits anything and
+makes no API calls.
