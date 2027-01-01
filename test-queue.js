@@ -2689,7 +2689,7 @@ console.log('test-queue.js: compact settings assertions passed');
   assert.strictEqual(CA.caResponseState('<p>x</p>', 500, 'ask'), 'error');
   /* identification stamped at tap */
   const stamped = CA.caStampIdentified(target, 1234567890);
-  assert(stamped.includes('script=CardAskBid_1_11_0__card_6271913_s4'));
+  assert(stamped.includes('script=CardAskBid_1_12_0__by_unknown__usedBy_unknown__card_6271913_s4'));
   assert(stamped.includes('userclick=1234567890'));
   console.log('test-queue.js: card ask/bid + farm exclusion assertions passed');
   /* exact page labels Jeremy read: ask "Submit offer to sell",
@@ -2733,7 +2733,7 @@ console.log('test-queue.js: compact settings assertions passed');
   /* UI wiring present in source */
   assert(cardSrc.includes('button.click()'), 'clicks page own button literally');
   assert(cardSrc.includes('ca_pending_6271913_s4'), 'pending persisted across reload');
-  assert(cardSrc.includes('@version      1.11.0'), 'card script version bumped');
+  assert(cardSrc.includes('@version      1.12.0'), 'card script version bumped');
   console.log('test-queue.js: card exact-label wiring assertions passed');
 
 }
@@ -2778,7 +2778,7 @@ console.log('test-queue.js: compact settings assertions passed');
   assert(src.includes("primaryAction('shake')"), 'shake submits');
   assert(src.includes('ca-motion-overlay'), 'motion overlay');
   assert(src.includes('id="ca-shakesens"') || src.includes('ca-shakesens'), 'sens setting');
-  assert(src.includes('@version      1.11.0'), 'version bumped');
+  assert(src.includes('@version      1.12.0'), 'version bumped');
   console.log('test-queue.js: card shake + hard-lock assertions passed');
 }
 
@@ -2905,7 +2905,7 @@ console.log('test-queue.js: compact settings assertions passed');
       "panel.querySelector('#ca-price').value",
       "panel.querySelector('#ca-puppets').value",
       "panel.querySelector('#ca-shakesens').value",
-      '@version      1.11.0'])
+      '@version      1.12.0'])
     assert(src.includes(frag), 'per-mode settings wiring: ' + frag);
   assert(!src.includes('Price (ask/bid modes)'), 'no mode suffix needed');
   console.log('test-queue.js: card per-mode settings assertions passed');
@@ -2998,7 +2998,7 @@ console.log('test-queue.js: compact settings assertions passed');
   for (const frag of ["fetchOwners('before')", "fetchOwners('after')",
       'already has ', '(owners endpoint)', 'now has ',
       'owners endpoint missing/zero', 'owners recount missing/zero',
-      '@version      1.11.0'])
+      '@version      1.12.0'])
     assert(src.includes(frag), 'v1.7 wiring: ' + frag);
   assert(!src.includes('copy sources differ'),
     'deck no longer overrides owners puppet counts');
@@ -3026,7 +3026,7 @@ console.log('test-queue.js: compact settings assertions passed');
   for (const frag of ['ca-progress-totals', 'caTransferTotalsLine(transfer.totals',
       'bank source: NationStates API q=cards+info per puppet',
       'reading the <BANK> value', 'setTotals({ bidsQueued: queued',
-      '@version      1.11.0'])
+      '@version      1.12.0'])
     assert(src.includes(frag), 'v1.8 wiring: ' + frag);
   console.log('test-queue.js: card running-totals assertions passed');
 }
@@ -3065,7 +3065,7 @@ console.log('test-queue.js: compact settings assertions passed');
   const entry = CA.caErrorEntry('bank read x', new Error('net'),
     { path: '/page=deck', mode: 'transfer', phase: 'api' });
   assert.strictEqual(entry.context, 'bank read x');
-  assert.strictEqual(entry.version, '1.11.0');
+  assert.strictEqual(entry.version, '1.12.0');
   assert.strictEqual(CA.caAppendErrorLog([1,2], 3, 2).join(','), '2,3');
   assert(CA.caRetryAdvice('owners read', false).includes('safe to tap Resume'));
   assert(CA.caRetryAdvice('gift execute', true).includes('may have landed'));
@@ -3079,7 +3079,7 @@ console.log('test-queue.js: compact settings assertions passed');
   assert.strictEqual(CA.caNormalizeTransferState('junk'), null);
   const diag = CA.caDiagnosticsText({ path: '/p', mode: 'transfer',
     phase: 'api-error', errors: [entry], transferLog: ['gifted 1'] });
-  assert(diag.includes('version: 1.11.0') && diag.includes('bank read x'));
+  assert(diag.includes('version: 1.12.0') && diag.includes('bank read x'));
   assert(!diag.toLowerCase().includes('password'), 'no credentials in diag');
   for (const frag of ["window.addEventListener('error'",
       "window.addEventListener('unhandledrejection'",
@@ -3088,7 +3088,7 @@ console.log('test-queue.js: compact settings assertions passed');
       'Copy diagnostics', 'caNormalizeTransferState(readStored',
       'continuing with next puppet', 'may have landed; not auto-retried',
       'owners read failed', 'state preserved',
-      "runTransferApi().catch", '@version      1.11.0'])
+      "runTransferApi().catch", '@version      1.12.0'])
     assert(src.includes(frag), 'v1.10 wiring: ' + frag);
   console.log('test-queue.js: card error-handling assertions passed');
 }
@@ -3225,11 +3225,80 @@ console.log('test-queue.js: compact settings assertions passed');
   for (const frag of ["caApiCommandParams('giftcard', nation, CA_CARD, CA_SEASON,",
       'command: true', "'&userclick=' + Date.now()",
       'new URLSearchParams(params).toString()',
-      'caApiBodySnippet(prep.text)', 'caApiBodySnippet(exec.text)',
+      'caApiFullError(prep.text)', 'caApiFullError(exec.text)',
       "nationname: nation, q: 'cards+info'",
-      '@version      1.11.0'])
+      '@version      1.12.0'])
     assert(src.includes(frag), 'v1.11 wiring: ' + frag);
   assert(!src.includes("nationname: nation, c: 'giftcard'"),
     'gift command no longer uses nationname=');
   console.log('test-queue.js: card gift command assertions passed');
+}
+
+{
+  const CA = require('./card-askbid.user.js');
+  const fs = require('fs'), path = require('path');
+  const src = fs.readFileSync(path.join(__dirname, 'card-askbid.user.js'), 'utf8');
+  /* v1.12 deep gift review: request bytes already matched the
+     farm; context differed. Script id gains farm by/usedBy,
+     commands omit the logged-in session cookie, settings inputs
+     cannot autocapitalize a password, preflight + full error. */
+  assert.strictEqual(CA.caScriptId('9005'),
+    'CardAskBid_1_12_0__by_9005__usedBy_9005__card_6271913_s4' +
+    '__contact_github.com/nswa9002/ns-mobile-farm');
+  assert(CA.caScriptId().includes('__by_unknown__usedBy_unknown__'));
+  /* numeric-nation overrides, both separators, = inside password */
+  const ov = CA.caParseOverrides('90042=secret\n90043,other\n90044=a=b=c');
+  assert.strictEqual(ov['90042'], 'secret');
+  assert.strictEqual(ov['90043'], 'other');
+  assert.strictEqual(ov['90044'], 'a=b=c');
+  const st = { sharedPassword: 'sharedpw', overrides: ov, mainNation: '9005' };
+  assert.strictEqual(CA.caPasswordFor(st, '90042'), 'secret');
+  assert.strictEqual(CA.caPasswordFor(st, '90099'), 'sharedpw');
+  assert.strictEqual(CA.caPasswordSource(st, '90042'), 'override');
+  assert.strictEqual(CA.caPasswordSource(st, '90099'), 'shared');
+  assert.strictEqual(CA.caPasswordSource({}, '90042'), 'none');
+  const pre = CA.caGiftPreflightLine('90042', '9005', 'secret',
+    'override', '9005');
+  assert(pre.includes('nation=90042 to=9005 cardid=6271913 season=4'));
+  assert(pre.includes('params=[nation,c,cardid,season,to,mode]'));
+  assert(pre.includes('password=override len 6'));
+  assert(!pre.includes('secret'), 'preflight never leaks password');
+  assert(pre.includes('logged-in=9005'));
+  assert(CA.caGiftPreflightLine('90042', '9005', ' pw ', 'shared', '')
+    .includes('leading/trailing space'));
+  assert(CA.caGiftPreflightLine('90042', '9005', '', 'none', '')
+    .includes('password=MISSING'));
+  /* full error body, not 200-char snippet */
+  const longErr = '<ERROR>' + 'x'.repeat(500) + '</ERROR>';
+  assert.strictEqual(CA.caApiFullError(longErr).length, 500);
+  assert.strictEqual(CA.caApiFullError('<ERROR>Bad password</ERROR>'),
+    'Bad password');
+  assert(CA.caGiftErrorHint('Incorrect password').includes('password'));
+  assert(CA.caGiftErrorHint('Insufficient funds').includes('bank'));
+  assert(CA.caGiftErrorHint('You do not own this card').includes('own'));
+  assert.strictEqual(CA.caGiftErrorHint('something else'), '');
+  for (const frag of ["credentials: opts.command ? 'omit' : 'same-origin'",
+      'caScriptId(settings.mainNation)',
+      'caGiftPreflightLine(nation, main, password,',
+      'caPasswordSource(settings, nation), loggedNation())',
+      'autocapitalize="none" autocorrect="off"',
+      '@version      1.12.0'])
+    assert(src.includes(frag), 'v1.12 wiring: ' + frag);
+  assert.strictEqual((src.match(/autocapitalize="none"/g) || []).length, 4,
+    'main/puppets/shared/overrides all autocapitalize-none');
+  console.log('test-queue.js: card gift deep-review assertions passed');
+}
+
+{
+  const CA = require('./card-askbid.user.js');
+  const fs = require('fs'), path = require('path');
+  const src = fs.readFileSync(path.join(__dirname, 'card-askbid.user.js'), 'utf8');
+  assert.strictEqual(CA.caApiBodyDiag(''), ' [body 0 chars, tags none]');
+  assert.strictEqual(CA.caApiBodyDiag('<ERROR>no</ERROR>'),
+    ' [body 17 chars, tags ERROR]');
+  assert(CA.caApiBodyDiag('<html><body>x</body></html>')
+    .includes('tags HTML/BODY'));
+  for (const frag of ['caApiBodyDiag(prep.text)', 'caApiBodyDiag(exec.text)'])
+    assert(src.includes(frag), 'body diag wiring: ' + frag);
+  console.log('test-queue.js: gift body-diag assertions passed');
 }

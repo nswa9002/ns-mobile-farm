@@ -639,6 +639,29 @@ prepare and `X-Pin` on execute. Reads (bank/deck/owners) keep
 snippet after the HTTP status, so the next failure says why.
 
 
+### Card ask/bid v1.12.0 — gift deep review
+
+Gifting still failed after v1.11.0, so the gift request was
+diffed line by line against the farm script's proven gift. The
+request itself was already identical (params, order, encoding,
+headers, token handling, spacing). What differed was context:
+the farm gifts the nation the browser is logged in as, while
+transfer gifts puppets that are not logged in — with the
+logged-in nation's session cookie riding along. Commands now
+send `credentials: 'omit'`; API command auth is the
+`X-Password`/`X-Pin` header for the nation named in `nation=`,
+which is how server-side tools gift with no session at all.
+The script ID also gained the farm's `__by_<main>__usedBy_<main>`
+segment, and the transfer settings inputs got
+`autocapitalize="none"`/autocorrect-off (the farm's overrides box
+already had it; iOS could otherwise mangle an override
+password). Every gift now logs a preflight line (nation, to,
+cardid, season, param names, password source + length only,
+logged-in nation) and failures log the full API error body plus
+a plain-language hint (password / bank-vs-fee / not-owned /
+recipient), so a repeat failure identifies itself.
+
+
 ## Card market default v1.1.0 — opposite-best box defaults
 
 `card-market-default.user.js` is a small standalone userscript for

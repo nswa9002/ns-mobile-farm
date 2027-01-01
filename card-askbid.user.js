@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Card Ask/Bid 6271913 S4
 // @namespace    ns-mobile-farm
-// @version      1.11.0
+// @version      1.12.0
 // @description  One-card ask/bid tapper for NationStates card 6271913 season 4 only. Settings for mode (ask/bid/transfer), price and how many to add; transfer mode API-gifts puppet copies to main, then tap-through 10-value puppet bids and main asks; each tap sets the page's own price box and literally clicks its own submit button (ask: 'Submit offer to sell', bid: 'Submit Bid to Buy'). One tap = one submission; count persists across the reload. Shake motion (sensitivity + stop lockout) can trigger one ask/bid submission (never start/resume/login in transfer — tap only); hard lock until previous request returns. Never auto-submits.
 // @match        https://www.nationstates.net/page=deck/card=6271913/season=4*
 // @match        https://www.nationstates.net/*/page=deck/card=6271913/season=4*
@@ -13,7 +13,7 @@
 'use strict';
 
 /* ---- pure helpers (unit-tested in test-queue.js) ---- */
-const CA_VERSION = '1.11.0';
+const CA_VERSION = '1.12.0';
 const CA_CARD = '6271913';
 const CA_SEASON = '4';
 
@@ -263,8 +263,13 @@ function caResponseState(html, status, mode) {
     return 'error';
   return 'unknown';
 }
-function caScriptId() {
+/* Script identification in the farm's mfScriptId format, including
+   __by_<main>__usedBy_<main> — the card script previously omitted
+   the by/usedBy segment the farm's working gift carries. */
+function caScriptId(main) {
+  const m = caCanonNation(main) || 'unknown';
   return 'CardAskBid_' + CA_VERSION.replace(/\./g, '_') +
+    '__by_' + m + '__usedBy_' + m +
     '__card_' + CA_CARD + '_s' + CA_SEASON +
     '__contact_github.com/nswa9002/ns-mobile-farm';
 }
@@ -597,6 +602,66 @@ function caApiBodySnippet(text) {
     .replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim();
   return clean ? clean.slice(0, 200) : '(empty response body)';
 }
+/* Full API error body for the transfer log (gift failures): the
+   <ERROR> content whole, else the stripped body, capped only to
+   keep one log entry readable. The 200-char snippet hid the
+   reason a gift prepare was rejected. */
+function caApiFullError(text) {
+  const err = caParseApiError(text);
+  if (err) return err.slice(0, 1000);
+  const clean = caDecodeEntities(String(text || '')
+    .replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim();
+  return clean ? clean.slice(0, 1000) : '(empty response body)';
+}
+/* Where a puppet's password came from, for preflight logging.
+   Never returns the password itself. */
+function caPasswordSource(settings, nation) {
+  const s = caNormalizeSettings(settings);
+  if (s.overrides[caCanonNation(nation)]) return 'override';
+  if (s.sharedPassword) return 'shared';
+  return 'none';
+}
+/* Preflight line logged before every gift prepare: exactly what
+   will be sent (param names, no password value) plus the context
+   that differs from the farm's working gift — which nation the
+   browser is logged in as vs the puppet being gifted from. */
+function caGiftPreflightLine(nation, main, password, source, logged) {
+  const pw = String(password || '');
+  const params = caApiCommandParams('giftcard', nation, CA_CARD,
+    CA_SEASON, { to: main }, 'prepare');
+  return 'gift preflight: nation=' + params.nation +
+    ' to=' + params.to + ' cardid=' + params.cardid +
+    ' season=' + params.season +
+    ' params=[' + Object.keys(params).join(',') + ']' +
+    ' password=' + (pw ? source + ' len ' + pw.length : 'MISSING') +
+    (pw && pw !== pw.trim() ? ' (has leading/trailing space!)' : '') +
+    ' logged-in=' + (caCanonNation(logged) || 'unknown') +
+    ' credentials=omit (X-Password auth, no session cookie)';
+}
+/* Plain-language hint for known gift rejection causes. */
+/* Body length/tags for a failed gift response, so an empty or
+   non-XML body still leaves evidence in the log (v1.11 showed
+   HTTP 400 with no reason text at all). */
+function caApiBodyDiag(text) {
+  const t = String(text || '');
+  const tags = caXmlTagNames(t);
+  return ' [body ' + t.length + ' chars, tags ' +
+    (tags.length ? tags.join('/') : 'none') + ']';
+}
+function caGiftErrorHint(message) {
+  const m = String(message || '').toLowerCase();
+  if (/password|auth|login|pin|credential/.test(m))
+    return 'hint: API rejected the password for this puppet — ' +
+      'check the shared/override password in \u2699 (length in preflight)';
+  if (/insufficient|not enough|bank|funds|afford|fee/.test(m))
+    return 'hint: gift fee (junk value) may exceed this puppet\'s bank';
+  if (/not own|does not own|no such card|not in.*deck|already/.test(m))
+    return 'hint: puppet may not own a giftable copy (already ' +
+      'gifted, on auction, or owners count was stale)';
+  if (/recipient|destination|no such nation|unknown nation/.test(m))
+    return 'hint: recipient (main nation in \u2699) may be wrong';
+  return '';
+}
 function caParseApiSuccess(text) {
   const m = String(text || '').match(/<SUCCESS>([^<]*)<\/SUCCESS>/i);
   return m ? m[1].trim() : null;
@@ -827,7 +892,9 @@ if (typeof module !== 'undefined' && module.exports) {
     caParseOverrides, caPasswordFor, CA_TRANSFER_PRICE, caParseOwners,
     caParseOwnersDetailed, caOwnersUsable, caOwnersCount, caCountDeckCopies, caDeckCountDetailed,
     caXmlTagNames, caParseBank, caApiQuery, caApiCommandParams,
-    caApiBodySnippet, caParseApiSuccess, caParseApiError,
+    caApiBodySnippet, caApiFullError, caPasswordSource,
+    caGiftPreflightLine, caGiftErrorHint, caApiBodyDiag,
+    caParseApiSuccess, caParseApiError,
     caBidsForBank, caBidCapacity, caBankScanDone, caTransferTotalsLine, caShuffle,
     caBuildBidQueue, caTransferNextAction,
     caApplyTransferOutcome, caSkipTransferCurrent, caSettingsSections,
@@ -1001,11 +1068,11 @@ if (typeof document !== 'undefined' &&
     '<p>Each tap fills the page\'s own price box and clicks its own ' +
     'submit button.</p></div>' +
     '<div id="ca-sec-transfer">' +
-    '<label>Main nation<br><input id="ca-main" type="text" style="' + inputCss + '"></label><br><br>' +
-    '<label>Puppets (one per line)<br><textarea id="ca-puppets" rows="6" style="' + inputCss + '"></textarea></label><br><br>' +
-    '<label>Shared password (this phone only)<br><input id="ca-sharedpw" type="password" style="' + inputCss + '"></label><br><br>' +
+    '<label>Main nation<br><input id="ca-main" type="text" autocapitalize="none" autocorrect="off" autocomplete="off" spellcheck="false" style="' + inputCss + '"></label><br><br>' +
+    '<label>Puppets (one per line)<br><textarea id="ca-puppets" rows="6" autocapitalize="none" autocorrect="off" autocomplete="off" spellcheck="false" style="' + inputCss + '"></textarea></label><br><br>' +
+    '<label>Shared password (this phone only)<br><input id="ca-sharedpw" type="password" autocapitalize="none" autocorrect="off" autocomplete="off" spellcheck="false" style="' + inputCss + '"></label><br><br>' +
     '<label>Password overrides (nation=password, one per line)<br>' +
-    '<textarea id="ca-overrides" rows="3" style="' + inputCss + '"></textarea></label><br><br>' +
+    '<textarea id="ca-overrides" rows="3" autocapitalize="none" autocorrect="off" autocomplete="off" spellcheck="false" style="' + inputCss + '"></textarea></label><br><br>' +
     '<button id="ca-transfer-skip" style="width:100%;height:52px;font-size:17px;background:#24365e;color:#f5ecd7;border:1px solid #c9a227;margin-bottom:10px">Skip current transfer bid/ask</button>' +
     '<button id="ca-transfer-reset" style="width:100%;height:52px;font-size:17px;background:#4a2430;color:#f5ecd7;border:1px solid #c9a227;margin-bottom:14px">Cancel / reset transfer</button>' +
     '<div id="ca-transfer-log" style="white-space:pre-wrap;font-size:13px;background:#101c30;padding:10px;margin-bottom:14px"></div>' +
@@ -1426,15 +1493,24 @@ if (typeof document !== 'undefined' &&
          ?script=..&userclick=..&<URLSearchParams> + same body.
          Reads keep the semicolon nationname= form. */
       const qs = opts.command
-        ? 'script=' + encodeURIComponent(caScriptId()) +
+        ? 'script=' + encodeURIComponent(caScriptId(settings.mainNation)) +
           '&userclick=' + Date.now() + '&' +
           new URLSearchParams(params).toString()
-        : caApiQuery(Object.assign({ script: caScriptId() }, params));
+        : caApiQuery(Object.assign(
+            { script: caScriptId(settings.mainNation) }, params));
       lastApiAt = Date.now();
       const res = await fetch(
         'https://www.nationstates.net/cgi-bin/api.cgi?' + qs, {
           method: opts.method || 'GET',
-          credentials: 'same-origin',
+          /* Commands authenticate by X-Password/X-Pin for the
+             puppet named in nation= — the API's auth for any
+             nation, logged in or not (server-side tools gift
+             with no session at all). Omit cookies so the
+             browser's logged-in nation session cannot mismatch
+             the puppet being gifted from; the farm's gift never
+             faced this because it gifts the logged-in nation.
+             Reads keep same-origin (public shards, proven). */
+          credentials: opts.command ? 'omit' : 'same-origin',
           headers: Object.assign(
             opts.method === 'POST'
               ? { 'Content-Type': 'application/x-www-form-urlencoded' } : {},
@@ -1470,6 +1546,8 @@ if (typeof document !== 'undefined' &&
   }
   async function apiGiftCopy(nation, main) {
     const password = caPasswordFor(settings, nation);
+    tLog(caGiftPreflightLine(nation, main, password,
+      caPasswordSource(settings, nation), loggedNation()));
     if (!password) return { ok: false, message: 'no password for ' + nation };
     const prep = await apiFetch(
       caApiCommandParams('giftcard', nation, CA_CARD, CA_SEASON,
@@ -1477,21 +1555,29 @@ if (typeof document !== 'undefined' &&
       { method: 'POST', command: true,
         headers: { 'X-Password': password } });
     const token = caParseApiSuccess(prep.text);
-    if (prep.status !== 200 || !token || !prep.pin)
+    if (prep.status !== 200 || !token || !prep.pin) {
+      const prepErr = caApiFullError(prep.text);
+      const prepHint = caGiftErrorHint(prepErr);
       return { ok: false, stage: 'prepare', mayHaveLanded: false,
-        message: 'gift prepare HTTP ' + prep.status + ': ' +
-          caApiBodySnippet(prep.text) +
+        message: 'gift prepare HTTP ' + prep.status + ': ' + prepErr +
+          caApiBodyDiag(prep.text) +
           (prep.status === 200 && !token ? ' (no token in response)'
             : prep.status === 200 && !prep.pin
-              ? ' (no X-Pin header)' : '') };
+              ? ' (no X-Pin header)' : '') +
+          (prepHint ? ' — ' + prepHint : '') };
+    }
     const exec = await apiFetch(
       caApiCommandParams('giftcard', nation, CA_CARD, CA_SEASON,
         { to: main }, 'execute', token),
       { method: 'POST', command: true, headers: { 'X-Pin': prep.pin } });
-    if (exec.status !== 200 || caParseApiSuccess(exec.text) == null)
+    if (exec.status !== 200 || caParseApiSuccess(exec.text) == null) {
+      const execErr = caApiFullError(exec.text);
+      const execHint = caGiftErrorHint(execErr);
       return { ok: false, stage: 'execute', mayHaveLanded: true,
-        message: 'gift execute HTTP ' + exec.status + ': ' +
-          caApiBodySnippet(exec.text) };
+        message: 'gift execute HTTP ' + exec.status + ': ' + execErr +
+          caApiBodyDiag(exec.text) +
+          (execHint ? ' — ' + execHint : '') };
+    }
     return { ok: true };
   }
 
