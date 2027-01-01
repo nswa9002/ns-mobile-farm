@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Card Ask/Bid 6271913 S4
 // @namespace    ns-mobile-farm
-// @version      1.13.0
+// @version      1.14.0
 // @description  One-card ask/bid tapper for NationStates card 6271913 season 4 only. Settings for mode (ask/bid/transfer), price and how many to add; transfer mode API-gifts puppet copies to main, then tap-through 10-value puppet bids and main asks; each tap sets the page's own price box and literally clicks its own submit button (ask: 'Submit offer to sell', bid: 'Submit Bid to Buy'). One tap = one submission; count persists across the reload. Shake motion (sensitivity + stop lockout) can trigger one ask/bid submission (never start/resume/login in transfer — tap only); hard lock until previous request returns. Never auto-submits.
 // @match        https://www.nationstates.net/page=deck/card=6271913/season=4*
 // @match        https://www.nationstates.net/*/page=deck/card=6271913/season=4*
@@ -13,7 +13,7 @@
 'use strict';
 
 /* ---- pure helpers (unit-tested in test-queue.js) ---- */
-const CA_VERSION = '1.13.0';
+const CA_VERSION = '1.14.0';
 const CA_CARD = '6271913';
 const CA_SEASON = '4';
 
@@ -1696,10 +1696,21 @@ if (typeof document !== 'undefined' &&
       transfer.phase = 'api';
       transfer.mainNation = main;
     }
+    /* Bid capacity is created only after this run's gifts and the
+       post-gift owners recount. Clear any stale queue/capacity now
+       so pre-gift banks can never seed the new bid queue. */
+    transfer.queue = [];
+    transfer.queueIndex = 0;
+    transfer.cardsAvailable = null;
+    transfer.totals = Object.assign({}, transfer.totals || {}, {
+      bidCapacity: 0, bidNeeded: null, banksChecked: 0,
+      banksTotal: null, bidsQueued: 0 });
     cancelApi = false;
     apiRunning = true;
     saveTransfer();
     tLog('transfer scan started/resumed');
+    tLog('transfer phase order: owners → gifts → owners recount ' +
+      '→ bank scan/bid capacity → bid queue');
     render('Transfer scan: reading card owners…');
     try {
       /* Card owners endpoint is primary for puppet copies AND
@@ -1757,7 +1768,8 @@ if (typeof document !== 'undefined' &&
       }
       transfer.mainBefore = mainBefore;
       setTotals({ cardsOnMain: mainBefore, gifted: transfer.transferred || 0,
-        bidNeeded: mainBefore });
+        bidCapacity: 0, bidNeeded: null, banksChecked: 0,
+        banksTotal: null, bidsQueued: 0 });
       tLog(main + ' already has ' + mainBefore + ' copies' +
         (ownersUsable ? ' (owners endpoint)' : ' (deck fallback)'));
       render('Transfer: ' + main + ' already has ' + mainBefore +
@@ -1778,6 +1790,8 @@ if (typeof document !== 'undefined' &&
         if (copies > 0) { giftPlan.push({ nation, copies }); giftTotal += copies; }
       }
       setProgress(0, Math.max(1, giftTotal), 'Gifting copies to ' + main);
+      tLog('gift phase: ' + giftTotal + ' copies to gift; bid ' +
+        'capacity is not created until gifts finish');
       for (const item of giftPlan) {
         for (let i = 0; i < item.copies; i++) {
           if (cancelApi) throw new Error('cancelled');
@@ -1806,19 +1820,24 @@ if (typeof document !== 'undefined' &&
             setProgress(giftDone, Math.max(1, giftTotal),
               'Gifting copies to ' + main);
             setTotals({ gifted: transfer.transferred || 0,
-              cardsOnMain: mainBefore + (transfer.transferred || 0) });
+              cardsOnMain: mainBefore + (transfer.transferred || 0),
+              bidCapacity: 0, bidNeeded: null, bidsQueued: 0 });
             break; /* do not hammer a failing puppet */
           }
           setProgress(giftDone, Math.max(1, giftTotal),
             'Gifting copies to ' + main);
           setTotals({ gifted: transfer.transferred || 0,
-            cardsOnMain: mainBefore + (transfer.transferred || 0) });
+            cardsOnMain: mainBefore + (transfer.transferred || 0),
+            bidCapacity: 0, bidNeeded: null, bidsQueued: 0 });
           render('Transfer: gifted ' + transfer.transferred +
             ' copies so far…');
         }
       }
 
-      /* Recount on main from the owners endpoint again. */
+      tLog('gift phase complete: ' + (transfer.transferred || 0) +
+        ' copies gifted this transfer; recounting owners on ' + main);
+      /* Recount on main from the owners endpoint again. Only after
+         this recount may banks be read and bid capacity created. */
       setProgress(0, 1, 'Recounting owners');
       const afterDiag = await fetchOwners('after');
       let cardsAvailable;
@@ -1851,9 +1870,13 @@ if (typeof document !== 'undefined' &&
       tLog('cards available on ' + main + ': ' + cardsAvailable);
       saveTransfer();
 
-      /* Random-order bank scan; queue capped at cards available.
-         Stop early once found bid capacity covers every card on
-         main — no reason to keep checking the remaining puppets. */
+      /* Random-order bank scan, strictly after gifts + recount so
+         gift fees are already reflected in puppet banks. Queue is
+         capped at cards available. Stop early once found bid
+         capacity covers every card on main — no reason to keep
+         checking the remaining puppets. */
+      tLog('creating bid capacity after gifts: bank scan starts ' +
+        'only now, after the owners recount');
       const shuffled = caShuffle(
         settings.puppets.filter((n) => n !== main));
       const entries = [];

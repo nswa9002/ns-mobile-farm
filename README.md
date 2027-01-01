@@ -684,6 +684,17 @@ preflight log line now shows `auth=password` or `auth=pin
 logs `gift auth <puppet>: prepare=… execute=pin` — method only,
 never the password or pin value.
 
+### Card ask/bid v1.14.0 — bid capacity after gifts
+
+Transfer phase order is now explicit and logged: **owners → gifts →
+owners recount on main → bank scan/bid capacity → bid queue**. Puppet
+banks are not read, bid-needed/capacity totals are not created, and no
+bid queue is built until the gift phase has finished and main has
+been recounted from the owners endpoint — so gift fees are already
+reflected in the banks the capacity is created from. Starting or
+resuming a transfer clears any stale queue/capacity from a previous
+run first.
+
 ## Card market default v1.1.0 — opposite-best box defaults
 
 `card-market-default.user.js` is a small standalone userscript for
