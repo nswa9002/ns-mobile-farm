@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         NS Mobile Farm
 // @namespace    ns-mobile-farm
-// @version      3.51.0
-// @description  Touch companion for the Mobile Farm tap-through sheet: ONE huge fixed right-side button (tap, swipe up, or any swipe/scroll motion anywhere on the page) drives everything in inline mode — Next, log in, answer, open pack, back to queue. Pack opening feels like a power-pack app: burst, cards dealt one at a time, highest value first, auto-flipped face-up as shown (toggleable, rarity glow); KEEP or SELL never locked — values read from the card before flipping — sell at the standing bid price only when bid >= MV (bid below MV never sells — gift rules or skip; manual Sell disabled) — the Sell button itself becomes Confirm — + localid, disabled with no MV/bid. Optional inline-sell mode: big bar two-tap sells and one-tap gifts pack cards by per-rarity thresholds (gift when value is over 1.00 by default, legendaries always gift, gift beats sell; bid below MV never sells), results pass back to queue. Captcha ("Paperwork Inspection") pages lock the big bar until you solve the captcha yourself, then the bar becomes Proceed and clicks the page's own Proceed control — never solved or bypassed for you. Tap stats count every action tap by type per session and overall (sheet panel + diagnostics). The big bar does NOT lock on tap or on page arrival/navigation; it locks only once a request has actually been dispatched (fetch sent, form submit fired, page ajax clicked) and unlocks immediately when that response returns or errors, with a 15s watchdog auto-release if a dispatched request never returns (captcha lock exempt); per-action spent flags prevent double-taps/double submits without a grey lockout. Skip-queue-between-puppets (default on): after a stop finishes the bar goes straight to the next puppet in the chain, Back to queue stays as the small escape; gift is API c=giftcard prepare+execute in one tap, no page form. Only acts on URLs carrying mobilefarm=1. Never auto-clicks a restricted action — every login/answer/open/sell is your gesture (card flips are display-only; auto-flip removes the page's "flipped" class (flipped+ready = back showing; ready alone = face showing) in the DOM, display-only, no clicks or requests).
+// @version      4.0.0
+// @description  All-in-one Mobile Farm: Farm ON/OFF toggle on every NationStates page (OFF = normal Safari), userscript-owned queue/settings/progress, one huge fixed button drives everything in inline mode — ONE huge fixed right-side button (tap, swipe up, or any swipe/scroll motion anywhere on the page) drives everything in inline mode — Next, log in, answer, open pack, back to queue. Pack opening feels like a power-pack app: burst, cards dealt one at a time, highest value first, auto-flipped face-up as shown (toggleable, rarity glow); KEEP or SELL never locked — values read from the card before flipping — sell at the standing bid price only when bid >= MV (bid below MV never sells — gift rules or skip; manual Sell disabled) — the Sell button itself becomes Confirm — + localid, disabled with no MV/bid. Optional inline-sell mode: big bar two-tap sells and one-tap gifts pack cards by per-rarity thresholds (gift when value is over 1.00 by default, legendaries always gift, gift beats sell; bid below MV never sells), results pass back to queue. Captcha ("Paperwork Inspection") pages lock the big bar until you solve the captcha yourself, then the bar becomes Proceed and clicks the page's own Proceed control — never solved or bypassed for you. Tap stats count every action tap by type per session and overall (sheet panel + diagnostics). The big bar does NOT lock on tap or on page arrival/navigation; it locks only once a request has actually been dispatched (fetch sent, form submit fired, page ajax clicked) and unlocks immediately when that response returns or errors, with a 15s watchdog auto-release if a dispatched request never returns (captcha lock exempt); per-action spent flags prevent double-taps/double submits without a grey lockout. Skip-queue-between-puppets (default on): after a stop finishes the bar goes straight to the next puppet in the chain, Back to queue stays as the small escape; gift is API c=giftcard prepare+execute in one tap, no page form. Sheet no longer required; legacy sheet links still work and turn Farm ON. Never auto-clicks a restricted action — every login/answer/open/sell is your gesture (card flips are display-only; auto-flip removes the page's "flipped" class (flipped+ready = back showing; ready alone = face showing) in the DOM, display-only, no clicks or requests).
 // @match        https://www.nationstates.net/*
 // @exclude      https://www.nationstates.net/page=deck/card=6271913/season=4*
 // @exclude      https://www.nationstates.net/*/page=deck/card=6271913/season=4*
@@ -55,7 +55,7 @@
         var list = [];
         try { list = JSON.parse(localStorage.getItem(key) || '[]'); } catch (e) {}
         if (!Array.isArray(list)) list = [];
-        var rec = { t: Date.now(), v: '3.51.0', src: src,
+        var rec = { t: Date.now(), v: '4.0.0', src: src,
           where: String(where || 'error').slice(0, 40),
           msg: String(msg || 'unknown error').slice(0, 300),
           stack: String(stack || '').split('\n').slice(0, 4).join('\n').slice(0, 500),
@@ -1363,7 +1363,7 @@ function mfBuildChainItemUrl(item, opts) {
   return u;
 }
 
-/* ---- live progress + ETA (v3.51.0, mirrored in sheet) ----
+/* ---- live progress + ETA (v4.0.0, mirrored in sheet) ----
    Live time is foreground farming time only: visible page, recent
    activity, tick gaps capped. Background/away/idle gaps never add
    to liveMs, so ETA is liveMs per handled stop x stops left, never
@@ -2031,7 +2031,7 @@ function mfAnyInputEvent(kind, detail) {
    gesture (tap anywhere or a deliberate 48px alternating sweep);
    any-input tiny motion, key, wheel, mouse-move and momentum
    scroll fire ONLY non-restricted navigation states. */
-const MF_VERSION = '3.51.0';
+const MF_VERSION = '4.0.0';
 function mfScriptId(main) {
   const m = mfCanonNationName(main) || 'unknown';
   return 'MobileFarm_' + MF_VERSION.replace(/\./g, '_')
@@ -2108,6 +2108,126 @@ function mfLockWatchdogDue(lockedAt, now, exempt) {
   return !exempt && lockedAt > 0 && now - lockedAt >= MF_LOCK_WATCHDOG_MS;
 }
 
+/* ---- v4.0.0: userscript-owned queue (pure; unit-tested) ----
+   The sheet is no longer required: settings, queue build/state,
+   progress and tap stats live in GM/localStorage on the NS origin.
+   Queue item/build shapes mirror the old sheet exactly so existing
+   stop URLs, chain hops and return params keep working. */
+const MF_HOME_URL = 'https://www.nationstates.net/?mfhome=1';
+function mfParsePuppets(text) {
+  const out = [], seen = {};
+  String(text || '').split(/\r?\n/).forEach(line => {
+    const parts = line.split(',');
+    const name = mfCanonNationName(parts[0]);
+    if (!name || seen[name]) return; seen[name] = 1;
+    const pw = parts.slice(1).join(',').trim();
+    out.push(pw ? { nation: name, password: pw } : { nation: name });
+  });
+  return out;
+}
+function mfParseIssuesPacks(xml) {
+  const issues = []; let m;
+  const re = /<ISSUE\s+id="(\d+)"/g;
+  while ((m = re.exec(String(xml || '')))) issues.push(m[1]);
+  const pm = String(xml || '').match(/<PACKS>(\d+)<\/PACKS>/);
+  return { issues, packs: pm ? parseInt(pm[1], 10) : 0 };
+}
+function mfItemsForResult(r, seq) {
+  const items = []; let n = Number(seq) || 0;
+  (r.issues || []).forEach(id => items.push(
+    { id: 'i' + (++n), nation: r.nation, type: 'issue',
+      dilemma: String(id), status: 'todo' }));
+  for (let k = 0; k < (r.packs || 0); k++)
+    items.push({ id: 'i' + (++n), nation: r.nation, type: 'pack', status: 'todo' });
+  return { items, seq: n };
+}
+function mfItemsForLinksPuppet(puppet, seq) {
+  let n = Number(seq) || 0;
+  return { items: [
+    { id: 'i' + (++n), nation: puppet.nation, type: 'issues-page', status: 'todo' },
+    { id: 'i' + (++n), nation: puppet.nation, type: 'deck', status: 'todo' }],
+    seq: n };
+}
+function mfNewBuildState(puppets, mode, now) {
+  return { mode, total: puppets.length,
+    puppets: puppets.map(p => p.nation), queried: [], failed: [],
+    complete: false, corsFallback: false, note: '', paused: false,
+    seq: 0, lastQueryAt: 0, startedAt: Number(now) || Date.now() };
+}
+function mfRemainingFromBuild(build) {
+  if (!build || build.complete) return [];
+  const done = {}; (build.queried || []).forEach(n => { done[n] = 1; });
+  return (build.puppets || []).filter(n => !done[n]);
+}
+function mfAppendQueueItems(items, newItems) {
+  const have = {}; items.forEach(it => { have[it.id] = 1; });
+  let added = 0;
+  (newItems || []).forEach(it => {
+    if (!have[it.id]) { items.push(it); have[it.id] = 1; added++; }
+  });
+  return added;
+}
+function mfNormalizeQueue(raw) {
+  if (!raw || !Array.isArray(raw.items)) return null;
+  const items = raw.items.filter(it => it && it.id && it.nation
+    && MF_CHAIN_TYPES.includes(it.type)).map(it => ({
+      id: String(it.id), nation: mfCanonNationName(it.nation), type: it.type,
+      ...(it.dilemma != null ? { dilemma: String(it.dilemma) } : {}),
+      status: ['done', 'skipped'].includes(it.status) ? it.status : 'todo' }));
+  let idx = Math.max(0, Math.floor(Number(raw.idx) || 0));
+  while (idx < items.length && items[idx].status !== 'todo') idx++;
+  return { items, idx: Math.min(idx, items.length),
+    pendingId: raw.pendingId || null,
+    builtAt: Number(raw.builtAt) || 0,
+    build: raw.build && typeof raw.build === 'object' ? raw.build : null };
+}
+function mfQueueCurrent(queue) {
+  const q = mfNormalizeQueue(queue);
+  return q && q.idx < q.items.length ? q.items[q.idx] : null;
+}
+/* Apply finished stop ids (done + doneChain) once; advance idx past
+   handled items. Returns counts for stats. */
+function mfApplyDoneToQueue(queue, doneIds) {
+  const q = mfNormalizeQueue(queue);
+  if (!q) return { queue: null, applied: 0, issues: 0, packs: 0 };
+  const ids = new Set((doneIds || []).filter(Boolean).map(String));
+  let applied = 0, issues = 0, packs = 0;
+  q.items.forEach(it => {
+    if (ids.has(it.id) && it.status === 'todo') {
+      it.status = 'done'; applied++;
+      if (it.type === 'issue' || it.type === 'issues-page') issues++;
+      else packs++;
+    }
+  });
+  if (q.pendingId && ids.has(q.pendingId)) q.pendingId = null;
+  while (q.idx < q.items.length && q.items[q.idx].status !== 'todo') q.idx++;
+  return { queue: q, applied, issues, packs };
+}
+function mfQueueProgress(queue, liveMs, lastActivityAt) {
+  const q = mfNormalizeQueue(queue);
+  if (!q) return mfNormalizeProgress({ liveMs, lastActivityAt });
+  const handled = q.items.filter(x => x.status !== 'todo').length;
+  const left = q.items.slice(q.idx).filter(x => x.status === 'todo');
+  return mfNormalizeProgress({ qid: q.builtAt, handled,
+    total: q.items.length, liveMs: liveMs || 0,
+    issuesLeft: left.filter(x => x.type === 'issue' || x.type === 'issues-page').length,
+    packsLeft: left.filter(x => x.type === 'pack' || x.type === 'deck').length,
+    loading: !!(q.build && !q.build.complete),
+    lastActivityAt: lastActivityAt || 0 });
+}
+/* On/off: persisted toggle wins; a farm stop link (mobilefarm=1) or
+   home return always turns it ON so a run never strands. Default OFF
+   = normal Safari browsing, only the small toggle injected. */
+function mfFarmEnabledDecision(stored, hasFarmParam, hasHomeParam) {
+  if (hasFarmParam || hasHomeParam) return true;
+  return stored === true || stored === '1' || stored === 1;
+}
+function mfIsHomeReturn(search) {
+  try { return new URLSearchParams(search || '').has('mfhome'); }
+  catch (e) { return false; }
+}
+
+
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     mfPickOpenPack, mfDeckIndicatesPacks, mfWithMarkers,
@@ -2157,6 +2277,11 @@ if (typeof module !== 'undefined' && module.exports) {
     mfTrimErrorText, mfClassifyErrorSource, mfMakeErrorRecord,
     mfPushErrorRecord,
     mfEncodeErrParam, mfDecodeErrParam, mfRecentError,
+    MF_HOME_URL, mfParsePuppets, mfParseIssuesPacks, mfItemsForResult,
+    mfItemsForLinksPuppet, mfNewBuildState, mfRemainingFromBuild,
+    mfAppendQueueItems, mfNormalizeQueue, mfQueueCurrent,
+    mfApplyDoneToQueue, mfQueueProgress, mfFarmEnabledDecision,
+    mfIsHomeReturn,
     mfIsLoadFailed, mfRequestFailureMessage, mfLabelRequestError,
   };
 }
@@ -2276,33 +2401,647 @@ function mfClearBootBar() {
   catch (e) {}
   mfShowBootDot(false); /* tiny green dot = script loaded and ran */
 }
-try {
-  if (!mfIsAskBidCardPage(location.href) &&
-      mfShouldActivate(params.has('mobilefarm'), mfActiveAt, Date.now())) {
-    try { sessionStorage.setItem('mf_active_at', String(Date.now())); } catch (e) {}
-    try { localStorage.setItem('mf_active_at', String(Date.now())); } catch (e) {}
-    mfShowBootBar('Mobile Farm loading…');
-    try { window.__mfOnError = (rec) => {
-      if (rec && rec.src === 'page') return; /* foreign: never red/bar */
-      mfShowBootDot(true);
-      if (!document.getElementById('mf-primary')
-          && !document.getElementById('mf-login'))
-        mfShowBootBar('Mobile Farm error: ' + rec.msg, true);
-    }; } catch (e) {}
-    try {
-      main();
-      try { window.__mfBranchReason = mfBranchReason; } catch (e) {}
-      if (document.getElementById('mf-primary')
-          || document.getElementById('mf-login')) mfClearBootBar();
-      else mfShowBootBar('Mobile Farm loaded but no button rendered — '
-        + 'tap i if visible, or go back and reopen.', true);
-    } catch (e) {
-      mfNoteInitError('main', e);
-      mfShowBootBar('Mobile Farm hit an error: ' + (e && e.message || e), true);
+
+/* ---- v4.0.0 home: toggle + queue dock (browser only) ---- */
+function mfHomeGmGet(k) {
+  try {
+    if (typeof GM_getValue === 'function') {
+      const v = GM_getValue(k, null);
+      if (v && typeof v.then === 'function') return null;
+      return v;
     }
+  } catch (e) {}
+  return null;
+}
+function mfHomeGmSet(k, v) {
+  try {
+    if (typeof GM_setValue === 'function') {
+      const r = GM_setValue(k, v);
+      if (r && typeof r.catch === 'function') r.catch(() => {});
+    }
+  } catch (e) {}
+}
+function mfHomeLoad(key, fallback) {
+  let ls = null;
+  try { ls = localStorage.getItem(key); } catch (e) {}
+  const data = mfPickStored(mfHomeGmGet(key), ls);
+  return data == null ? fallback : data;
+}
+function mfHomeSave(key, data) {
+  const raw = mfWrapStored(data, Date.now());
+  mfHomeGmSet(key, raw);
+  try { localStorage.setItem(key, raw); return localStorage.getItem(key) === raw; }
+  catch (e) { return false; }
+}
+function mfFarmStoredEnabled() {
+  const v = mfHomeLoad('mf_enabled', null);
+  if (v != null) return v;
+  try { return localStorage.getItem('mf_enabled'); } catch (e) { return null; }
+}
+function mfSetFarmEnabled(on) {
+  mfHomeSave('mf_enabled', !!on);
+  try { localStorage.setItem('mf_enabled', on ? '1' : '0'); } catch (e) {}
+  if (!on) {
+    try {
+      localStorage.removeItem('mf_active_at');
+      sessionStorage.removeItem('mf_active_at');
+    } catch (e) {}
+  }
+}
+function mfInjectToggle(enabled) {
+  try {
+    if (document.getElementById('mf-toggle')) return;
+    const b = document.createElement('button');
+    b.id = 'mf-toggle'; b.type = 'button';
+    b.textContent = enabled ? 'Farm ON' : 'Farm OFF';
+    b.setAttribute('aria-pressed', enabled ? 'true' : 'false');
+    b.title = enabled ? 'Mobile Farm on — tap for normal Safari'
+      : 'Mobile Farm off — tap to farm';
+    b.style.cssText = 'position:fixed;z-index:100001;'
+      + 'top:calc(64px + env(safe-area-inset-top));'
+      + 'left:calc(10px + env(safe-area-inset-left));'
+      + 'min-height:40px;padding:8px 12px;border-radius:999px;'
+      + 'border:1px solid #c9a227;font:700 14px -apple-system,system-ui,sans-serif;'
+      + (enabled ? 'background:#24365e;color:#f2e9d0;opacity:.92'
+        : 'background:rgba(20,30,45,.82);color:#b3a888;opacity:.85');
+    b.addEventListener('click', () => {
+      const next = !enabled;
+      mfSetFarmEnabled(next);
+      b.textContent = next ? 'Farm ON…' : 'Farm OFF…';
+      /* Reload clean: ON initializes home/stop UI, OFF strips every
+         farm marker so Safari is completely normal again. */
+      try {
+        const u = new URL(location.href);
+        if (!next) {
+          [...u.searchParams.keys()].forEach(k => {
+            if (/^mf|^mobilefarm$/.test(k)) u.searchParams.delete(k);
+          });
+        }
+        location.href = u.toString();
+      } catch (e) { location.reload(); }
+    });
+    (document.body || document.documentElement).appendChild(b);
+  } catch (e) { /* toggle is best-effort */ }
+}
+function mfHomeCreds() {
+  const c = Object.assign({ main: '', shared: '', overrides: {} },
+    mfHomeLoad('mf_creds', {}));
+  if (!c.overrides || typeof c.overrides !== 'object') c.overrides = {};
+  return c;
+}
+function mfHomePrefs() {
+  return Object.assign({ inlinePacks: true, swipeDeck: true, sellMode: false,
+    sellCfg: null, sellTs: 0, autoFlip: true, autoFlipTs: 0,
+    ultraLight: false, ultraLightTs: 0, shake: true, shakeTs: 0,
+    shakeSens: 8, shakeSensTs: 0, shakeLockout: 300, shakeLockoutTs: 0,
+    skipQueue: true, skipTs: 0 }, mfHomeLoad('mf_prefs', {}));
+}
+function mfHomeSetup() {
+  const s = Object.assign({ puppets: '' }, mfHomeLoad('mf_setup_v4', {}));
+  if (!s.puppets) {
+    const ov = mfHomeCreds().overrides;
+    const names = Object.keys(ov);
+    if (names.length) s.puppets = names.map(n => n + ',' + ov[n]).join('\n');
+  }
+  return s;
+}
+function mfHomeQueue() { return mfNormalizeQueue(mfHomeLoad('mf_queue_v4', null)); }
+function mfHomeSaveQueue(q) { return mfHomeSave('mf_queue_v4', q); }
+function mfHomeStats() {
+  return Object.assign({ issues: 0, packs: 0, sold: 0, gifted: 0,
+    sellTotal: 0, liveMs: 0, lastActivityAt: 0, lastTickAt: 0 },
+    mfHomeLoad('mf_stats_v4', {}));
+}
+function mfHomeApplyReturn() {
+  const done = params.get('done');
+  const doneChain = mfDecodeDoneChain(params.get('mfDoneChain') || '');
+  const ids = [...doneChain, ...(done ? [done] : [])];
+  const stats = mfHomeStats();
+  if (ids.length) {
+    const r = mfApplyDoneToQueue(mfHomeQueue(), ids);
+    if (r.queue) mfHomeSaveQueue(r.queue);
+    stats.issues += r.issues; stats.packs += r.packs;
+  }
+  const returnSig = ids.join(',') + '|' + (params.get('mfResults') || '');
+  let lastReturnSig = '';
+  try { lastReturnSig = localStorage.getItem('mf_last_return_sig') || ''; } catch (e) {}
+  if (params.get('mfResults') && returnSig !== lastReturnSig) {
+    try { localStorage.setItem('mf_last_return_sig', returnSig); } catch (e) {}
+    const res = mfDecodeResults(params.get('mfResults'));
+    stats.sold += res.sold || 0; stats.gifted += res.gifted || 0;
+    stats.sellTotal += res.sellTotal || 0;
+  }
+  const prog = mfDecodeProgress(params.get('mfProg') || '');
+  if (prog) {
+    stats.liveMs = Math.max(stats.liveMs || 0, prog.liveMs || 0);
+    stats.lastActivityAt = Math.max(stats.lastActivityAt || 0,
+      prog.lastActivityAt || 0);
+  }
+  mfHomeSave('mf_stats_v4', stats);
+  try {
+    localStorage.removeItem('mf_chain');
+    localStorage.removeItem('mf_done_chain');
+    localStorage.removeItem('mf_results_prior');
+  } catch (e) {}
+}
+function mfHomeShow() {
+  mfSetBranchReason('home: userscript queue dock');
+  let queue = mfHomeQueue();
+  let stats = mfHomeStats();
+  let building = false, buildGen = 0, buildPaused = false;
+  let fetchController = null, statusMsg = '';
+  const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g,
+    c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;',
+      "'": '&#39;' }[c]));
+  const style = document.createElement('style');
+  style.textContent = `
+    #mf-home{position:fixed;z-index:100000;left:calc(8px + env(safe-area-inset-left));
+      right:calc(8px + env(safe-area-inset-right));
+      bottom:calc(8px + env(safe-area-inset-bottom));max-height:78dvh;overflow-y:auto;
+      -webkit-overflow-scrolling:touch;background:rgba(14,22,38,.97);color:#f2e9d0;
+      border:2px solid #c9a227;border-radius:16px;padding:12px;
+      font-family:-apple-system,system-ui,sans-serif;box-sizing:border-box}
+    #mf-home h2{margin:0 0 6px;font:700 20px Georgia,serif}
+    #mf-home .mf-home-status{font-size:15px;line-height:1.4;color:#e3c565;min-height:20px}
+    #mf-home .mf-home-cur{font-size:19px;font-weight:800;margin:8px 0 2px}
+    #mf-home .mf-home-small{font-size:13px;color:#b3a888;line-height:1.45}
+    #mf-home progress{width:100%;height:10px;accent-color:#c9a227}
+    #mf-home .mf-home-row{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
+    #mf-home button{min-height:52px;border-radius:12px;border:1px solid #33456b;
+      background:#1d2c4a;color:#f2e9d0;font:700 16px -apple-system,system-ui,sans-serif;
+      padding:10px 14px;flex:1}
+    #mf-home button.mf-home-next{width:100%;min-height:84px;font-size:25px;
+      background:#24365e;border:2px solid #c9a227;margin-top:10px}
+    #mf-home button:disabled{opacity:.45}
+    #mf-home details{margin-top:12px;border-top:1px solid #33456b;padding-top:8px}
+    #mf-home summary{font-weight:800;font-size:16px;min-height:40px}
+    #mf-home label{display:block;margin:9px 0 3px;font-size:13px;color:#b3a888}
+    #mf-home input,#mf-home textarea{width:100%;font-size:16px;padding:10px;
+      border-radius:10px;border:1px solid #33456b;background:#0e1626;color:#f2e9d0;
+      box-sizing:border-box}
+    #mf-home label.mf-check{display:flex;gap:10px;align-items:center;min-height:42px;
+      font-size:15px;color:#f2e9d0}
+    #mf-home label.mf-check input{width:26px;height:26px;flex:0 0 auto}
+    #mf-home .mf-thresholdgrid{display:grid;grid-template-columns:1.2fr .6fr .8fr .6fr .8fr .6fr;
+      gap:5px;align-items:center;font-size:12px;color:#b3a888}
+    #mf-home .mf-thresholdgrid input{padding:6px;font-size:14px}
+    #mf-home .mf-thresholdgrid input[type=checkbox]{width:22px;height:22px}
+    body{padding-bottom:calc(46dvh + env(safe-area-inset-bottom))}`;
+  document.head.appendChild(style);
+  const panel = document.createElement('section');
+  panel.id = 'mf-home';
+  panel.setAttribute('aria-label', 'Mobile Farm queue');
+  document.body.appendChild(panel);
+  const creds0 = mfHomeCreds(), prefs0 = mfHomePrefs(), setup0 = mfHomeSetup();
+  const sellCfg0 = mfNormalizeSellCfg(prefs0.sellCfg
+    ? mfDecodeSellCfg(prefs0.sellCfg) : null);
+  const sellRows = MF_RARITIES.map(k => {
+    const d = sellCfg0.rarities[k];
+    return '<div>' + k + '</div>'
+      + '<input type="checkbox" id="mfh-sc-sell-' + k + '"' + (d.sellEnabled ? ' checked' : '') + '>'
+      + '<input type="number" step="0.01" min="0" id="mfh-sc-sellmin-' + k + '" value="' + d.sellMin + '">'
+      + '<input type="checkbox" id="mfh-sc-gift-' + k + '"' + (d.giftEnabled ? ' checked' : '') + '>'
+      + '<input type="number" step="0.01" min="0" id="mfh-sc-giftmin-' + k + '" value="' + d.giftMin + '">'
+      + '<input type="checkbox" id="mfh-sc-always-' + k + '"' + (d.giftAlways ? ' checked' : '') + '>';
+  }).join('');
+  panel.innerHTML =
+    '<h2>Mobile Farm</h2>'
+    + '<div class="mf-home-status" id="mfh-status"></div>'
+    + '<div class="mf-home-cur" id="mfh-current"></div>'
+    + '<div class="mf-home-small" id="mfh-progress"></div>'
+    + '<progress id="mfh-bar" max="100" value="0"></progress>'
+    + '<div class="mf-home-small" id="mfh-stats"></div>'
+    + '<button type="button" class="mf-home-next" id="mfh-next">Build queue</button>'
+    + '<div class="mf-home-row">'
+    + '<button type="button" id="mfh-build">Build (API)</button>'
+    + '<button type="button" id="mfh-links">Links only</button>'
+    + '<button type="button" id="mfh-pause">Pause build</button></div>'
+    + '<div class="mf-home-row">'
+    + '<button type="button" id="mfh-skip">Skip stop</button>'
+    + '<button type="button" id="mfh-clear">Clear queue</button>'
+    + '<button type="button" id="mfh-diag">Copy diagnostics</button></div>'
+    + '<details id="mfh-settings"><summary>Settings</summary>'
+    + '<label>Main nation<input id="mfh-main" autocapitalize="none" autocomplete="off" spellcheck="false"></label>'
+    + '<label>Shared puppet password<input id="mfh-shared" type="password" autocomplete="off"></label>'
+    + '<label>Puppets — one per line, optional nation,password'
+    + '<textarea id="mfh-puppets" rows="7" autocapitalize="none" autocomplete="off" spellcheck="false"></textarea></label>'
+    + '<label class="mf-check"><input type="checkbox" id="mfh-inline"> Open packs inline &amp; process</label>'
+    + '<label class="mf-check"><input type="checkbox" id="mfh-swipe"> Power-pack reveal</label>'
+    + '<label class="mf-check"><input type="checkbox" id="mfh-sellmode"> Inline sell mode — all puppets</label>'
+    + '<label class="mf-check"><input type="checkbox" id="mfh-autoflip"> Auto-flip cards as shown</label>'
+    + '<label class="mf-check"><input type="checkbox" id="mfh-ultra"> Template none / ultra-light</label>'
+    + '<label class="mf-check"><input type="checkbox" id="mfh-shake"> Shake to trigger</label>'
+    + '<label>Shake sensitivity (1-30, lower = gentler)<input id="mfh-shakesens" type="number" min="1" max="30" step="0.5" inputmode="decimal"></label>'
+    + '<label>Shake lockout (ms stopped)<input id="mfh-shakelock" type="number" min="0" max="2000" step="50" inputmode="numeric"></label>'
+    + '<label class="mf-check"><input type="checkbox" id="mfh-skipq"> Skip queue between puppets</label>'
+    + '<p class="mf-home-small">Sell/gift thresholds — gift beats sell; bid below MV never sells.</p>'
+    + '<div class="mf-thresholdgrid"><div>Rarity</div><div>Sell?</div><div>Min bid</div>'
+    + '<div>Gift?</div><div>Gift over</div><div>Always</div>' + sellRows + '</div>'
+    + '<div class="mf-home-row"><button type="button" id="mfh-save">Save settings</button>'
+    + '<button type="button" id="mfh-motion">Enable shake</button></div>'
+    + '<p class="mf-home-small">Stored only on this phone (GM/localStorage on '
+    + 'nationstates.net). The old sheet is no longer needed; puppet list '
+    + 'must be entered here once because sheet storage is another origin.</p>'
+    + '</details>';
+  const $ = id => panel.querySelector('#' + id);
+  $('mfh-main').value = creds0.main || '';
+  $('mfh-shared').value = creds0.shared || '';
+  $('mfh-puppets').value = setup0.puppets || '';
+  $('mfh-inline').checked = prefs0.inlinePacks !== false;
+  $('mfh-swipe').checked = prefs0.swipeDeck !== false;
+  $('mfh-sellmode').checked = !!prefs0.sellMode;
+  $('mfh-autoflip').checked = prefs0.autoFlip !== false;
+  $('mfh-ultra').checked = !!prefs0.ultraLight;
+  $('mfh-shake').checked = prefs0.shake !== false;
+  $('mfh-shakesens').value = mfNormalizeShakeSens(prefs0.shakeSens);
+  $('mfh-shakelock').value = mfNormalizeShakeLockout(prefs0.shakeLockout);
+  $('mfh-skipq').checked = prefs0.skipQueue !== false;
+  if (!setup0.puppets || !creds0.shared)
+    $('mfh-settings').open = true;
+  function readSettings(save) {
+    const puppetsText = $('mfh-puppets').value;
+    const overrides = {};
+    mfParsePuppets(puppetsText).forEach(p => {
+      if (p.password) overrides[p.nation] = p.password;
+    });
+    const rarities = {};
+    MF_RARITIES.forEach(k => {
+      rarities[k] = {
+        sellEnabled: $('mfh-sc-sell-' + k).checked,
+        sellMin: parseFloat($('mfh-sc-sellmin-' + k).value) || 0,
+        giftEnabled: $('mfh-sc-gift-' + k).checked,
+        giftMin: parseFloat($('mfh-sc-giftmin-' + k).value) || 0,
+        giftAlways: $('mfh-sc-always-' + k).checked };
+    });
+    const sellCfg = mfNormalizeSellCfg({ rarities });
+    const oldPrefs = mfHomePrefs();
+    const prefs = Object.assign({}, oldPrefs, {
+      inlinePacks: $('mfh-inline').checked,
+      swipeDeck: $('mfh-swipe').checked,
+      sellMode: $('mfh-sellmode').checked,
+      sellCfg: mfEncodeSellCfg(sellCfg), sellTs: Date.now(),
+      autoFlip: $('mfh-autoflip').checked, autoFlipTs: Date.now(),
+      ultraLight: $('mfh-ultra').checked, ultraLightTs: Date.now(),
+      shake: $('mfh-shake').checked, shakeTs: Date.now(),
+      shakeSens: mfNormalizeShakeSens($('mfh-shakesens').value),
+      shakeSensTs: Date.now(),
+      shakeLockout: mfNormalizeShakeLockout($('mfh-shakelock').value),
+      shakeLockoutTs: Date.now(),
+      skipQueue: $('mfh-skipq').checked, skipTs: Date.now() });
+    const creds = { main: mfCanonNationName($('mfh-main').value),
+      shared: $('mfh-shared').value, overrides };
+    if (save) {
+      const ok = mfHomeSave('mf_setup_v4', { puppets: puppetsText })
+        && mfHomeSave('mf_creds', creds)
+        && mfHomeSave('mf_prefs', prefs);
+      statusMsg = ok ? 'Settings saved ✓' : 'Save failed — storage blocked';
+    }
+    return { puppetsText, creds, prefs, sellCfg };
+  }
+  function liveTickHome(activity) {
+    const now = Date.now();
+    if (activity) stats.lastActivityAt = now;
+    const adv = mfLiveAdvance({ liveMs: stats.liveMs || 0,
+      lastTickAt: stats.lastTickAt || 0,
+      lastActivityAt: stats.lastActivityAt || 0 }, now, !document.hidden);
+    stats.liveMs = adv.liveMs; stats.lastTickAt = adv.lastTickAt;
+    mfHomeSave('mf_stats_v4', stats);
+  }
+  function renderHome() {
+    queue = mfHomeQueue(); stats = mfHomeStats();
+    const cur = mfQueueCurrent(queue);
+    const prog = mfQueueProgress(queue, stats.liveMs, stats.lastActivityAt);
+    const build = queue && queue.build;
+    $('mfh-status').textContent = statusMsg
+      || (build && !build.complete
+        ? (building ? 'Loading puppets… ' : 'Build paused — ')
+          + build.queried.length + '/' + build.total + ' loaded'
+          + (build.note ? ' · ' + build.note : '')
+        : queue ? 'Queue ready' : 'No queue yet — Build queue');
+    $('mfh-current').textContent = cur
+      ? mfNextStopLabel(cur).replace(/ ▶$/, '')
+        + ' · stop ' + (queue.idx + 1) + ' of ' + queue.items.length
+      : (build && !build.complete ? 'Fetching…' : 'Queue finished / empty');
+    $('mfh-progress').textContent = mfProgressLine(prog)
+      + ' · ' + prog.issuesLeft + ' issues left · '
+      + prog.packsLeft + ' packs left';
+    $('mfh-bar').value = prog.total
+      ? Math.round(100 * prog.handled / prog.total) : 0;
+    let taps = null;
+    try { taps = mfNormalizeTapStats(JSON.parse(
+      localStorage.getItem('mf_tap_stats') || 'null')); } catch (e) {}
+    $('mfh-stats').textContent = 'Issues done ' + stats.issues
+      + ' · packs done ' + stats.packs
+      + (stats.sold || stats.gifted
+        ? ' · sold ' + stats.sold + ' @ ' + (stats.sellTotal || 0).toFixed(2)
+          + ' · gifted ' + stats.gifted : '')
+      + (taps ? ' · taps session ' + mfTapTotal(taps.session)
+        + ' / overall ' + mfTapTotal(taps.overall) : '');
+    const next = $('mfh-next');
+    next.textContent = cur ? mfNextStopLabel(cur)
+      : (build && !build.complete && !building ? 'Resume loading ▶'
+        : building ? 'Building…' : 'Build queue ▶');
+    next.disabled = building && !cur;
+    $('mfh-pause').textContent = buildPaused ? 'Resume build' : 'Pause build';
+  }
+  async function queryPuppetHome(puppet, shared, signal) {
+    const url = 'https://www.nationstates.net/cgi-bin/api.cgi?nation='
+      + encodeURIComponent(puppet.nation) + '&q=issues+packs'
+      + '&script=' + encodeURIComponent(mfScriptId(mfHomeCreds().main));
+    const opts = { headers: { 'X-Password': puppet.password || shared || '' },
+      signal, credentials: 'omit' };
+    let res = await fetch(url, opts);
+    if (res.status === 429) {
+      const wait = (parseInt(res.headers.get('Retry-After') || '5', 10) || 5) * 1000;
+      statusMsg = 'Rate-limited; waiting ' + Math.round(wait / 1000) + 's…';
+      renderHome();
+      await new Promise(r => setTimeout(r, wait));
+      if (signal && signal.aborted) throw new Error('aborted');
+      res = await fetch(url, opts);
+    }
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    return { parsed: mfParseIssuesPacks(await res.text()),
+      remaining: parseInt(res.headers.get('RateLimit-Remaining') || '99', 10),
+      reset: parseInt(res.headers.get('RateLimit-Reset') || '0', 10) };
+  }
+  async function runBuildHome(gen) {
+    if (building) return;
+    building = true; buildPaused = false;
+    try {
+      while (gen === buildGen && !buildPaused && !document.hidden) {
+        queue = mfHomeQueue();
+        if (!queue || !queue.build || queue.build.complete) break;
+        const build = queue.build;
+        const remaining = mfRemainingFromBuild(build);
+        if (!remaining.length) {
+          build.complete = true; mfHomeSaveQueue(queue); break;
+        }
+        const nation = remaining[0];
+        const settings = readSettings(false);
+        const puppet = mfParsePuppets(settings.puppetsText)
+          .find(p => p.nation === nation) || { nation };
+        if (build.mode === 'links') {
+          const out = mfItemsForLinksPuppet(puppet, build.seq);
+          build.seq = out.seq;
+          mfAppendQueueItems(queue.items, out.items);
+          build.queried.push(nation);
+          if (!mfRemainingFromBuild(build).length) build.complete = true;
+          mfHomeSaveQueue(queue); renderHome();
+          await new Promise(r => setTimeout(r, 30));
+          continue;
+        }
+        const since = Date.now() - (build.lastQueryAt || 0);
+        if (build.lastQueryAt && since < 700)
+          await new Promise(r => setTimeout(r, 700 - since));
+        if (gen !== buildGen || buildPaused) break;
+        build.lastQueryAt = Date.now(); mfHomeSaveQueue(queue);
+        fetchController = typeof AbortController !== 'undefined'
+          ? new AbortController() : null;
+        try {
+          const r = await queryPuppetHome(puppet, settings.creds.shared,
+            fetchController ? fetchController.signal : undefined);
+          if (gen !== buildGen) break;
+          queue = mfHomeQueue(); if (!queue) break;
+          const b2 = queue.build;
+          const out = mfItemsForResult({ nation,
+            issues: r.parsed.issues, packs: r.parsed.packs }, b2.seq);
+          b2.seq = out.seq; b2.note = '';
+          mfAppendQueueItems(queue.items, out.items);
+          if (!b2.queried.includes(nation)) b2.queried.push(nation);
+          if (!mfRemainingFromBuild(b2).length) b2.complete = true;
+          mfHomeSaveQueue(queue); statusMsg = ''; renderHome();
+          if (r.remaining <= 2 && r.reset > 0)
+            await new Promise(r2 => setTimeout(r2, r.reset * 1000));
+        } catch (e) {
+          if (gen !== buildGen || buildPaused
+              || (fetchController && fetchController.signal.aborted)) break;
+          queue = mfHomeQueue(); if (!queue) break;
+          queue.build.failed.push(nation + ' (' + (e.message || e) + ')');
+          if (!queue.build.queried.includes(nation))
+            queue.build.queried.push(nation);
+          if (!mfRemainingFromBuild(queue.build).length)
+            queue.build.complete = true;
+          mfHomeSaveQueue(queue);
+          statusMsg = 'Failed: ' + queue.build.failed.join(', ');
+          renderHome();
+        }
+      }
+    } finally {
+      building = false; fetchController = null; renderHome();
+    }
+  }
+  function startBuildHome(mode) {
+    const settings = readSettings(true);
+    const puppets = mfParsePuppets(settings.puppetsText);
+    if (!puppets.length) {
+      statusMsg = 'Add at least one puppet in Settings first.';
+      $('mfh-settings').open = true; renderHome(); return;
+    }
+    if (mode === 'api' && !settings.creds.shared
+        && puppets.some(p => !p.password)) {
+      statusMsg = 'Enter shared password, or use Links only.';
+      $('mfh-settings').open = true; renderHome(); return;
+    }
+    buildGen++; buildPaused = false;
+    if (fetchController) fetchController.abort();
+    queue = { items: [], idx: 0, pendingId: null, builtAt: Date.now(),
+      build: mfNewBuildState(puppets, mode) };
+    stats = Object.assign(mfHomeStats(), { issues: 0, packs: 0, sold: 0,
+      gifted: 0, sellTotal: 0, liveMs: 0, lastActivityAt: Date.now(),
+      lastTickAt: 0 });
+    mfHomeSaveQueue(queue); mfHomeSave('mf_stats_v4', stats);
+    try {
+      const tapState = mfNewTapSession(mfNormalizeTapStats(JSON.parse(
+        localStorage.getItem('mf_tap_stats') || 'null')), Date.now(),
+        's' + Date.now().toString(36));
+      localStorage.setItem('mf_tap_stats', JSON.stringify(tapState));
+    } catch (e) {}
+    statusMsg = 'Building queue…'; renderHome();
+    runBuildHome(buildGen);
+  }
+  function openCurrentHome() {
+    queue = mfHomeQueue();
+    const cur = mfQueueCurrent(queue);
+    if (!cur) {
+      if (queue && queue.build && !queue.build.complete) {
+        buildPaused = false; runBuildHome(++buildGen);
+      } else startBuildHome('api');
+      return;
+    }
+    const settings = readSettings(true);
+    const prefs = settings.prefs;
+    buildPaused = true; buildGen++;
+    if (fetchController) fetchController.abort();
+    if (queue.build && !queue.build.complete) queue.build.paused = true;
+    queue.pendingId = cur.id; mfHomeSaveQueue(queue);
+    liveTickHome(true);
+    const chain = prefs.skipQueue !== false
+      ? queue.items.slice(queue.idx + 1)
+        .filter(x => x.status === 'todo').slice(0, MF_CHAIN_MAX) : [];
+    let tapState = mfNormalizeTapStats(null);
+    try { tapState = mfNormalizeTapStats(JSON.parse(
+      localStorage.getItem('mf_tap_stats') || 'null')); } catch (e) {}
+    location.href = mfBuildChainItemUrl(cur, {
+      main: settings.creds.main, returnUrl: MF_HOME_URL,
+      inlinePacks: prefs.inlinePacks, swipeDeck: prefs.swipeDeck,
+      sellMode: prefs.sellMode, sellCfg: settings.sellCfg,
+      sellTs: prefs.sellTs, autoFlip: prefs.autoFlip,
+      autoFlipTs: prefs.autoFlipTs, ultraLight: prefs.ultraLight,
+      ultraLightTs: prefs.ultraLightTs, shake: prefs.shake,
+      shakeTs: prefs.shakeTs, shakeSens: prefs.shakeSens,
+      shakeSensTs: prefs.shakeSensTs, shakeLockout: prefs.shakeLockout,
+      shakeLockoutTs: prefs.shakeLockoutTs,
+      skipQueue: prefs.skipQueue, skipTs: prefs.skipTs, chain,
+      tapSession: tapState.session.id,
+      tapSessionTs: tapState.session.startedAt,
+      tapResetTs: tapState.resetTs,
+      progress: mfQueueProgress(queue, stats.liveMs, stats.lastActivityAt) });
+  }
+  $('mfh-next').addEventListener('click', () => {
+    liveTickHome(true); openCurrentHome();
+  });
+  $('mfh-build').addEventListener('click', () => startBuildHome('api'));
+  $('mfh-links').addEventListener('click', () => startBuildHome('links'));
+  $('mfh-pause').addEventListener('click', () => {
+    if (building || !buildPaused) {
+      buildPaused = true; buildGen++;
+      if (fetchController) fetchController.abort();
+      queue = mfHomeQueue();
+      if (queue && queue.build) {
+        queue.build.paused = true; mfHomeSaveQueue(queue);
+      }
+      statusMsg = 'Build paused';
+    } else {
+      buildPaused = false; statusMsg = 'Resuming build…';
+      runBuildHome(++buildGen);
+    }
+    renderHome();
+  });
+  $('mfh-skip').addEventListener('click', () => {
+    queue = mfHomeQueue(); const cur = mfQueueCurrent(queue);
+    if (!cur) return;
+    cur.status = 'skipped'; queue.pendingId = null;
+    queue.idx++; mfHomeSaveQueue(queue);
+    statusMsg = 'Skipped ' + cur.nation.replace(/_/g, ' ');
+    renderHome();
+  });
+  $('mfh-clear').addEventListener('click', () => {
+    buildGen++; buildPaused = true;
+    if (fetchController) fetchController.abort();
+    mfHomeSaveQueue(null); statusMsg = 'Queue cleared'; renderHome();
+  });
+  $('mfh-save').addEventListener('click', () => {
+    readSettings(true); renderHome();
+  });
+  $('mfh-diag').addEventListener('click', async () => {
+    queue = mfHomeQueue();
+    const text = mfErrorDiagnosticsText()
+      + '\nqueue: ' + (queue ? queue.items.length + ' items idx '
+        + queue.idx + ' build ' + JSON.stringify(queue.build) : 'none')
+      + '\nsettings: puppets ' + mfParsePuppets($('mfh-puppets').value).length
+      + ' main set ' + ($('mfh-main').value ? 'yes' : 'no')
+      + ' password set ' + ($('mfh-shared').value ? 'yes' : 'no');
+    try { await navigator.clipboard.writeText(text);
+      statusMsg = 'Diagnostics copied ✓';
+    } catch (e) { statusMsg = text.slice(0, 300); }
+    renderHome();
+  });
+  let shakeState = null, lastShakeFire = 0;
+  async function enableShakeHome() {
+    try {
+      if (typeof DeviceMotionEvent !== 'undefined'
+          && typeof DeviceMotionEvent.requestPermission === 'function') {
+        const r = await DeviceMotionEvent.requestPermission();
+        if (r !== 'granted') { statusMsg = 'Motion permission denied'; renderHome(); return; }
+      }
+      window.addEventListener('devicemotion', e => {
+        const prefs = mfHomePrefs();
+        if (prefs.shake === false || $('mfh-settings').open) return;
+        const a = e.accelerationIncludingGravity || e.acceleration || {};
+        const step = mfShakeStep(shakeState,
+          { x: a.x || 0, y: a.y || 0, z: a.z || 0 }, Date.now(),
+          { sensitivity: mfNormalizeShakeSens(prefs.shakeSens),
+            lockoutMs: mfNormalizeShakeLockout(prefs.shakeLockout) });
+        shakeState = step.state;
+        if (step.fire && Date.now() - lastShakeFire > 500) {
+          lastShakeFire = Date.now(); openCurrentHome();
+        }
+      });
+      statusMsg = 'Shake enabled'; renderHome();
+    } catch (e) {
+      statusMsg = 'Shake error: ' + (e.message || e); renderHome();
+    }
+  }
+  $('mfh-motion').addEventListener('click', enableShakeHome);
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      liveTickHome(false);
+      if (building) { buildPaused = true; buildGen++;
+        if (fetchController) fetchController.abort(); }
+    } else { stats.lastTickAt = 0; stats.lastActivityAt = Date.now(); }
+    renderHome();
+  });
+  setInterval(() => { liveTickHome(false); renderHome(); }, 5000);
+  renderHome();
+  /* Resume an incomplete build on return (API reads only, sequential). */
+  queue = mfHomeQueue();
+  if (queue && queue.build && !queue.build.complete
+      && mfParsePuppets(mfHomeSetup().puppets).length) {
+    statusMsg = 'Resuming queue build…';
+    runBuildHome(++buildGen);
+  }
+  return panel;
+}
+
+try {
+  if (!mfIsAskBidCardPage(location.href)) {
+    const mfHomeReturn = mfIsHomeReturn(location.search);
+    const mfEnabled = mfFarmEnabledDecision(mfFarmStoredEnabled(),
+      params.has('mobilefarm'), mfHomeReturn);
+    mfInjectToggle(mfEnabled);
+    if (mfEnabled && (params.has('mobilefarm') || mfHomeReturn)) {
+      mfSetFarmEnabled(true);
+    }
+    if (mfEnabled && mfHomeReturn) {
+      mfHomeApplyReturn();
+      try { history.replaceState(null, '', location.pathname); } catch (e) {}
+      mfHomeShow();
+    } else if (mfEnabled && !params.has('mobilefarm')
+        && !(mfShouldActivate(false, mfActiveAt, Date.now())
+          && /show_dilemma|enact_dilemma|page=deck|page=dilemmas|open_loot/.test(location.pathname))) {
+      /* ON + normal page: queue dock owns the farm. Param-dropped
+         dilemma/deck/enact hops inside the active window still route
+         through main() below. */
+      mfHomeShow();
+    } else if (mfEnabled
+        && mfShouldActivate(params.has('mobilefarm'), mfActiveAt, Date.now())) {
+      try { sessionStorage.setItem('mf_active_at', String(Date.now())); } catch (e) {}
+      try { localStorage.setItem('mf_active_at', String(Date.now())); } catch (e) {}
+      mfShowBootBar('Mobile Farm loading…');
+      try { window.__mfOnError = (rec) => {
+        if (rec && rec.src === 'page') return;
+        mfShowBootDot(true);
+        if (!document.getElementById('mf-primary')
+            && !document.getElementById('mf-login'))
+          mfShowBootBar('Mobile Farm error: ' + rec.msg, true);
+      }; } catch (e) {}
+      try {
+        main();
+        try { window.__mfBranchReason = mfBranchReason; } catch (e) {}
+        if (document.getElementById('mf-primary')
+            || document.getElementById('mf-login')) mfClearBootBar();
+        else mfShowBootBar('Mobile Farm loaded but no button rendered — '
+          + 'tap i if visible, or go back and reopen.', true);
+      } catch (e) {
+        mfNoteInitError('main', e);
+        mfShowBootBar('Mobile Farm hit an error: ' + (e && e.message || e), true);
+      }
+    }
+    /* OFF: only the small Farm OFF toggle; normal Safari browsing. */
   }
 } catch (e) { try { mfShowBootBar('Mobile Farm boot error: '
   + (e && e.message || e), true); } catch (err) {} }
+
 
 function main() {
   const url = new URL(location.href);
@@ -2492,7 +3231,7 @@ function main() {
       }
     }
   } catch (e) { /* chain is an optimization; back-to-queue still works */ }
-  /* Live progress snapshot (v3.51.0): mfProg param wins/merges over
+  /* Live progress snapshot (v4.0.0): mfProg param wins/merges over
      stored; ticked every second while visible + recently active. */
   let mfProgress = mfNormalizeProgress(null);
   try {
@@ -5936,8 +6675,7 @@ function main() {
       '<button type="button" id="mf-enable-shake" class="mf-btn">Enable shake (motion permission)</button>' +
       '<p class="mf-note" id="mf-easy-status"></p>' +
       '<label class="mf-check"><input type="checkbox" id="mf-set-skipqueue"> Skip queue between puppets — bar goes straight to next</label>' +
-      '<p class="mf-note">Same password in sheet + here. Stored on this phone only. ' +
-      'Thresholds: sheet Setup. Priority: inline-sell &gt; inline process &gt; open-and-move-on.</p>' +
+      '<p class="mf-note">Stored on this phone only. Queue/settings live in this userscript (Farm toggle, queue dock). Priority: inline-sell &gt; inline process &gt; open-and-move-on.</p>' +
       '</div>' +
       '<div class="mf-modal-foot">' +
       '<button type="button" id="mf-set-close" class="mf-btn">Cancel</button>' +

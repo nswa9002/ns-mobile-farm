@@ -1,5 +1,36 @@
 # NS Mobile Farm
 
+## v4.0.0 — everything in the userscript (migration)
+
+The sheet is **no longer required**. `ns-mobile-farm.user.js` owns
+settings (main, shared password, puppet list with optional
+`nation,password` overrides, all toggles, sell/gift thresholds),
+streaming API queue build (`q=issues+packs`, sequential, spacing,
+429 retry, links-only fallback), queue state/progress/live-time ETA,
+tap stats, and chain navigation — stored in GM/localStorage on the
+nationstates.net origin.
+
+**On/off:** a small **Farm OFF / Farm ON** pill is injected on
+NationStates pages (never on the card-askbid card). OFF = normal
+Safari browsing, no bar/overlays/interference except the pill.
+ON = queue dock on normal pages and the usual big-button flow on
+farm stops. The toggle persists; legacy sheet links
+(`mobilefarm=1`) turn it ON so a run never strands. Turning OFF
+reloads with farm markers stripped.
+
+**Migrate:** re-paste v4.0.0, open NationStates, tap Farm ON, open
+Settings in the queue dock. Main/password/toggles already in the
+userscript carry over; the puppet list must be entered once here
+(sheet storage is another origin and cannot be read). Build queue,
+then Next. Back-to-queue returns to the userscript dock
+(`?mfhome=1`), applying done stops/results once. `index.html`
+remains as a legacy/optional sheet and install landing page.
+
+All prior behavior/rules are kept: tap/shake only, request locks,
+gift/sell rules (bid below MV never sells), captcha lock, progress
+strip, login, issue-answer submitter exemption, page-junk fix.
+
+
 Clean NationStates-themed dark design: deep navy/charcoal surfaces, gold
 accents, cream text, serif headings, flat simple controls. Function first —
 one large bottom bar, fixed relative to the screen in the same spot and
@@ -22,8 +53,8 @@ swipe up on it.
 
 | File | What it is |
 |---|---|
-| `index.html` | The tap-through sheet. Single self-contained page. |
-| `ns-mobile-farm.user.js` | Companion userscript for the iOS Safari Userscripts extension. |
+| `index.html` | Legacy/optional sheet + install landing page. Not required since v4.0.0. |
+| `ns-mobile-farm.user.js` | All-in-one userscript: Farm ON/OFF toggle, queue dock, settings, build, big-button flow. |
 | `card-askbid.user.js` | Standalone one-card ask/bid tapper (card 6271913 S4 only). |
 | `card-market-default.user.js` | Opposite-best ask/bid box defaults on all other card pages. |
 | `puppet-maker.user.js` | Tap-only puppet founding helper (prefix + number). |
