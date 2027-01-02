@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NS Mobile Farm
 // @namespace    ns-mobile-farm
-// @version      4.0.1
+// @version      4.0.2
 // @description  All-in-one Mobile Farm: Farm ON/OFF toggle on every NationStates page (OFF = normal Safari), userscript-owned queue/settings/progress, one huge fixed button drives everything in inline mode — ONE huge fixed right-side button (tap, swipe up, or any swipe/scroll motion anywhere on the page) drives everything in inline mode — Next, log in, answer, open pack, back to queue. Pack opening feels like a power-pack app: burst, cards dealt one at a time, highest value first, auto-flipped face-up as shown (toggleable, rarity glow); KEEP or SELL never locked — values read from the card before flipping — sell at the standing bid price only when bid >= MV (bid below MV never sells — gift rules or skip; manual Sell disabled) — the Sell button itself becomes Confirm — + localid, disabled with no MV/bid. Optional inline-sell mode: big bar two-tap sells and one-tap gifts pack cards by per-rarity thresholds (gift when value is over 1.00 by default, legendaries always gift, gift beats sell; bid below MV never sells), results pass back to queue. Captcha ("Paperwork Inspection") pages lock the big bar until you solve the captcha yourself, then the bar becomes Proceed and clicks the page's own Proceed control — never solved or bypassed for you. Tap stats count every action tap by type per session and overall (sheet panel + diagnostics). The big bar does NOT lock on tap or on page arrival/navigation; it locks only once a request has actually been dispatched (fetch sent, form submit fired, page ajax clicked) and unlocks immediately when that response returns or errors, with a 15s watchdog auto-release if a dispatched request never returns (captcha lock exempt); per-action spent flags prevent double-taps/double submits without a grey lockout. Skip-queue-between-puppets (default on): after a stop finishes the bar goes straight to the next puppet in the chain, Back to queue stays as the small escape; gift is API c=giftcard prepare+execute in one tap, no page form. Sheet no longer required; legacy sheet links still work and turn Farm ON. Never auto-clicks a restricted action — every login/answer/open/sell is your gesture (card flips are display-only; auto-flip removes the page's "flipped" class (flipped+ready = back showing; ready alone = face showing) in the DOM, display-only, no clicks or requests).
 // @match        https://www.nationstates.net/*
 // @exclude      https://www.nationstates.net/page=deck/card=6271913/season=4*
@@ -55,7 +55,7 @@
         var list = [];
         try { list = JSON.parse(localStorage.getItem(key) || '[]'); } catch (e) {}
         if (!Array.isArray(list)) list = [];
-        var rec = { t: Date.now(), v: '4.0.1', src: src,
+        var rec = { t: Date.now(), v: '4.0.2', src: src,
           where: String(where || 'error').slice(0, 40),
           msg: String(msg || 'unknown error').slice(0, 300),
           stack: String(stack || '').split('\n').slice(0, 4).join('\n').slice(0, 500),
@@ -1359,7 +1359,7 @@ function mfBuildChainItemUrl(item, opts) {
   return u;
 }
 
-/* ---- live progress + ETA (v4.0.1, mirrored in sheet) ----
+/* ---- live progress + ETA (v4.0.2, mirrored in sheet) ----
    Live time is foreground farming time only: visible page, recent
    activity, tick gaps capped. Background/away/idle gaps never add
    to liveMs, so ETA is liveMs per handled stop x stops left, never
@@ -2027,7 +2027,7 @@ function mfAnyInputEvent(kind, detail) {
    gesture (tap anywhere or a deliberate 48px alternating sweep);
    any-input tiny motion, key, wheel, mouse-move and momentum
    scroll fire ONLY non-restricted navigation states. */
-const MF_VERSION = '4.0.1';
+const MF_VERSION = '4.0.2';
 function mfScriptId(main) {
   const m = mfCanonNationName(main) || 'unknown';
   return 'MobileFarm_' + MF_VERSION.replace(/\./g, '_')
@@ -2104,7 +2104,7 @@ function mfLockWatchdogDue(lockedAt, now, exempt) {
   return !exempt && lockedAt > 0 && now - lockedAt >= MF_LOCK_WATCHDOG_MS;
 }
 
-/* ---- v4.0.1: userscript-owned queue (pure; unit-tested) ----
+/* ---- v4.0.2: userscript-owned queue (pure; unit-tested) ----
    The sheet is no longer required: settings, queue build/state,
    progress and tap stats live in GM/localStorage on the NS origin.
    Queue item/build shapes mirror the old sheet exactly so existing
@@ -2147,6 +2147,23 @@ function mfRemainingFromBuild(build) {
   if (!build || build.complete) return [];
   const done = {}; (build.queried || []).forEach(n => { done[n] = 1; });
   return (build.puppets || []).filter(n => !done[n]);
+}
+/* Refresh the next-stop chain from the saved queue as background
+   building appends stops: todo items after the current stop,
+   excluding anything already done in this chain. Legacy/sheet queues
+   whose current stop is not in the saved queue keep their chain. */
+function mfRefreshChain(items, currentId, doneIds, chain) {
+  const list = Array.isArray(items) ? items : [];
+  const at = list.findIndex(it => it && String(it.id) === String(currentId));
+  if (at < 0) return Array.isArray(chain) ? chain.slice(0, MF_CHAIN_MAX) : [];
+  const done = new Set((doneIds || []).map(String));
+  return list.slice(at + 1)
+    .filter(it => it && it.status === 'todo' && !done.has(String(it.id))
+      && MF_CHAIN_TYPES.includes(it.type))
+    .slice(0, MF_CHAIN_MAX)
+    .map(it => ({ id: String(it.id), nation: mfCanonNationName(it.nation),
+      type: it.type,
+      ...(it.dilemma != null ? { dilemma: String(it.dilemma) } : {}) }));
 }
 function mfAppendQueueItems(items, newItems) {
   const have = {}; items.forEach(it => { have[it.id] = 1; });
@@ -2268,7 +2285,7 @@ if (typeof module !== 'undefined' && module.exports) {
     mfPushErrorRecord,
     mfEncodeErrParam, mfDecodeErrParam, mfRecentError,
     MF_HOME_URL, mfParsePuppets, mfParseIssuesPacks, mfItemsForResult,
-    mfNewBuildState, mfRemainingFromBuild,
+    mfNewBuildState, mfRemainingFromBuild, mfRefreshChain,
     mfAppendQueueItems, mfNormalizeQueue, mfQueueCurrent,
     mfApplyDoneToQueue, mfQueueProgress, mfFarmEnabledDecision,
     mfIsHomeReturn,
@@ -2392,7 +2409,7 @@ function mfClearBootBar() {
   mfShowBootDot(false); /* tiny green dot = script loaded and ran */
 }
 
-/* ---- v4.0.1 home: toggle + queue dock (browser only) ---- */
+/* ---- v4.0.2 home: toggle + queue dock (browser only) ---- */
 function mfHomeGmGet(k) {
   try {
     if (typeof GM_getValue === 'function') {
@@ -2534,12 +2551,121 @@ function mfHomeApplyReturn() {
     localStorage.removeItem('mf_results_prior');
   } catch (e) {}
 }
+
+/* Background queue builder: runs on the dock AND on farm stop pages,
+   so Next is usable as soon as the first stops land and building
+   keeps going while Jeremy farms. API reads only, sequential,
+   >=700ms spacing, 429 honored. Navigation kills an in-flight fetch;
+   that puppet stays unqueried and the next page resumes it. Explicit
+   Pause (build.paused) is the only user stop. */
+let mfBgBuild = { running: false, gen: 0, controller: null, onUpdate: null };
+function mfBgBuildNotify(queue) {
+  if (mfBgBuild.onUpdate) {
+    try { mfBgBuild.onUpdate(queue); } catch (e) {}
+  }
+}
+async function mfQueryPuppetBuild(puppet, shared, signal) {
+  const url = 'https://www.nationstates.net/cgi-bin/api.cgi?nation='
+    + encodeURIComponent(puppet.nation) + '&q=issues+packs'
+    + '&script=' + encodeURIComponent(mfScriptId(mfHomeCreds().main));
+  const opts = { headers: { 'X-Password': puppet.password || shared || '' },
+    signal, credentials: 'omit' };
+  let res = await fetch(url, opts);
+  if (res.status === 429) {
+    const wait = (parseInt(res.headers.get('Retry-After') || '5', 10) || 5) * 1000;
+    const q = mfHomeQueue();
+    if (q && q.build) {
+      q.build.note = 'Rate-limited; waiting ' + Math.round(wait / 1000) + 's…';
+      mfHomeSaveQueue(q); mfBgBuildNotify(q);
+    }
+    await new Promise(r => setTimeout(r, wait));
+    if (signal && signal.aborted) throw new Error('aborted');
+    res = await fetch(url, opts);
+  }
+  if (!res.ok) throw new Error('HTTP ' + res.status);
+  return { parsed: mfParseIssuesPacks(await res.text()),
+    remaining: parseInt(res.headers.get('RateLimit-Remaining') || '99', 10),
+    reset: parseInt(res.headers.get('RateLimit-Reset') || '0', 10) };
+}
+async function mfRunBackgroundBuild(gen) {
+  if (mfBgBuild.running) return;
+  mfBgBuild.running = true;
+  try {
+    while (gen === mfBgBuild.gen && !document.hidden) {
+      let queue = mfHomeQueue();
+      if (!queue || !queue.build || queue.build.complete
+          || queue.build.paused) break;
+      const remaining = mfRemainingFromBuild(queue.build);
+      if (!remaining.length) {
+        queue.build.complete = true; queue.build.note = '';
+        mfHomeSaveQueue(queue); mfBgBuildNotify(queue); break;
+      }
+      const nation = remaining[0];
+      const puppet = mfParsePuppets(mfHomeSetup().puppets)
+        .find(p => p.nation === nation) || { nation };
+      const since = Date.now() - (queue.build.lastQueryAt || 0);
+      if (queue.build.lastQueryAt && since < 700)
+        await new Promise(r => setTimeout(r, 700 - since));
+      if (gen !== mfBgBuild.gen || document.hidden) break;
+      queue = mfHomeQueue();
+      if (!queue || !queue.build || queue.build.complete
+          || queue.build.paused) break;
+      queue.build.lastQueryAt = Date.now(); mfHomeSaveQueue(queue);
+      mfBgBuild.controller = typeof AbortController !== 'undefined'
+        ? new AbortController() : null;
+      try {
+        const r = await mfQueryPuppetBuild(puppet, mfHomeCreds().shared,
+          mfBgBuild.controller ? mfBgBuild.controller.signal : undefined);
+        if (gen !== mfBgBuild.gen) break;
+        queue = mfHomeQueue(); if (!queue || !queue.build) break;
+        const out = mfItemsForResult({ nation,
+          issues: r.parsed.issues, packs: r.parsed.packs }, queue.build.seq);
+        queue.build.seq = out.seq; queue.build.note = '';
+        mfAppendQueueItems(queue.items, out.items);
+        if (!queue.build.queried.includes(nation))
+          queue.build.queried.push(nation);
+        if (!mfRemainingFromBuild(queue.build).length)
+          queue.build.complete = true;
+        mfHomeSaveQueue(queue); mfBgBuildNotify(queue);
+        if (r.remaining <= 2 && r.reset > 0)
+          await new Promise(r2 => setTimeout(r2, r.reset * 1000));
+      } catch (e) {
+        if (gen !== mfBgBuild.gen || document.hidden
+            || (mfBgBuild.controller
+              && mfBgBuild.controller.signal.aborted)) break;
+        queue = mfHomeQueue(); if (!queue || !queue.build) break;
+        queue.build.failed.push(nation + ' (' + (e.message || e) + ')');
+        if (!queue.build.queried.includes(nation))
+          queue.build.queried.push(nation);
+        if (!mfRemainingFromBuild(queue.build).length)
+          queue.build.complete = true;
+        mfHomeSaveQueue(queue); mfBgBuildNotify(queue);
+      }
+    }
+  } finally {
+    mfBgBuild.running = false; mfBgBuild.controller = null;
+    mfBgBuildNotify(mfHomeQueue());
+  }
+}
+function mfStartBackgroundBuild(onUpdate) {
+  if (onUpdate) mfBgBuild.onUpdate = onUpdate;
+  const queue = mfHomeQueue();
+  if (!queue || !queue.build || queue.build.complete || queue.build.paused
+      || !mfParsePuppets(mfHomeSetup().puppets).length) return false;
+  if (!mfBgBuild.running) mfRunBackgroundBuild(++mfBgBuild.gen);
+  return true;
+}
+function mfStopBackgroundBuild() {
+  mfBgBuild.gen++;
+  if (mfBgBuild.controller) mfBgBuild.controller.abort();
+}
+
 function mfHomeShow() {
   mfSetBranchReason('home: userscript queue dock');
   let queue = mfHomeQueue();
   let stats = mfHomeStats();
-  let building = false, buildGen = 0, buildPaused = false;
-  let fetchController = null, statusMsg = '';
+  let building = false, buildPaused = false;
+  let statusMsg = '';
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g,
     c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;',
       "'": '&#39;' }[c]));
@@ -2701,6 +2827,8 @@ function mfHomeShow() {
     const cur = mfQueueCurrent(queue);
     const prog = mfQueueProgress(queue, stats.liveMs, stats.lastActivityAt);
     const build = queue && queue.build;
+    building = mfBgBuild.running;
+    buildPaused = !!(build && build.paused);
     $('mfh-status').textContent = statusMsg
       || (build && !build.complete
         ? (building ? 'Loading puppets… ' : 'Build paused — ')
@@ -2730,84 +2858,20 @@ function mfHomeShow() {
     next.textContent = cur ? mfNextStopLabel(cur)
       : (build && !build.complete && !building ? 'Resume loading ▶'
         : building ? 'Building…' : 'Build queue ▶');
-    next.disabled = building && !cur;
+    next.disabled = building && !cur; /* Next usable once first stops land */
     $('mfh-pause').textContent = buildPaused ? 'Resume build' : 'Pause build';
   }
-  async function queryPuppetHome(puppet, shared, signal) {
-    const url = 'https://www.nationstates.net/cgi-bin/api.cgi?nation='
-      + encodeURIComponent(puppet.nation) + '&q=issues+packs'
-      + '&script=' + encodeURIComponent(mfScriptId(mfHomeCreds().main));
-    const opts = { headers: { 'X-Password': puppet.password || shared || '' },
-      signal, credentials: 'omit' };
-    let res = await fetch(url, opts);
-    if (res.status === 429) {
-      const wait = (parseInt(res.headers.get('Retry-After') || '5', 10) || 5) * 1000;
-      statusMsg = 'Rate-limited; waiting ' + Math.round(wait / 1000) + 's…';
+  function runBuildHome() {
+    mfStartBackgroundBuild(() => {
+      const q = mfHomeQueue();
+      if (q && q.build && q.build.failed.length)
+        statusMsg = 'Failed: ' + q.build.failed.join(', ');
+      else if (statusMsg === 'Building queue…'
+          || statusMsg === 'Resuming queue build…'
+          || statusMsg === 'Resuming build…') statusMsg = '';
       renderHome();
-      await new Promise(r => setTimeout(r, wait));
-      if (signal && signal.aborted) throw new Error('aborted');
-      res = await fetch(url, opts);
-    }
-    if (!res.ok) throw new Error('HTTP ' + res.status);
-    return { parsed: mfParseIssuesPacks(await res.text()),
-      remaining: parseInt(res.headers.get('RateLimit-Remaining') || '99', 10),
-      reset: parseInt(res.headers.get('RateLimit-Reset') || '0', 10) };
-  }
-  async function runBuildHome(gen) {
-    if (building) return;
-    building = true; buildPaused = false;
-    try {
-      while (gen === buildGen && !buildPaused && !document.hidden) {
-        queue = mfHomeQueue();
-        if (!queue || !queue.build || queue.build.complete) break;
-        const build = queue.build;
-        const remaining = mfRemainingFromBuild(build);
-        if (!remaining.length) {
-          build.complete = true; mfHomeSaveQueue(queue); break;
-        }
-        const nation = remaining[0];
-        const settings = readSettings(false);
-        const puppet = mfParsePuppets(settings.puppetsText)
-          .find(p => p.nation === nation) || { nation };
-        const since = Date.now() - (build.lastQueryAt || 0);
-        if (build.lastQueryAt && since < 700)
-          await new Promise(r => setTimeout(r, 700 - since));
-        if (gen !== buildGen || buildPaused) break;
-        build.lastQueryAt = Date.now(); mfHomeSaveQueue(queue);
-        fetchController = typeof AbortController !== 'undefined'
-          ? new AbortController() : null;
-        try {
-          const r = await queryPuppetHome(puppet, settings.creds.shared,
-            fetchController ? fetchController.signal : undefined);
-          if (gen !== buildGen) break;
-          queue = mfHomeQueue(); if (!queue) break;
-          const b2 = queue.build;
-          const out = mfItemsForResult({ nation,
-            issues: r.parsed.issues, packs: r.parsed.packs }, b2.seq);
-          b2.seq = out.seq; b2.note = '';
-          mfAppendQueueItems(queue.items, out.items);
-          if (!b2.queried.includes(nation)) b2.queried.push(nation);
-          if (!mfRemainingFromBuild(b2).length) b2.complete = true;
-          mfHomeSaveQueue(queue); statusMsg = ''; renderHome();
-          if (r.remaining <= 2 && r.reset > 0)
-            await new Promise(r2 => setTimeout(r2, r.reset * 1000));
-        } catch (e) {
-          if (gen !== buildGen || buildPaused
-              || (fetchController && fetchController.signal.aborted)) break;
-          queue = mfHomeQueue(); if (!queue) break;
-          queue.build.failed.push(nation + ' (' + (e.message || e) + ')');
-          if (!queue.build.queried.includes(nation))
-            queue.build.queried.push(nation);
-          if (!mfRemainingFromBuild(queue.build).length)
-            queue.build.complete = true;
-          mfHomeSaveQueue(queue);
-          statusMsg = 'Failed: ' + queue.build.failed.join(', ');
-          renderHome();
-        }
-      }
-    } finally {
-      building = false; fetchController = null; renderHome();
-    }
+    });
+    renderHome();
   }
   function startBuildHome() {
     const settings = readSettings(true);
@@ -2821,8 +2885,7 @@ function mfHomeShow() {
       statusMsg = 'Enter shared password first.';
       $('mfh-settings').open = true; renderHome(); return;
     }
-    buildGen++; buildPaused = false;
-    if (fetchController) fetchController.abort();
+    mfStopBackgroundBuild(); buildPaused = false;
     queue = { items: [], idx: 0, pendingId: null, builtAt: Date.now(),
       build: mfNewBuildState(puppets) };
     stats = Object.assign(mfHomeStats(), { issues: 0, packs: 0, sold: 0,
@@ -2836,22 +2899,23 @@ function mfHomeShow() {
       localStorage.setItem('mf_tap_stats', JSON.stringify(tapState));
     } catch (e) {}
     statusMsg = 'Building queue…'; renderHome();
-    runBuildHome(buildGen);
+    runBuildHome();
   }
   function openCurrentHome() {
     queue = mfHomeQueue();
     const cur = mfQueueCurrent(queue);
     if (!cur) {
       if (queue && queue.build && !queue.build.complete) {
-        buildPaused = false; runBuildHome(++buildGen);
+        queue.build.paused = false; mfHomeSaveQueue(queue);
+        statusMsg = 'Loading puppets…'; runBuildHome();
       } else startBuildHome();
       return;
     }
     const settings = readSettings(true);
     const prefs = settings.prefs;
-    buildPaused = true; buildGen++;
-    if (fetchController) fetchController.abort();
-    if (queue.build && !queue.build.complete) queue.build.paused = true;
+    /* Farm while building: do not pause. Navigation may kill the
+       in-flight read; the stop page resumes the background build. */
+    if (queue.build && !queue.build.complete) queue.build.paused = false;
     queue.pendingId = cur.id; mfHomeSaveQueue(queue);
     liveTickHome(true);
     const chain = prefs.skipQueue !== false
@@ -2881,17 +2945,15 @@ function mfHomeShow() {
   });
   $('mfh-build').addEventListener('click', () => startBuildHome());
   $('mfh-pause').addEventListener('click', () => {
-    if (building || !buildPaused) {
-      buildPaused = true; buildGen++;
-      if (fetchController) fetchController.abort();
-      queue = mfHomeQueue();
-      if (queue && queue.build) {
-        queue.build.paused = true; mfHomeSaveQueue(queue);
-      }
-      statusMsg = 'Build paused';
+    queue = mfHomeQueue();
+    if (!queue || !queue.build || queue.build.complete) { renderHome(); return; }
+    if (queue.build.paused) {
+      queue.build.paused = false; mfHomeSaveQueue(queue);
+      statusMsg = 'Resuming build…'; runBuildHome();
     } else {
-      buildPaused = false; statusMsg = 'Resuming build…';
-      runBuildHome(++buildGen);
+      queue.build.paused = true; mfHomeSaveQueue(queue);
+      mfStopBackgroundBuild();
+      statusMsg = 'Build paused';
     }
     renderHome();
   });
@@ -2904,8 +2966,7 @@ function mfHomeShow() {
     renderHome();
   });
   $('mfh-clear').addEventListener('click', () => {
-    buildGen++; buildPaused = true;
-    if (fetchController) fetchController.abort();
+    mfStopBackgroundBuild(); buildPaused = true;
     mfHomeSaveQueue(null); statusMsg = 'Queue cleared'; renderHome();
   });
   $('mfh-save').addEventListener('click', () => {
@@ -2954,19 +3015,19 @@ function mfHomeShow() {
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) {
       liveTickHome(false);
-      if (building) { buildPaused = true; buildGen++;
-        if (fetchController) fetchController.abort(); }
-    } else { stats.lastTickAt = 0; stats.lastActivityAt = Date.now(); }
+      mfStopBackgroundBuild();
+    } else { stats.lastTickAt = 0; stats.lastActivityAt = Date.now();
+      runBuildHome(); }
     renderHome();
   });
   setInterval(() => { liveTickHome(false); renderHome(); }, 5000);
   renderHome();
   /* Resume an incomplete build on return (API reads only, sequential). */
   queue = mfHomeQueue();
-  if (queue && queue.build && !queue.build.complete
+  if (queue && queue.build && !queue.build.complete && !queue.build.paused
       && mfParsePuppets(mfHomeSetup().puppets).length) {
     statusMsg = 'Resuming queue build…';
-    runBuildHome(++buildGen);
+    runBuildHome();
   }
   return panel;
 }
@@ -3209,7 +3270,7 @@ function main() {
       }
     }
   } catch (e) { /* chain is an optimization; back-to-queue still works */ }
-  /* Live progress snapshot (v4.0.1): mfProg param wins/merges over
+  /* Live progress snapshot (v4.0.2): mfProg param wins/merges over
      stored; ticked every second while visible + recently active. */
   let mfProgress = mfNormalizeProgress(null);
   try {
@@ -3224,6 +3285,7 @@ function main() {
   } catch (e) { /* progress is a bonus; never block the flow */ }
   let mfProgressPersistAt = 0;
   let mfProgressCounted = false; /* current stop already in handled */
+  let mfFinishedStop = false; /* bar is Next/Back at a finished stop */
   function mfSaveProgress() {
     try { localStorage.setItem('mf_progress', mfEncodeProgress(mfProgress)); }
     catch (e) {}
@@ -3276,12 +3338,46 @@ function main() {
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) { mfLiveTick(false); mfSaveProgress(); }
       else { mfProgress.lastTickAt = 0;
-        mfProgress.lastActivityAt = Date.now(); mfLiveTick(false); }
+        mfProgress.lastActivityAt = Date.now(); mfLiveTick(false);
+        mfStartBackgroundBuild(mfOnBackgroundBuild); }
     });
     window.addEventListener('pagehide', () => {
       mfLiveTick(false); mfSaveProgress(); });
     setInterval(() => mfLiveTick(false), 1000);
   } catch (e) { /* ticking is a bonus */ }
+  /* Farm while building: resume the queue build on this stop page.
+     Each landed puppet appends stops, grows progress total, keeps
+     '+ loading' on the strip, and refreshes the next-stop chain —
+     if the bar is sitting on Back to queue at a finished stop and a
+     new stop lands, it becomes Next. */
+  function mfOnBackgroundBuild(queue) {
+    if (!queue) return;
+    const qp = mfQueueProgress(queue, mfProgress.liveMs,
+      mfProgress.lastActivityAt);
+    mfProgress.total = Math.max(mfProgress.total, qp.total);
+    mfProgress.loading = qp.loading;
+    const done = new Set(mfDoneChainPrior.map(String));
+    if (mfProgressCounted && itemId) done.add(String(itemId));
+    const left = queue.items.filter(it => it.status === 'todo'
+      && !done.has(String(it.id)) && String(it.id) !== String(itemId));
+    mfProgress.issuesLeft = left.filter(it => it.type === 'issue').length;
+    mfProgress.packsLeft = left.filter(it => it.type === 'pack').length;
+    mfChainItems = mfRefreshChain(queue.items, itemId,
+      mfDoneChainPrior, mfChainItems);
+    try { localStorage.setItem('mf_chain', mfEncodeChain(mfChainItems)); }
+    catch (e) {}
+    mfSaveProgress(); mfRenderProgress();
+    if (mfFinishedStop && mfChainItems.length) showNextOrBack();
+  }
+  try {
+    const q0 = mfHomeQueue();
+    if (q0 && q0.build && !q0.build.complete) {
+      mfProgress.loading = true;
+      mfProgress.total = Math.max(mfProgress.total, q0.items.length);
+      mfRenderProgress();
+    }
+    mfStartBackgroundBuild(mfOnBackgroundBuild);
+  } catch (e) { /* background build is a bonus; farming still works */ }
   let mfAutoFlippedIds = new Set(); /* per pack: never re-flip */
   let mfFlipDiag = '';
   let mfCaptchaInfo = null; /* captcha branch state for diagnostics */ /* first card classes/transform before/after DOM flip */
@@ -3899,6 +3995,11 @@ function main() {
      results. Chain exhausted or toggle off: Back to queue, and the
      sheet refills the chain on the next Next. */
   function nextStopButton() {
+    try {
+      const q = mfHomeQueue();
+      if (q) mfChainItems = mfRefreshChain(q.items, itemId,
+        mfDoneChainPrior, mfChainItems);
+    } catch (e) {}
     if (!skipQueue || !mfChainItems.length) return null;
     const nxt = mfChainItems[0];
     let spent = false; /* double-tap guard without a lockout */
@@ -3941,6 +4042,7 @@ function main() {
   /* Primary bar at a finished stop: Next puppet when chained, else
      Back to queue. Small top-left escape is always Back to queue. */
   function showNextOrBack() {
+    mfFinishedStop = true;
     if (!mfProgressCounted) {
       mfProgressCounted = true;
       mfProgressForHop(1); /* stop finished: strip shows it handled */

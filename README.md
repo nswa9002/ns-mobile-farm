@@ -1,5 +1,14 @@
 # NS Mobile Farm
 
+## v4.0.2 — farm while the queue builds
+
+Next is usable as soon as the first stops arrive. Opening a stop no
+longer pauses the build: the userscript keeps querying remaining
+puppets in the background on farm pages (API reads only, sequential,
+rate-limit spacing), appends stops to the saved queue, refreshes the
+next-stop chain, and the progress strip shows `+ loading` until the
+build completes. Explicit Pause build in the dock still pauses it.
+
 ## v4.0.1 — links-only mode removed
 
 Queue building is API-only in both the userscript dock and the
@@ -25,7 +34,7 @@ farm stops. The toggle persists; legacy sheet links
 (`mobilefarm=1`) turn it ON so a run never strands. Turning OFF
 reloads with farm markers stripped.
 
-**Migrate:** re-paste v4.0.1, open NationStates, tap Farm ON, open
+**Migrate:** re-paste v4.0.2, open NationStates, tap Farm ON, open
 Settings in the queue dock. Main/password/toggles already in the
 userscript carry over; the puppet list must be entered once here
 (sheet storage is another origin and cannot be read). Build queue,
