@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NS Mobile Farm
 // @namespace    ns-mobile-farm
-// @version      4.0.2
+// @version      4.0.4
 // @description  All-in-one Mobile Farm: Farm ON/OFF toggle on every NationStates page (OFF = normal Safari), userscript-owned queue/settings/progress, one huge fixed button drives everything in inline mode — ONE huge fixed right-side button (tap, swipe up, or any swipe/scroll motion anywhere on the page) drives everything in inline mode — Next, log in, answer, open pack, back to queue. Pack opening feels like a power-pack app: burst, cards dealt one at a time, highest value first, auto-flipped face-up as shown (toggleable, rarity glow); KEEP or SELL never locked — values read from the card before flipping — sell at the standing bid price only when bid >= MV (bid below MV never sells — gift rules or skip; manual Sell disabled) — the Sell button itself becomes Confirm — + localid, disabled with no MV/bid. Optional inline-sell mode: big bar two-tap sells and one-tap gifts pack cards by per-rarity thresholds (gift when value is over 1.00 by default, legendaries always gift, gift beats sell; bid below MV never sells), results pass back to queue. Captcha ("Paperwork Inspection") pages lock the big bar until you solve the captcha yourself, then the bar becomes Proceed and clicks the page's own Proceed control — never solved or bypassed for you. Tap stats count every action tap by type per session and overall (sheet panel + diagnostics). The big bar does NOT lock on tap or on page arrival/navigation; it locks only once a request has actually been dispatched (fetch sent, form submit fired, page ajax clicked) and unlocks immediately when that response returns or errors, with a 15s watchdog auto-release if a dispatched request never returns (captcha lock exempt); per-action spent flags prevent double-taps/double submits without a grey lockout. Skip-queue-between-puppets (default on): after a stop finishes the bar goes straight to the next puppet in the chain, Back to queue stays as the small escape; gift is API c=giftcard prepare+execute in one tap, no page form. Sheet no longer required; legacy sheet links still work and turn Farm ON. Never auto-clicks a restricted action — every login/answer/open/sell is your gesture (card flips are display-only; auto-flip removes the page's "flipped" class (flipped+ready = back showing; ready alone = face showing) in the DOM, display-only, no clicks or requests).
 // @match        https://www.nationstates.net/*
 // @exclude      https://www.nationstates.net/page=deck/card=6271913/season=4*
@@ -42,10 +42,11 @@
        this regex in sync with mfClassifyErrorSource below. */
     var oursRe = /\bmf[A-Z]|__mf|ns-mobile-farm|MobileFarm|showPrimary|showPack|showEscape|installEasyInputs|loadCreds/;
     var classify = function (where, stack, filename) {
+      var hay = String(stack || '') + ' ' + String(filename || '');
+      if (/fuseplatform|inmobi|cmp2\.js|publift/i.test(hay)) return 'page';
       if (where !== 'window.onerror' && where !== 'unhandledrejection')
         return 'ours';
-      return oursRe.test(String(stack || '') + ' ' + String(filename || ''))
-        ? 'ours' : 'page';
+      return oursRe.test(hay) ? 'ours' : 'page';
     };
     var record = function (where, msg, stack, filename) {
       try {
@@ -55,7 +56,7 @@
         var list = [];
         try { list = JSON.parse(localStorage.getItem(key) || '[]'); } catch (e) {}
         if (!Array.isArray(list)) list = [];
-        var rec = { t: Date.now(), v: '4.0.2', src: src,
+        var rec = { t: Date.now(), v: '4.0.4', src: src,
           where: String(where || 'error').slice(0, 40),
           msg: String(msg || 'unknown error').slice(0, 300),
           stack: String(stack || '').split('\n').slice(0, 4).join('\n').slice(0, 500),
@@ -1470,11 +1471,16 @@ function mfTrimErrorText(s, max) {
    is the page's, never a Mobile Farm error. */
 function mfClassifyErrorSource(o) {
   o = o || {};
+  const hay = String(o.stack || '') + ' ' + String(o.filename || '');
+  /* Ad/consent stacks are foreign even if an old version filed them
+     under mf_errors with src:'ours' (Jeremy v4.0.2 diagnostics). */
+  if (/fuseplatform|inmobi|cmp2\.js|publift/i.test(hay)) return 'page';
+  if (!/\bmf[A-Z]|__mf|ns-mobile-farm|MobileFarm/.test(hay)
+      && /n\.location\.toUpperCase/.test(String(o.msg || ''))) return 'page';
   if (o.src === 'ours' || o.src === 'page') return o.src;
   const where = String(o.where || '');
   if (where !== 'window.onerror' && where !== 'unhandledrejection')
     return 'ours';
-  const hay = String(o.stack || '') + ' ' + String(o.filename || '');
   return /\bmf[A-Z]|__mf|ns-mobile-farm|MobileFarm|showPrimary|showPack|showEscape|installEasyInputs|loadCreds/
     .test(hay) ? 'ours' : 'page';
 }
@@ -2027,7 +2033,7 @@ function mfAnyInputEvent(kind, detail) {
    gesture (tap anywhere or a deliberate 48px alternating sweep);
    any-input tiny motion, key, wheel, mouse-move and momentum
    scroll fire ONLY non-restricted navigation states. */
-const MF_VERSION = '4.0.2';
+const MF_VERSION = '4.0.4';
 function mfScriptId(main) {
   const m = mfCanonNationName(main) || 'unknown';
   return 'MobileFarm_' + MF_VERSION.replace(/\./g, '_')
@@ -2104,7 +2110,7 @@ function mfLockWatchdogDue(lockedAt, now, exempt) {
   return !exempt && lockedAt > 0 && now - lockedAt >= MF_LOCK_WATCHDOG_MS;
 }
 
-/* ---- v4.0.2: userscript-owned queue (pure; unit-tested) ----
+/* ---- v4.0.3: userscript-owned queue (pure; unit-tested) ----
    The sheet is no longer required: settings, queue build/state,
    progress and tap stats live in GM/localStorage on the NS origin.
    Queue item/build shapes mirror the old sheet exactly so existing
@@ -2137,16 +2143,198 @@ function mfItemsForResult(r, seq) {
     items.push({ id: 'i' + (++n), nation: r.nation, type: 'pack', status: 'todo' });
   return { items, seq: n };
 }
-function mfNewBuildState(puppets, now) {
+const MF_BUILD_BASE_SPACING_MS = 700;
+const MF_BUILD_MAX_ATTEMPTS = 3; /* first try + up to two retries */
+const MF_BUILD_LEASE_TTL_MS = 20000;
+/* Random check order (v4.0.4): Fisher-Yates shuffle of nation
+   names; rng injectable for tests. The shuffled order is persisted
+   in build.puppets, and remaining puppets are reshuffled on each
+   build resume (mfShuffleBuildRemaining). */
+function mfShuffleNames(names, rng) {
+  const out = (names || []).slice();
+  const rand = typeof rng === 'function' ? rng : Math.random;
+  for (let i = out.length - 1; i > 0; i--) {
+    const j = Math.min(i, Math.floor(rand() * (i + 1)));
+    const tmp = out[i]; out[i] = out[j]; out[j] = tmp;
+  }
+  return out;
+}
+function mfNewBuildState(puppets, now, rng) {
   return { total: puppets.length,
-    puppets: puppets.map(p => p.nation), queried: [], failed: [],
+    puppets: mfShuffleNames(puppets.map(p => p.nation), rng),
+    queried: [], failed: [],
+    attempts: {}, nextRetryAt: {}, failStreak: 0,
+    spacingMs: MF_BUILD_BASE_SPACING_MS, pauseUntil: 0,
     complete: false, note: '', paused: false,
     seq: 0, lastQueryAt: 0, startedAt: Number(now) || Date.now() };
 }
+function mfBuildFailureKind(e) {
+  const status = Number(e && e.status) || 0;
+  const msg = String(e && e.message || e || '');
+  if (status === 404 || /\bHTTP 404\b/.test(msg)) return 'ceased-404';
+  if (status === 409 || /\bHTTP 409\b/.test(msg)) return 'conflict-409';
+  if (status === 429 || /\bHTTP 429\b/.test(msg)) return 'rate-limit-429';
+  if (status === 401 || status === 403 || /\bHTTP 40[13]\b/.test(msg))
+    return 'auth-' + (status || 401);
+  if (mfIsLoadFailed(e)) return 'load-failed';
+  if (status) return 'http-' + status;
+  return 'error';
+}
+/* Retry policy (pure): 404 ceased is terminal, auth is terminal
+   (retrying 488 puppets with a bad password is the storm), network /
+   409 / 429 / 5xx retry up to two more times with backoff. A streak
+   of Load failed widens spacing and pauses the whole build. */
+function mfBuildFailureDecision(e, attempt, failStreak, now) {
+  const kind = mfBuildFailureKind(e);
+  const tries = Math.max(1, Math.floor(Number(attempt) || 1));
+  const streak = kind === 'load-failed'
+    ? Math.max(0, Math.floor(Number(failStreak) || 0)) + 1 : 0;
+  const spacingMs = Math.min(10000,
+    MF_BUILD_BASE_SPACING_MS * Math.pow(2, Math.min(4, streak)));
+  const pauseMs = streak >= 5 ? 20000 : streak >= 3 ? 8000 : 0;
+  const terminalKind = kind === 'ceased-404' || kind.startsWith('auth-');
+  const retry = !terminalKind && tries < MF_BUILD_MAX_ATTEMPTS;
+  let delayMs = 0;
+  if (retry) {
+    if (kind === 'conflict-409') delayMs = 30000 * tries;
+    else if (kind === 'rate-limit-429')
+      delayMs = Math.max(5000, Number(e && e.retryAfterMs) || 0);
+    else delayMs = Math.min(30000, 2000 * Math.pow(2, tries - 1))
+      + pauseMs;
+  }
+  return { kind, retry, terminal: !retry, attempt: tries,
+    failStreak: streak, spacingMs, pauseMs, delayMs,
+    nextRetryAt: retry ? (Number(now) || Date.now()) + delayMs : 0,
+    label: kind === 'ceased-404' ? 'ceased (404)'
+      : kind === 'load-failed' ? 'Load failed'
+      : kind.replace(/-/g, ' ') };
+}
+function mfRateLimitWaitMs(remaining, resetSec) {
+  const rem = Number(remaining), reset = Number(resetSec) || 0;
+  if (!isFinite(rem) || reset <= 0) return 0;
+  if (rem <= 2) return Math.min(60000, reset * 1000);
+  if (rem <= 10)
+    return Math.min(10000, Math.ceil(reset * 1000 / (rem + 1)));
+  return 0;
+}
+/* One builder across pages/tabs: a lease in localStorage with owner
+   + expiry. Fresh lease held by another page = read progress only. */
+function mfBuildLeaseDecision(lease, owner, now) {
+  const t = Number(now) || Date.now();
+  if (!lease || !lease.owner || Number(lease.expiresAt) <= t)
+    return { acquire: true, reason: 'free-or-expired', waitMs: 0 };
+  if (lease.owner === owner)
+    return { acquire: true, reason: 'own-lease', waitMs: 0 };
+  return { acquire: false, reason: 'held-by-other-page',
+    waitMs: Math.max(250, Number(lease.expiresAt) - t + 250) };
+}
+function mfNormalizeBuildState(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const uniq = (list) => [...new Set((Array.isArray(list) ? list : [])
+    .map(n => mfCanonNationName(n)).filter(Boolean))];
+  const puppets = uniq(raw.puppets);
+  const queried = uniq(raw.queried).filter(n => puppets.includes(n));
+  const failedByNation = {};
+  (Array.isArray(raw.failed) ? raw.failed : []).forEach(entry => {
+    const text = String(entry || '');
+    const m = text.match(/^([a-z0-9_]+)\s*\((.*)\)$/i);
+    const nation = mfCanonNationName(m ? m[1] : text.split(/\s+/)[0]);
+    if (nation) failedByNation[nation] = nation + ' ('
+      + mfTrimErrorText(m ? m[2] : text, 80) + ')';
+  });
+  const attempts = {}, nextRetryAt = {};
+  Object.keys(raw.attempts || {}).forEach(n => {
+    const nation = mfCanonNationName(n);
+    if (nation) attempts[nation] = Math.max(0,
+      Math.floor(Number(raw.attempts[n]) || 0));
+  });
+  Object.keys(raw.nextRetryAt || {}).forEach(n => {
+    const nation = mfCanonNationName(n);
+    if (nation && Number(raw.nextRetryAt[n]) > 0)
+      nextRetryAt[nation] = Number(raw.nextRetryAt[n]);
+  });
+  /* Heal v4.0.2 queues: retryable failures were marked queried, so
+     they would never retry. Put them back (attempt 1 recorded);
+     404/auth stay terminal. */
+  Object.keys(failedByNation).forEach(nation => {
+    const kind = mfBuildFailureKind(new Error(failedByNation[nation]));
+    const retryable = !['ceased-404'].includes(kind)
+      && !kind.startsWith('auth-');
+    if (retryable && queried.includes(nation)
+        && !(attempts[nation] >= MF_BUILD_MAX_ATTEMPTS)) {
+      queried.splice(queried.indexOf(nation), 1);
+      if (!attempts[nation]) attempts[nation] = 1;
+    }
+  });
+  return { total: puppets.length || Math.max(0, Number(raw.total) || 0),
+    puppets, queried, failed: Object.values(failedByNation),
+    attempts, nextRetryAt,
+    failStreak: Math.max(0, Math.floor(Number(raw.failStreak) || 0)),
+    spacingMs: Math.min(10000, Math.max(MF_BUILD_BASE_SPACING_MS,
+      Number(raw.spacingMs) || MF_BUILD_BASE_SPACING_MS)),
+    pauseUntil: Math.max(0, Number(raw.pauseUntil) || 0),
+    complete: !!raw.complete, note: mfTrimErrorText(raw.note || '', 160),
+    paused: !!raw.paused, seq: Math.max(0, Math.floor(Number(raw.seq) || 0)),
+    lastQueryAt: Math.max(0, Number(raw.lastQueryAt) || 0),
+    startedAt: Math.max(0, Number(raw.startedAt) || 0) };
+}
 function mfRemainingFromBuild(build) {
-  if (!build || build.complete) return [];
-  const done = {}; (build.queried || []).forEach(n => { done[n] = 1; });
-  return (build.puppets || []).filter(n => !done[n]);
+  const b = mfNormalizeBuildState(build);
+  if (!b || b.complete) return [];
+  const done = {}; b.queried.forEach(n => { done[n] = 1; });
+  return b.puppets.filter(n => !done[n]);
+}
+/* Reshuffle only the unqueried puppets, in place in build.puppets
+   (queried slots stay), so each resume checks the rest in a fresh
+   random order and the persisted order is what gets checked. */
+function mfShuffleBuildRemaining(build, rng) {
+  const b = mfNormalizeBuildState(build);
+  if (!b || b.complete) return b;
+  const done = {}; b.queried.forEach(n => { done[n] = 1; });
+  const remaining = mfShuffleNames(
+    b.puppets.filter(n => !done[n]), rng);
+  let k = 0;
+  b.puppets = b.puppets.map(n => done[n] ? n : remaining[k++]);
+  return b;
+}
+/* Next puppet whose retry time has arrived; null + wait when every
+   remaining puppet is backing off. */
+function mfNextBuildPuppet(build, now) {
+  const b = mfNormalizeBuildState(build);
+  const t = Number(now) || Date.now();
+  const remaining = mfRemainingFromBuild(b);
+  const due = remaining.find(n => !(b.nextRetryAt[n] > t));
+  if (due) return { nation: due, waitMs: 0, remaining: remaining.length };
+  const waits = remaining.map(n => b.nextRetryAt[n] - t)
+    .filter(w => w > 0);
+  return { nation: null, remaining: remaining.length,
+    waitMs: waits.length ? Math.min(...waits) : 0 };
+}
+function mfBuildDiagnosticsLine(queue) {
+  if (!queue) return 'queue: none';
+  const b = mfNormalizeBuildState(queue.build);
+  if (!b) return 'queue: ' + (queue.items || []).length
+    + ' items idx ' + (queue.idx || 0) + ' build none';
+  const byKind = {};
+  b.failed.forEach(entry => {
+    const m = String(entry).match(/\(([^)]*)\)/);
+    const kind = mfBuildFailureKind(new Error(m ? m[1] : entry));
+    byKind[kind] = (byKind[kind] || 0) + 1;
+  });
+  const retryPending = mfRemainingFromBuild(b)
+    .filter(n => (b.attempts[n] || 0) > 0).length;
+  return 'queue: ' + (queue.items || []).length + ' items idx '
+    + (queue.idx || 0) + ' build puppets ' + b.total
+    + ' queried ' + b.queried.length + '/' + b.total
+    + ' remaining ' + mfRemainingFromBuild(b).length
+    + ' failed ' + b.failed.length
+    + (Object.keys(byKind).length ? ' (' + Object.keys(byKind).sort()
+        .map(k => k + ' ' + byKind[k]).join(', ') + ')' : '')
+    + ' retry-pending ' + retryPending
+    + ' spacing ' + b.spacingMs + 'ms streak ' + b.failStreak
+    + (b.failed.length ? ' first-failed '
+        + b.failed.slice(0, 5).join(', ') : '')
+    + (b.complete ? ' complete' : b.paused ? ' paused' : ' building');
 }
 /* Refresh the next-stop chain from the saved queue as background
    building appends stops: todo items after the current stop,
@@ -2185,8 +2373,7 @@ function mfNormalizeQueue(raw) {
   return { items, idx: Math.min(idx, items.length),
     pendingId: raw.pendingId || null,
     builtAt: Number(raw.builtAt) || 0,
-    build: raw.build && typeof raw.build === 'object'
-      ? (({ mode, corsFallback, ...build }) => build)(raw.build) : null };
+    build: mfNormalizeBuildState(raw.build) };
 }
 function mfQueueCurrent(queue) {
   const q = mfNormalizeQueue(queue);
@@ -2286,6 +2473,11 @@ if (typeof module !== 'undefined' && module.exports) {
     mfEncodeErrParam, mfDecodeErrParam, mfRecentError,
     MF_HOME_URL, mfParsePuppets, mfParseIssuesPacks, mfItemsForResult,
     mfNewBuildState, mfRemainingFromBuild, mfRefreshChain,
+    mfShuffleNames, mfShuffleBuildRemaining,
+    MF_BUILD_BASE_SPACING_MS, MF_BUILD_MAX_ATTEMPTS, MF_BUILD_LEASE_TTL_MS,
+    mfBuildFailureKind, mfBuildFailureDecision, mfRateLimitWaitMs,
+    mfBuildLeaseDecision, mfNormalizeBuildState, mfNextBuildPuppet,
+    mfBuildDiagnosticsLine,
     mfAppendQueueItems, mfNormalizeQueue, mfQueueCurrent,
     mfApplyDoneToQueue, mfQueueProgress, mfFarmEnabledDecision,
     mfIsHomeReturn,
@@ -2313,10 +2505,20 @@ function mfSetBranchReason(reason) {
 function mfLoadErrors(key) {
   try {
     const list = JSON.parse(localStorage.getItem(key || 'mf_errors') || '[]');
-    return Array.isArray(list) ? list.map(r => mfMakeErrorRecord(r)) : [];
+    const recs = Array.isArray(list) ? list.map(r => mfMakeErrorRecord(r)) : [];
+    return key ? recs : recs.filter(r => r.src !== 'page');
   } catch (e) { return []; }
 }
-function mfLoadPageErrors() { return mfLoadErrors('mf_page_errors'); }
+function mfLoadPageErrors() {
+  const page = mfLoadErrors('mf_page_errors');
+  let misfiled = [];
+  try {
+    const list = JSON.parse(localStorage.getItem('mf_errors') || '[]');
+    misfiled = (Array.isArray(list) ? list : [])
+      .map(r => mfMakeErrorRecord(r)).filter(r => r.src === 'page');
+  } catch (e) {}
+  return page.concat(misfiled).slice(-10);
+}
 function mfRecordError(where, e) {
   try {
     const rec = mfMakeErrorRecord({ where,
@@ -2336,8 +2538,7 @@ function mfErrorDiagnosticsText() {
   const fmt = (errs) => errs.length
     ? errs.slice(-5).map(r => '- [' + new Date(r.t).toISOString() + '] '
         + r.where + ': ' + r.msg + (r.n > 1 ? ' (x' + r.n + ')' : '')
-        + (r.branch ? ' [branch ' + r.branch + ']' : '')
-        + (r.stack ? '\n  ' + r.stack.split('\n').join('\n  ') : ''))
+        + (r.branch ? ' [branch ' + r.branch + ']' : ''))
         .join('\n')
     : '(none recorded)';
   return 'Mobile Farm v' + MF_VERSION + ' errors\nbranch: ' + mfBranchReason
@@ -2552,17 +2753,76 @@ function mfHomeApplyReturn() {
   } catch (e) {}
 }
 
-/* Background queue builder: runs on the dock AND on farm stop pages,
-   so Next is usable as soon as the first stops land and building
-   keeps going while Jeremy farms. API reads only, sequential,
-   >=700ms spacing, 429 honored. Navigation kills an in-flight fetch;
-   that puppet stays unqueried and the next page resumes it. Explicit
-   Pause (build.paused) is the only user stop. */
-let mfBgBuild = { running: false, gen: 0, controller: null, onUpdate: null };
+/* Background queue builder (v4.0.3): runs on the dock AND on farm
+   stop pages, so Next is usable as soon as the first stops land.
+   ONE page builds at a time under a localStorage lease — other
+   pages/tabs only read progress (duplicate builders racing across
+   navigations were the Load-failed storm). API reads only,
+   sequential, adaptive spacing, RateLimit honored. Navigation
+   aborts the in-flight fetch and releases the lease; that puppet
+   stays unqueried and the next page resumes it. Retryable failures
+   (Load failed / 409 / 429 / 5xx) retry up to twice with backoff
+   and are NOT marked queried until they succeed or exhaust;
+   404 ceased and auth failures are terminal. Explicit Pause
+   (build.paused) is the only user stop. */
+let mfBgBuild = { running: false, gen: 0, controller: null, onUpdate: null,
+  owner: 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8),
+  leaseTimer: null, retryTimer: null };
+const MF_BUILD_LEASE_KEY = 'mf_build_lease_v4';
 function mfBgBuildNotify(queue) {
   if (mfBgBuild.onUpdate) {
     try { mfBgBuild.onUpdate(queue); } catch (e) {}
   }
+}
+function mfBuildLeaseRead() {
+  try { return JSON.parse(localStorage.getItem(MF_BUILD_LEASE_KEY) || 'null'); }
+  catch (e) { return null; }
+}
+function mfBuildLeaseAcquire() {
+  const now = Date.now();
+  const decision = mfBuildLeaseDecision(mfBuildLeaseRead(),
+    mfBgBuild.owner, now);
+  if (!decision.acquire) return decision;
+  try {
+    localStorage.setItem(MF_BUILD_LEASE_KEY, JSON.stringify({
+      owner: mfBgBuild.owner, heartbeatAt: now,
+      expiresAt: now + MF_BUILD_LEASE_TTL_MS }));
+  } catch (e) { return { acquire: true, reason: 'storage-blocked', waitMs: 0 }; }
+  /* Re-read: if another page won the race, stand down. */
+  const after = mfBuildLeaseRead();
+  if (after && after.owner !== mfBgBuild.owner
+      && Number(after.expiresAt) > now)
+    return { acquire: false, reason: 'lost-race',
+      waitMs: Math.max(250, Number(after.expiresAt) - now + 250) };
+  return { acquire: true, reason: decision.reason, waitMs: 0 };
+}
+function mfBuildLeaseHeartbeat() {
+  const lease = mfBuildLeaseRead();
+  if (!lease || lease.owner !== mfBgBuild.owner) return false;
+  const now = Date.now();
+  try {
+    localStorage.setItem(MF_BUILD_LEASE_KEY, JSON.stringify({
+      owner: mfBgBuild.owner, heartbeatAt: now,
+      expiresAt: now + MF_BUILD_LEASE_TTL_MS }));
+  } catch (e) {}
+  return true;
+}
+function mfBuildLeaseRelease() {
+  const lease = mfBuildLeaseRead();
+  if (lease && lease.owner === mfBgBuild.owner) {
+    try { localStorage.removeItem(MF_BUILD_LEASE_KEY); } catch (e) {}
+  }
+}
+function mfBgSleep(ms, gen) {
+  return new Promise(resolve => {
+    const end = Date.now() + Math.max(0, ms);
+    const tick = () => {
+      if (gen !== mfBgBuild.gen || document.hidden
+          || Date.now() >= end) { resolve(); return; }
+      setTimeout(tick, Math.min(500, Math.max(50, end - Date.now())));
+    };
+    tick();
+  });
 }
 async function mfQueryPuppetBuild(puppet, shared, signal) {
   const url = 'https://www.nationstates.net/cgi-bin/api.cgi?nation='
@@ -2572,44 +2832,90 @@ async function mfQueryPuppetBuild(puppet, shared, signal) {
     signal, credentials: 'omit' };
   let res = await fetch(url, opts);
   if (res.status === 429) {
-    const wait = (parseInt(res.headers.get('Retry-After') || '5', 10) || 5) * 1000;
+    const wait = Math.min(60000, Math.max(
+      (parseInt(res.headers.get('Retry-After') || '5', 10) || 5) * 1000,
+      mfRateLimitWaitMs(
+        parseInt(res.headers.get('RateLimit-Remaining') || '0', 10),
+        parseInt(res.headers.get('RateLimit-Reset') || '0', 10))));
     const q = mfHomeQueue();
     if (q && q.build) {
       q.build.note = 'Rate-limited; waiting ' + Math.round(wait / 1000) + 's…';
       mfHomeSaveQueue(q); mfBgBuildNotify(q);
     }
-    await new Promise(r => setTimeout(r, wait));
+    await mfBgSleep(wait, mfBgBuild.gen);
     if (signal && signal.aborted) throw new Error('aborted');
     res = await fetch(url, opts);
+    if (res.status === 429) {
+      const err = new Error('HTTP 429'); err.status = 429;
+      err.retryAfterMs = wait; throw err;
+    }
   }
-  if (!res.ok) throw new Error('HTTP ' + res.status);
+  if (!res.ok) {
+    const err = new Error('HTTP ' + res.status); err.status = res.status;
+    throw err;
+  }
   return { parsed: mfParseIssuesPacks(await res.text()),
     remaining: parseInt(res.headers.get('RateLimit-Remaining') || '99', 10),
     reset: parseInt(res.headers.get('RateLimit-Reset') || '0', 10) };
 }
 async function mfRunBackgroundBuild(gen) {
   if (mfBgBuild.running) return;
+  const lease = mfBuildLeaseAcquire();
+  if (!lease.acquire) {
+    /* Another page is building; re-check when its lease expires. */
+    if (!mfBgBuild.retryTimer) {
+      mfBgBuild.retryTimer = setTimeout(() => {
+        mfBgBuild.retryTimer = null;
+        mfStartBackgroundBuild();
+      }, Math.min(lease.waitMs || 1000, MF_BUILD_LEASE_TTL_MS + 500));
+    }
+    mfBgBuildNotify(mfHomeQueue());
+    return;
+  }
   mfBgBuild.running = true;
+  mfBgBuild.leaseTimer = setInterval(mfBuildLeaseHeartbeat, 5000);
+  /* Random order: reshuffle remaining puppets on each resume and
+     persist that order before checking any of them. */
+  try {
+    const q0 = mfHomeQueue();
+    if (q0 && q0.build && !q0.build.complete && !q0.build.paused) {
+      q0.build = mfShuffleBuildRemaining(q0.build);
+      mfHomeSaveQueue(q0); mfBgBuildNotify(q0);
+    }
+  } catch (e) {}
   try {
     while (gen === mfBgBuild.gen && !document.hidden) {
+      if (!mfBuildLeaseHeartbeat()) break; /* lost lease: stand down */
       let queue = mfHomeQueue();
       if (!queue || !queue.build || queue.build.complete
           || queue.build.paused) break;
-      const remaining = mfRemainingFromBuild(queue.build);
-      if (!remaining.length) {
+      const next = mfNextBuildPuppet(queue.build, Date.now());
+      if (!next.remaining) {
         queue.build.complete = true; queue.build.note = '';
         mfHomeSaveQueue(queue); mfBgBuildNotify(queue); break;
       }
-      const nation = remaining[0];
+      if (!next.nation) {
+        queue.build.note = 'Retrying failed puppets in '
+          + Math.ceil(next.waitMs / 1000) + 's…';
+        mfHomeSaveQueue(queue); mfBgBuildNotify(queue);
+        await mfBgSleep(Math.min(next.waitMs, 30000), gen);
+        continue;
+      }
+      const nation = next.nation;
       const puppet = mfParsePuppets(mfHomeSetup().puppets)
         .find(p => p.nation === nation) || { nation };
-      const since = Date.now() - (queue.build.lastQueryAt || 0);
-      if (queue.build.lastQueryAt && since < 700)
-        await new Promise(r => setTimeout(r, 700 - since));
+      const spacing = Math.max(MF_BUILD_BASE_SPACING_MS,
+        queue.build.spacingMs || MF_BUILD_BASE_SPACING_MS);
+      const waitUntil = Math.max(
+        (queue.build.lastQueryAt || 0) + spacing,
+        queue.build.pauseUntil || 0);
+      if (waitUntil > Date.now())
+        await mfBgSleep(waitUntil - Date.now(), gen);
       if (gen !== mfBgBuild.gen || document.hidden) break;
       queue = mfHomeQueue();
       if (!queue || !queue.build || queue.build.complete
           || queue.build.paused) break;
+      if (!mfBuildLeaseHeartbeat()) break;
       queue.build.lastQueryAt = Date.now(); mfHomeSaveQueue(queue);
       mfBgBuild.controller = typeof AbortController !== 'undefined'
         ? new AbortController() : null;
@@ -2621,22 +2927,50 @@ async function mfRunBackgroundBuild(gen) {
         const out = mfItemsForResult({ nation,
           issues: r.parsed.issues, packs: r.parsed.packs }, queue.build.seq);
         queue.build.seq = out.seq; queue.build.note = '';
+        queue.build.failStreak = 0;
+        queue.build.spacingMs = MF_BUILD_BASE_SPACING_MS;
+        queue.build.pauseUntil = 0;
+        delete queue.build.attempts[nation];
+        delete queue.build.nextRetryAt[nation];
+        queue.build.failed = queue.build.failed
+          .filter(f => !String(f).startsWith(nation + ' ('));
         mfAppendQueueItems(queue.items, out.items);
         if (!queue.build.queried.includes(nation))
           queue.build.queried.push(nation);
         if (!mfRemainingFromBuild(queue.build).length)
           queue.build.complete = true;
         mfHomeSaveQueue(queue); mfBgBuildNotify(queue);
-        if (r.remaining <= 2 && r.reset > 0)
-          await new Promise(r2 => setTimeout(r2, r.reset * 1000));
+        const rlWait = mfRateLimitWaitMs(r.remaining, r.reset);
+        if (rlWait > 0) await mfBgSleep(rlWait, gen);
       } catch (e) {
         if (gen !== mfBgBuild.gen || document.hidden
             || (mfBgBuild.controller
               && mfBgBuild.controller.signal.aborted)) break;
         queue = mfHomeQueue(); if (!queue || !queue.build) break;
-        queue.build.failed.push(nation + ' (' + (e.message || e) + ')');
-        if (!queue.build.queried.includes(nation))
-          queue.build.queried.push(nation);
+        const attempt = (queue.build.attempts[nation] || 0) + 1;
+        const decision = mfBuildFailureDecision(e, attempt,
+          queue.build.failStreak, Date.now());
+        queue.build.attempts[nation] = attempt;
+        queue.build.failStreak = decision.failStreak;
+        queue.build.spacingMs = decision.spacingMs;
+        if (decision.pauseMs)
+          queue.build.pauseUntil = Date.now() + decision.pauseMs;
+        queue.build.failed = queue.build.failed
+          .filter(f => !String(f).startsWith(nation + ' ('));
+        queue.build.failed.push(nation + ' (' + decision.label
+          + (decision.retry ? ', retry ' + attempt + '/'
+              + (MF_BUILD_MAX_ATTEMPTS - 1) : '') + ')');
+        if (decision.retry) {
+          queue.build.nextRetryAt[nation] = decision.nextRetryAt;
+          queue.build.note = decision.label + ' for ' + nation
+            + ' — retrying with backoff; spacing '
+            + decision.spacingMs + 'ms';
+        } else {
+          delete queue.build.nextRetryAt[nation];
+          if (!queue.build.queried.includes(nation))
+            queue.build.queried.push(nation);
+          queue.build.note = '';
+        }
         if (!mfRemainingFromBuild(queue.build).length)
           queue.build.complete = true;
         mfHomeSaveQueue(queue); mfBgBuildNotify(queue);
@@ -2644,6 +2978,10 @@ async function mfRunBackgroundBuild(gen) {
     }
   } finally {
     mfBgBuild.running = false; mfBgBuild.controller = null;
+    if (mfBgBuild.leaseTimer) {
+      clearInterval(mfBgBuild.leaseTimer); mfBgBuild.leaseTimer = null;
+    }
+    mfBuildLeaseRelease();
     mfBgBuildNotify(mfHomeQueue());
   }
 }
@@ -2658,7 +2996,18 @@ function mfStartBackgroundBuild(onUpdate) {
 function mfStopBackgroundBuild() {
   mfBgBuild.gen++;
   if (mfBgBuild.controller) mfBgBuild.controller.abort();
+  if (mfBgBuild.retryTimer) {
+    clearTimeout(mfBgBuild.retryTimer); mfBgBuild.retryTimer = null;
+  }
+  mfBuildLeaseRelease();
 }
+/* Navigation: abort + release so the next page can build at once
+   instead of waiting out the lease or recording a Load failed. */
+try {
+  window.addEventListener('pagehide', () => {
+    if (mfBgBuild.running) mfStopBackgroundBuild();
+  });
+} catch (e) {}
 
 function mfHomeShow() {
   mfSetBranchReason('home: userscript queue dock');
@@ -2864,8 +3213,8 @@ function mfHomeShow() {
   function runBuildHome() {
     mfStartBackgroundBuild(() => {
       const q = mfHomeQueue();
-      if (q && q.build && q.build.failed.length)
-        statusMsg = 'Failed: ' + q.build.failed.join(', ');
+      if (q && q.build && q.build.failed.length && q.build.complete)
+        statusMsg = mfBuildDiagnosticsLine(q);
       else if (statusMsg === 'Building queue…'
           || statusMsg === 'Resuming queue build…'
           || statusMsg === 'Resuming build…') statusMsg = '';
@@ -2975,8 +3324,7 @@ function mfHomeShow() {
   $('mfh-diag').addEventListener('click', async () => {
     queue = mfHomeQueue();
     const text = mfErrorDiagnosticsText()
-      + '\nqueue: ' + (queue ? queue.items.length + ' items idx '
-        + queue.idx + ' build ' + JSON.stringify(queue.build) : 'none')
+      + '\n' + mfBuildDiagnosticsLine(queue)
       + '\nsettings: puppets ' + mfParsePuppets($('mfh-puppets').value).length
       + ' main set ' + ($('mfh-main').value ? 'yes' : 'no')
       + ' password set ' + ($('mfh-shared').value ? 'yes' : 'no');

@@ -1,5 +1,26 @@
 # NS Mobile Farm
 
+## v4.0.4 — random puppet check order
+
+Queue building checks puppets in random order: the puppet list is
+shuffled when a build starts, and the remaining (unqueried) puppets
+are reshuffled on each build resume. The shuffled order is persisted
+in the saved build state, so the order checked is the order saved.
+Includes the v4.0.3 build Load-failed storm fix below.
+
+## v4.0.3 — build Load-failed storm fix
+
+One page builds at a time under a localStorage lease (other pages
+read progress only; navigation aborts the in-flight read and
+releases the lease). Retryable build failures (Load failed, 409,
+429, 5xx) retry up to twice with backoff and adaptive spacing —
+a Load-failed streak widens spacing and pauses the build — and are
+not marked queried until they succeed or exhaust. 404 (ceased) and
+auth failures are terminal. Failed list is deduped, diagnostics are
+compact counts (queried/failed by type, first few names), and
+foreign ad/consent errors no longer file as Mobile Farm errors.
+Existing v4.0.2 queues heal: retryable failed puppets re-enter.
+
 ## v4.0.2 — farm while the queue builds
 
 Next is usable as soon as the first stops arrive. Opening a stop no
@@ -34,7 +55,7 @@ farm stops. The toggle persists; legacy sheet links
 (`mobilefarm=1`) turn it ON so a run never strands. Turning OFF
 reloads with farm markers stripped.
 
-**Migrate:** re-paste v4.0.2, open NationStates, tap Farm ON, open
+**Migrate:** re-paste v4.0.4, open NationStates, tap Farm ON, open
 Settings in the queue dock. Main/password/toggles already in the
 userscript carry over; the puppet list must be entered once here
 (sheet storage is another origin and cannot be read). Build queue,
