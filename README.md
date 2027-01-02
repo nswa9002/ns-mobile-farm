@@ -1,12 +1,19 @@
 # NS Mobile Farm
 
+## v4.0.1 — links-only mode removed
+
+Queue building is API-only in both the userscript dock and the
+legacy sheet. The Links only button, links-only queue, and CORS
+fallback to issues/deck stops are gone; a blocked API read marks
+that puppet failed.
+
 ## v4.0.0 — everything in the userscript (migration)
 
 The sheet is **no longer required**. `ns-mobile-farm.user.js` owns
 settings (main, shared password, puppet list with optional
 `nation,password` overrides, all toggles, sell/gift thresholds),
 streaming API queue build (`q=issues+packs`, sequential, spacing,
-429 retry, links-only fallback), queue state/progress/live-time ETA,
+429 retry), queue state/progress/live-time ETA,
 tap stats, and chain navigation — stored in GM/localStorage on the
 nationstates.net origin.
 
@@ -18,7 +25,7 @@ farm stops. The toggle persists; legacy sheet links
 (`mobilefarm=1`) turn it ON so a run never strands. Turning OFF
 reloads with farm markers stripped.
 
-**Migrate:** re-paste v4.0.0, open NationStates, tap Farm ON, open
+**Migrate:** re-paste v4.0.1, open NationStates, tap Farm ON, open
 Settings in the queue dock. Main/password/toggles already in the
 userscript carry over; the puppet list must be entered once here
 (sheet storage is another origin and cannot be read). Build queue,
@@ -53,7 +60,7 @@ swipe up on it.
 
 | File | What it is |
 |---|---|
-| `index.html` | Legacy/optional sheet + install landing page. Not required since v4.0.0. |
+| `index.html` | Legacy/optional sheet + install landing page. Not required since v4.0.1. |
 | `ns-mobile-farm.user.js` | All-in-one userscript: Farm ON/OFF toggle, queue dock, settings, build, big-button flow. |
 | `card-askbid.user.js` | Standalone one-card ask/bid tapper (card 6271913 S4 only). |
 | `card-market-default.user.js` | Opposite-best ask/bid box defaults on all other card pages. |
@@ -178,7 +185,8 @@ swipe up on it.
    response lands; Next is usable from the first puppet. Tapping Next
    pauses loading, returning to the sheet resumes it — no duplicates.
    If the browser blocks reading the API from the sheet's origin
-   (CORS), it falls back to links-only stops (issues page + deck page).
+   (CORS), that puppet is marked failed — use the userscript queue
+   dock on NationStates instead.
 2. **Next** opens the stop in the same tab. Wrong nation or logged
    out: the bottom bar becomes "Log in as <nation>".
 3. **Issues:** options listed, middle highlighted; the bottom bar
