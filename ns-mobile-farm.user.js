@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         NS Mobile Farm
 // @namespace    ns-mobile-farm
-// @version      4.0.4
-// @description  All-in-one Mobile Farm: Farm ON/OFF toggle on every NationStates page (OFF = normal Safari), userscript-owned queue/settings/progress, one huge fixed button drives everything in inline mode — ONE huge fixed right-side button (tap, swipe up, or any swipe/scroll motion anywhere on the page) drives everything in inline mode — Next, log in, answer, open pack, back to queue. Pack opening feels like a power-pack app: burst, cards dealt one at a time, highest value first, auto-flipped face-up as shown (toggleable, rarity glow); KEEP or SELL never locked — values read from the card before flipping — sell at the standing bid price only when bid >= MV (bid below MV never sells — gift rules or skip; manual Sell disabled) — the Sell button itself becomes Confirm — + localid, disabled with no MV/bid. Optional inline-sell mode: big bar two-tap sells and one-tap gifts pack cards by per-rarity thresholds (gift when value is over 1.00 by default, legendaries always gift, gift beats sell; bid below MV never sells), results pass back to queue. Captcha ("Paperwork Inspection") pages lock the big bar until you solve the captcha yourself, then the bar becomes Proceed and clicks the page's own Proceed control — never solved or bypassed for you. Tap stats count every action tap by type per session and overall (sheet panel + diagnostics). The big bar does NOT lock on tap or on page arrival/navigation; it locks only once a request has actually been dispatched (fetch sent, form submit fired, page ajax clicked) and unlocks immediately when that response returns or errors, with a 15s watchdog auto-release if a dispatched request never returns (captcha lock exempt); per-action spent flags prevent double-taps/double submits without a grey lockout. Skip-queue-between-puppets (default on): after a stop finishes the bar goes straight to the next puppet in the chain, Back to queue stays as the small escape; gift is API c=giftcard prepare+execute in one tap, no page form. Sheet no longer required; legacy sheet links still work and turn Farm ON. Never auto-clicks a restricted action — every login/answer/open/sell is your gesture (card flips are display-only; auto-flip removes the page's "flipped" class (flipped+ready = back showing; ready alone = face showing) in the DOM, display-only, no clicks or requests).
+// @version      4.1.0
+// @description  All-in-one Mobile Farm: Farm ON/OFF toggle on every NationStates page (OFF = normal Safari), userscript-owned queue/settings/progress, one huge fixed button drives everything in inline mode — ONE huge fixed right-side button (tap, swipe up, or any swipe/scroll motion anywhere on the page) drives everything in inline mode — Next, log in, answer, open pack, back to queue. Pack opening feels like a power-pack app: burst, cards dealt one at a time, highest value first, auto-flipped face-up as shown (toggleable, rarity glow); KEEP or SELL never locked — values read from the card before flipping — sell at the standing bid price only when bid >= MV (bid below MV never sells — gift rules or skip; manual Sell disabled) — the Sell button itself becomes Confirm — + localid, disabled with no MV; no bid = Skip. Optional inline-sell mode: big bar two-tap sells and one-tap gifts pack cards by per-rarity thresholds (gift when value is over 1.00 by default, legendaries always gift, gift beats sell; bid below MV never sells), results pass back to queue. Captcha ("Paperwork Inspection") pages lock the big bar until you solve the captcha yourself, then the bar becomes Proceed and clicks the page's own Proceed control — never solved or bypassed for you. Tap stats count every action tap by type per session and overall (sheet panel + diagnostics). The big bar does NOT lock on tap or on page arrival/navigation; it locks only once a request has actually been dispatched (fetch sent, form submit fired, page ajax clicked) and unlocks immediately when that response returns or errors, with a 15s watchdog auto-release if a dispatched request never returns (captcha lock exempt); per-action spent flags prevent double-taps/double submits without a grey lockout. Skip-queue-between-puppets (default on): after a stop finishes the bar goes straight to the next puppet in the chain, Back to queue stays as the small escape; gift is API c=giftcard prepare+execute in one tap, no page form. Sheet no longer required; legacy sheet links still work and turn Farm ON. Never auto-clicks a restricted action — every login/answer/open/sell is your gesture (card flips are display-only; auto-flip removes the page's "flipped" class (flipped+ready = back showing; ready alone = face showing) in the DOM, display-only, no clicks or requests).
 // @match        https://www.nationstates.net/*
 // @exclude      https://www.nationstates.net/page=deck/card=6271913/season=4*
 // @exclude      https://www.nationstates.net/*/page=deck/card=6271913/season=4*
@@ -251,9 +251,9 @@ function mfBidBadge(cands) {
    ONLY when bid >= MV (or there is no MV badge). Bid below MV never
    sells: action 'blocked', button disabled "Bid < MV — no sell"
    (gift rules / skip / keep instead; NOT junk). Equal bid = MV sells.
-   NO bid badge -> the button is Junk instead — even when MV is
-   present, and even with neither MV nor bid. Label always says Junk,
-   one tap, no confirm, so it is never a surprise.
+   NO bid badge -> the button is Skip instead (junk removed v4.1.0:
+   Jeremy does not use it) — card stays in the deck, next card ready.
+   Keep is the other choice.
    mv: number|null (from .deckcard-card-mv); badge: mfBidBadge result;
    freshBid: number|null|undefined from the Sell-tap auction fetch
    (undefined = not fetched yet; null = fetched, no bid anymore).
@@ -273,25 +273,24 @@ function mfSellPricing(mv, badge, freshBid) {
   }
   const belowMv = hasBid && bidN != null && mvN != null && bidN < mvN;
   const canSell = hasBid && !belowMv;
-  const action = belowMv ? 'blocked' : hasBid ? 'sell' : 'junk';
+  const action = belowMv ? 'blocked' : hasBid ? 'sell' : 'skip';
   const price = canSell ? bidN : null;
   const source = price != null ? 'bid' : 'none';
   const note = belowMv
     ? 'Bid ' + mfFormatPrice(bidN) + ' is below MV ' + mfFormatPrice(mvN)
       + ' — never sell; gift rules or skip'
-    : !hasBid ? 'No standing bid — junk it'
+    : !hasBid ? 'No standing bid — Skip or Keep'
     : price == null ? 'Standing bid — price fetched on Sell tap'
     : 'Matches the standing bid';
   return { canSell, action, price, source, mv: mvN, bid: bidN, hasBid,
     belowMv, note,
     label: belowMv ? 'Bid < MV — no sell'
-      : !hasBid ? 'Junk'
+      : !hasBid ? 'Skip (no bid)'
       : price != null ? 'Sell @ ' + mfFormatPrice(price) : 'Sell (has bid)' };
 }
 function mfSellButtonState(badge, hasAuctionUrl, mv) {
   const pr = mfSellPricing(mv, badge);
-  /* Junk needs no auction link — the page's ajax junk button does it. */
-  if (pr.action === 'junk') return { label: pr.label, enabled: true, action: 'junk', pricing: pr };
+  if (pr.action === 'skip') return { label: pr.label, enabled: true, action: 'skip', pricing: pr };
   if (pr.action === 'blocked') return { label: pr.label, enabled: false, action: 'blocked', pricing: pr };
   if (!hasAuctionUrl) return { label: 'No card link', enabled: false, action: 'sell', pricing: pr };
   return { label: pr.label, enabled: true, action: 'sell', pricing: pr };
@@ -425,7 +424,6 @@ function mfNextCardState(current, action) {
   if (action === 'sell') return 'sold';
   if (action === 'placed') return 'placed';
   if (action === 'keep' || action === 'kept') return 'kept';
-  if (action === 'junk' || action === 'junked') return 'junked';
   if (action === 'gift' || action === 'gifted') return 'gifted';
   if (action === 'skip' || action === 'skipped') return 'skipped';
   if (action === 'pending') return 'pending';
@@ -445,13 +443,8 @@ function mfSafeDecode(s) {
 function mfCanonNationName(nation) {
   return String(nation || '').trim().toLowerCase().replace(/\s+/g, '_');
 }
-/* Broader pack-card count for fetched HTML: containers, else junk
-   buttons (one per card) if the container class changed. */
 function mfCountPackCards(html) {
-  const s = String(html || '');
-  const containers = (s.match(/deckcard-container/g) || []).length;
-  const junks = (s.match(/deckcard-junk-button/g) || []).length;
-  return Math.max(containers, junks);
+  return (String(html || '').match(/deckcard-container/g) || []).length;
 }
 function mfStripHtmlText(html) {
   return mfDecodeEntities(String(html || '')
@@ -791,7 +784,6 @@ function mfPackSummary(cards) {
   const sold = list.filter(c => c.state === 'sold');
   const placed = list.filter(c => c.state === 'placed');
   const pending = list.filter(c => c.state === 'pending');
-  const junked = list.filter(c => c.state === 'junked');
   const gifted = list.filter(c => c.state === 'gifted');
   const skipped = list.filter(c => c.state === 'skipped');
   const sum = (arr, f) => arr.reduce((a, c) => a + (f(c) || 0), 0);
@@ -805,12 +797,11 @@ function mfPackSummary(cards) {
   const parts = ['Kept ' + kept.length];
   if (sold.length) parts.push('Sold ' + sold.length + ' for ' + mfFormatPrice(sum(sold, c => c.sellPrice)));
   if (placed.length) parts.push(placed.length + ' ask' + (placed.length === 1 ? '' : 's') + ' placed @ ' + mfFormatPrice(sum(placed, c => c.sellPrice)));
-  if (junked.length) parts.push('Junked ' + junked.length);
   if (gifted.length) parts.push('Gifted ' + gifted.length);
   if (skipped.length) parts.push('Skipped ' + skipped.length);
   if (pending.length) parts.push(pending.length + ' to verify');
   if (best) parts.push('Best: ' + best.name + ' (' + mfFormatPrice(best.value) + ')');
-  return { kept: kept.length, sold: sold.length, placed: placed.length, junked: junked.length,
+  return { kept: kept.length, sold: sold.length, placed: placed.length,
     pending: pending.length, gifted: gifted.length, skipped: skipped.length, soldTotal, keptValue, best,
     label: parts.join(' · ') };
 }
@@ -893,7 +884,7 @@ function mfDeckProgress(states, current) {
     ? 'Card ' + Math.min(done + 1, total) + '/' + total : '' };
 }
 
-/* API card commands : junk/gift via api.cgi two-step
+/* API card command: gift via api.cgi two-step
    prepare/execute, same pattern as giftcard in community code.
    Params are pure so assembly is unit-tested. */
 function mfApiCommandParams(command, nation, cardId, season, extra, mode, token) {
@@ -921,9 +912,6 @@ function mfApiFailureMessage(phase, status, text, detail) {
   return phase + ' failed (HTTP ' + status + ')'
     + (err ? ': ' + err : detail ? ': ' + detail : '');
 }
-function mfJunkRoute(hasPassword, cardId, season) {
-  return (hasPassword && cardId && season) ? 'api' : 'page';
-}
 function mfGiftButtonState(main, current) {
   const m = mfCanonNationName(main), c = mfCanonNationName(current);
   if (!m) return { label: 'Gift → main', enabled: false, reason: 'no-main' };
@@ -939,10 +927,10 @@ function mfGiftButtonState(main, current) {
    and bid) is OVER the gift threshold — default 1.00 for every
    rarity, so exactly 1.00 does not gift — and legendaries always
    gift regardless of value. Gift takes precedence over sell.
-   JV (junk value, the gift fee): common .01 uncommon .05 rare .10
+   Gift fee by rarity: common .01 uncommon .05 rare .10
    ultra-rare .20 epic .50 legendary 1.00. */
 var MF_RARITIES=['common','uncommon','rare','ultra-rare','epic','legendary'];
-var MF_JUNK_VALUES={common:0.01,uncommon:0.05,rare:0.10,'ultra-rare':0.20,epic:0.50,legendary:1.00};
+var MF_GIFT_FEE_VALUES={common:0.01,uncommon:0.05,rare:0.10,'ultra-rare':0.20,epic:0.50,legendary:1.00};
 function mfCanonRarity(r){var s=String(r||'').toLowerCase().replace(/[\s_]+/g,'-');
   if(s==='ultra')s='ultra-rare';return MF_RARITIES.indexOf(s)>=0?s:'';}
 function mfDefaultSellCfg(){var r={};MF_RARITIES.forEach(function(k){
@@ -955,7 +943,7 @@ function mfDefaultSellCfg(){var r={};MF_RARITIES.forEach(function(k){
    (A value deliberately set to exactly the old default cannot be
    told apart from untouched, so it migrates too.) */
 function mfLegacySellDefaults(k){return {sellEnabled:true,sellMin:0,
-  giftEnabled:true,giftMin:Math.round(MF_JUNK_VALUES[k]*200)/100,
+  giftEnabled:true,giftMin:Math.round(MF_GIFT_FEE_VALUES[k]*200)/100,
   giftAlways:false};}
 function mfNumOr(v,d){var n=parseFloat(v);return isFinite(n)&&n>=0?n:d;}
 function mfNormalizeSellCfg(cfg){
@@ -1032,19 +1020,20 @@ function mfInlineSellDecision(card,cfg){
   return Object.assign(base,{action:'sell',reason:'bid'});
 }
 /* Results pass-back in the return URL: compact counts + total cents.
-   mfResults=v1.s<sold>.g<gifted>.k<kept>.j<junked>.p<placed>.x<skipped>.t<cents> */
+   mfResults=v1.s<sold>.g<gifted>.k<kept>.p<placed>.x<skipped>.t<cents>
+   (legacy .j<junked> still decodes, counted as skipped) */
 function mfEncodeResults(r){r=r||{};
   var n=function(v){return Math.max(0,Math.round(v||0));};
-  return 'v1.s'+n(r.sold)+'.g'+n(r.gifted)+'.k'+n(r.kept)+'.j'+n(r.junked)
+  return 'v1.s'+n(r.sold)+'.g'+n(r.gifted)+'.k'+n(r.kept)
     +'.p'+n(r.placed)+'.x'+n(r.skipped)+'.t'+n((r.soldTotal||0)*100);}
 function mfDecodeResults(str){
-  var out={sold:0,gifted:0,kept:0,junked:0,placed:0,skipped:0,soldTotal:0};
+  var out={sold:0,gifted:0,kept:0,placed:0,skipped:0,soldTotal:0};
   if(!str||String(str).indexOf('v1.')!==0)return out;
   String(str).split('.').forEach(function(part){
     var m=part.match(/^([sgkjpxt])(\d+)$/);if(!m)return;
     var v=parseInt(m[2],10);
     if(m[1]==='s')out.sold=v;else if(m[1]==='g')out.gifted=v;
-    else if(m[1]==='k')out.kept=v;else if(m[1]==='j')out.junked=v;
+    else if(m[1]==='k')out.kept=v;else if(m[1]==='j')out.skipped+=v;
     else if(m[1]==='p')out.placed=v;else if(m[1]==='x')out.skipped=v;
     else if(m[1]==='t')out.soldTotal=v/100;});
   return out;}
@@ -1746,7 +1735,7 @@ function mfSweepStep(state, ev, opts) {
    link/button itself (issue options included) — a sweep starting
    ON an option must not also answer with the highlighted one.
    Manual pack processing keeps its own card swipe (keep/gift/
-   sell/junk), so the card row is excluded there; in inline-sell
+   sell/skip), so the card row is excluded there; in inline-sell
    the bar IS Sell/Gift/Confirm, so the card counts. */
 function mfSweepStart(info, ctx) {
   const i = info || {}, c = ctx || {};
@@ -2029,11 +2018,11 @@ function mfAnyInputEvent(kind, detail) {
    Identification: tool + version + author contact (repo) + user.
    Trigger classes: answering an issue is tap-on-bar or one discrete
    shake (single motion + stop lockout) only; restricted
-   card actions (open pack / sell / gift / junk) need a fresh discrete
+   card actions (open pack / sell / gift) need a fresh discrete
    gesture (tap anywhere or a deliberate 48px alternating sweep);
    any-input tiny motion, key, wheel, mouse-move and momentum
    scroll fire ONLY non-restricted navigation states. */
-const MF_VERSION = '4.0.4';
+const MF_VERSION = '4.1.0';
 function mfScriptId(main) {
   const m = mfCanonNationName(main) || 'unknown';
   return 'MobileFarm_' + MF_VERSION.replace(/\./g, '_')
@@ -2045,7 +2034,7 @@ function mfActionClass(label, current) {
   if (current === 'pack') return 'restricted';
   const l = String(label || '');
   if (/answer/i.test(l)) return 'answer';
-  if (/open (next )?pack|confirm sell|\bsell\b|\bgift\b|\bjunk\b/i.test(l))
+  if (/open (next )?pack|confirm sell|\bsell\b|\bgift\b/i.test(l))
     return 'restricted';
   return 'navigation';
 }
@@ -2422,6 +2411,74 @@ function mfIsHomeReturn(search) {
 }
 
 
+/* ---- login loop guard (v4.1.0, pure; unit-tested) ----
+   A failed login (wrong/override password, ceased nation) used to
+   bounce straight back to the same Log in screen with no reason and
+   no escape but Back — the "log in x puppet loop". Now: canonical
+   nation comparison, password source named, attempts tracked, and
+   a Skip-puppet escape on the login screen. */
+function mfLoginDecision(ctx) {
+  const c = ctx || {};
+  const target = mfCanonNationName(c.target);
+  const logged = mfCanonNationName(c.logged);
+  if (!target) return { needLogin: false, reason: 'no-target', target, logged };
+  if (logged && logged === target)
+    return { needLogin: false, reason: 'already-logged-in', target, logged };
+  if (c.loggedOut) return { needLogin: true, reason: 'logged-out', target, logged };
+  if (c.hasLoggedInEl && logged && logged !== target)
+    return { needLogin: true, reason: 'wrong-nation', target, logged };
+  if (c.isDilemma && !c.hasDilemmaPaper && !c.isEnact)
+    return { needLogin: true, reason: 'dilemma-no-paper', target, logged };
+  return { needLogin: false, reason: 'no-login-signal', target, logged };
+}
+function mfPasswordForNation(creds, nation) {
+  const c = creds || {};
+  const target = mfCanonNationName(nation);
+  for (const k of Object.keys(c.overrides || {})) {
+    if (mfCanonNationName(k) === target && c.overrides[k])
+      return { password: c.overrides[k], source: 'override' };
+  }
+  if (c.shared) return { password: c.shared, source: 'shared' };
+  return { password: '', source: 'none' };
+}
+const MF_LOGIN_LOOP_WINDOW_MS = 15 * 60 * 1000;
+function mfLoginAttemptState(prev, nation, itemId, now) {
+  const p = (prev && typeof prev === 'object') ? prev : null;
+  const same = p && mfCanonNationName(p.nation) === mfCanonNationName(nation)
+    && String(p.itemId || '') === String(itemId || '')
+    && (now - (Number(p.lastAt) || 0)) < MF_LOGIN_LOOP_WINDOW_MS;
+  const attempts = same ? (Number(p.attempts) || 0) : 0;
+  return { attempts, loop: attempts >= 1,
+    reason: attempts >= 1
+      ? 'login already tried ' + attempts + 'x for '
+        + mfCanonNationName(nation).replace(/_/g, ' ')
+        + ' and it did not take — wrong password for this puppet?'
+      : '' };
+}
+function mfRecordLoginAttempt(prev, nation, itemId, now) {
+  const st = mfLoginAttemptState(prev, nation, itemId, now);
+  return { nation: mfCanonNationName(nation), itemId: String(itemId || ''),
+    attempts: st.attempts + 1, lastAt: now };
+}
+/* Skip every queued stop for one puppet (login loop escape).
+   Returns {queue, skipped}; queue is a copy, input untouched. */
+function mfSkipPuppetInQueue(queue, nation) {
+  const q = mfNormalizeQueue(queue);
+  if (!q) return { queue: null, skipped: 0 };
+  const target = mfCanonNationName(nation);
+  let skipped = 0;
+  q.items = q.items.map(it => {
+    if (it.status === 'todo' && mfCanonNationName(it.nation) === target) {
+      skipped++;
+      return Object.assign({}, it, { status: 'skipped' });
+    }
+    return it;
+  });
+  while (q.idx < q.items.length && q.items[q.idx].status !== 'todo') q.idx++;
+  return { queue: q, skipped };
+}
+
+
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     mfPickOpenPack, mfDeckIndicatesPacks, mfWithMarkers,
@@ -2441,8 +2498,8 @@ if (typeof module !== 'undefined' && module.exports) {
     mfDeckNextIndex, mfDeckProgress,
     mfSellFlowTransition, mfProcessedAdvance,
     mfApiCommandParams, mfParseApiSuccess, mfParseApiError,
-    mfApiFailureMessage, mfJunkRoute, mfGiftButtonState,
-    MF_RARITIES, MF_JUNK_VALUES, mfCanonRarity, mfDefaultSellCfg,
+    mfApiFailureMessage, mfGiftButtonState,
+    MF_RARITIES, MF_GIFT_FEE_VALUES, mfCanonRarity, mfDefaultSellCfg,
     mfNormalizeSellCfg, mfEncodeSellCfg, mfDecodeSellCfg,
     mfInlineSellDecision, mfEncodeResults, mfDecodeResults,
     mfBuildReturnUrl, mfShouldActivate, mfIsAskBidCardPage, MF_ACTIVE_WINDOW_MS,
@@ -2479,7 +2536,7 @@ if (typeof module !== 'undefined' && module.exports) {
     mfBuildLeaseDecision, mfNormalizeBuildState, mfNextBuildPuppet,
     mfBuildDiagnosticsLine,
     mfAppendQueueItems, mfNormalizeQueue, mfQueueCurrent,
-    mfApplyDoneToQueue, mfQueueProgress, mfFarmEnabledDecision,
+    mfApplyDoneToQueue, mfQueueProgress, mfFarmEnabledDecision, mfLoginDecision, mfPasswordForNation, mfLoginAttemptState, mfRecordLoginAttempt, mfSkipPuppetInQueue, MF_LOGIN_LOOP_WINDOW_MS,
     mfIsHomeReturn,
     mfIsLoadFailed, mfRequestFailureMessage, mfLabelRequestError,
   };
@@ -3822,13 +3879,12 @@ function main() {
 
   /* ---- login switching (adapted from Kractero's Simple Card Switcher,
          Enter key replaced by one giant tap button) ---- */
-  let needLogin = false;
-  if (targetNation) {
-    if (loggedOut) needLogin = true;
-    else if (loggedInEl && loggedNation && loggedNation !== targetNation) needLogin = true;
-    /* template-overall=none pages may have no login banner at all; a dilemma
-       URL with no dilemma paper means we're not logged in as that nation. */
-    else if (isDilemma && !hasDilemmaPaper && !isEnact) needLogin = true;
+  const loginDecision = mfLoginDecision({ target: targetNation,
+    logged: loggedNation, loggedOut, hasLoggedInEl: !!loggedInEl,
+    isDilemma, hasDilemmaPaper, isEnact });
+  const needLogin = loginDecision.needLogin;
+  if (!needLogin && loginDecision.reason === 'already-logged-in') {
+    try { localStorage.removeItem('mf_login_attempt'); } catch (e) {}
   }
   /* Captcha interstitial ("Paperwork Inspection") wins over every
      other branch: whatever stop we were heading to, the captcha must
@@ -3845,7 +3901,7 @@ function main() {
     return;
   }
 
-  if (needLogin && targetNation) { mfBranch = 'login'; mfSetBranchReason('login: need ' + targetNation); showLogin(targetNation); showDiag(); return; }
+  if (needLogin && targetNation) { mfBranch = 'login'; mfSetBranchReason('login: need ' + targetNation + ' (' + loginDecision.reason + ', logged=' + (loginDecision.logged || 'none') + ')'); showLogin(targetNation); showDiag(); return; }
 
   if (isDilemma && hasDilemmaPaper) { mfBranch = 'dilemma'; mfSetBranchReason('dilemma: paper found'); compactDilemma(); showDiag(); return; }
 
@@ -5444,7 +5500,7 @@ function main() {
      (highest value first) and auto-flipped face-up as shown
      (toggleable; DOM/CSS forced face-up, display only, no clicks) with rarity glow; then two options —
      KEEP or SELL at the standing bid price; NO bid badge -> the
-     button is Junk (page ajax junk, one tap). Bid/MV labels read
+     button is Skip (no bid). Bid/MV labels read
      from DOM badges (no automatic
      fetches); Sell tap fetches fresh bid+localid and that same
      button becomes ✓ Confirm @ fresh bid price (Keep becomes
@@ -5578,7 +5634,7 @@ function main() {
         const seen = Array.from(new Set(cards.flatMap(c => c.info.badgeClasses)))
           .slice(0, 24);
         statusEl.textContent = 'No bid badge found on any card — buttons read ' +
-          'Junk. Card element classes seen: ' + (seen.join(', ') || '(none)') +
+          'Card element classes seen: ' + (seen.join(', ') || '(none)') +
           ' — screenshot this if a card actually has a bid.';
       }
     }
@@ -5628,7 +5684,7 @@ function main() {
     const link = container.querySelector('.deckcard-info-cardlink a, a[href*="card="]');
     const mvEl = container.querySelector('.deckcard-card-mv');
     const rarityEl = container.querySelector('[class*="rarity"]');
-    const junkBtn = container.querySelector('.deckcard-junk-button');
+    const metaBtn = container.querySelector('.deckcard-junk-button');
     const img = container.querySelector('img');
     const nameCands = Array.from(container.querySelectorAll('*')).map(el => ({
       className: typeof el.className === 'string' ? el.className : '',
@@ -5645,7 +5701,7 @@ function main() {
       || (link && link.textContent.trim()) || 'Card';
     const buyersEl = container.querySelector('.deckcard-card-buyers');
     const badgeText = buyersEl ? buyersEl.textContent.replace(/\s+/g, ' ').trim() : '';
-    const rarity = (junkBtn && junkBtn.dataset && junkBtn.dataset.rarity)
+    const rarity = (metaBtn && metaBtn.dataset && metaBtn.dataset.rarity)
       || (rarityEl && rarityEl.textContent.trim()) || '';
     const badgeCands = Array.from(container.querySelectorAll('*')).map(el => ({
       className: typeof el.className === 'string' ? el.className : '',
@@ -5661,8 +5717,8 @@ function main() {
     const mvParsed = mfParsePrice(mv);
     const linkCard = mfParseCardLink(link ? link.href : '');
     return {
-      cardId: (junkBtn && junkBtn.dataset && junkBtn.dataset.cardid) || linkCard.cardId,
-      season: (junkBtn && junkBtn.dataset && junkBtn.dataset.season) || linkCard.season,
+      cardId: (metaBtn && metaBtn.dataset && metaBtn.dataset.cardid) || linkCard.cardId,
+      season: (metaBtn && metaBtn.dataset && metaBtn.dataset.season) || linkCard.season,
       badge,
       value: mfCardValue(badge, mv),
       badgeClasses,
@@ -5672,7 +5728,7 @@ function main() {
       mv,
       mvNum: mvParsed != null && mvParsed > 0 ? mvParsed : null,
       href: link ? link.href : '',
-      junkBtn,
+      metaBtn,
     };
   }
 
@@ -5774,7 +5830,7 @@ function main() {
     const wrap = document.createElement('div');
     wrap.className = 'mf-card-wrap';
     /* Buttons ABOVE the card : value/name, then
-       Keep / Gift to main / Sell-or-Junk, note, then the card. */
+       Keep / Gift to main / Sell-or-Skip, note, then the card. */
     wrap.innerHTML =
       '<div class="mf-card-value"></div>' +
       '<div class="mf-card-name"></div>' +
@@ -5878,11 +5934,11 @@ function main() {
     }
     card.sellBtn.classList.toggle('mf-confirming', confirming);
     card.keepBtn.classList.toggle('mf-canceling', confirming);
-    card.sellBtn.classList.toggle('mf-junking', !confirming && st.action === 'junk');
+    card.sellBtn.classList.toggle('mf-skipping', !confirming && st.action === 'skip');
     card.sellBtn.classList.toggle('mf-nobid', !confirming && !st.enabled);
     /* Only another card's in-flight action, submitting, or
        already-decided disables the pair; never flip-locked, and
-       no-bid Junk is always live . */
+       no-bid Skip is always live . */
     const pairLocked = card.state !== 'open' || card.submitting
       || (mfBusy && !confirming);
     card.sellBtn.disabled = pairLocked || (!confirming && !st.enabled);
@@ -5900,6 +5956,14 @@ function main() {
     statusEl.textContent = '';
     mfVibrate(15);
     mfMarkCard(card, cards, titleEl, 'kept', 'Kept ');
+    return true;
+  }
+  /* No-bid Skip (junk removed v4.1.0): card stays in deck. */
+  function mfSkipCard(card, cards, titleEl, statusEl) {
+    if (card.confirm || mfBusy || card.state !== 'open') return false;
+    statusEl.textContent = 'Skipped ' + card.info.name + ' — left in deck.';
+    mfVibrate(15);
+    mfMarkCard(card, cards, titleEl, 'skipped', 'Skipped (no bid)');
     return true;
   }
 
@@ -6099,7 +6163,7 @@ function main() {
           const pr = mfSellPricing(card.info.mvNum, card.badge);
           stamps[k].textContent = card.confirm
             ? '✓ CONFIRM @ ' + mfFormatPrice(card.confirm.price)
-            : pr.action === 'junk' ? 'JUNK'
+            : pr.action === 'skip' ? 'SKIP (NO BID)'
               : pr.action === 'blocked' ? 'BID < MV — NO SELL'
               : (pr.price != null ? 'SELL @ ' + mfFormatPrice(pr.price) : 'SELL');
         }
@@ -6146,15 +6210,15 @@ function main() {
       const act = mfSwipeAction(dir);
       if (!act) { reset(); return; }
       if (act === 'sell' && !card.confirm
-        && mfSellPricing(card.info.mvNum, card.badge).action === 'junk') {
-        /* No bid: swipe right junks (same as the Junk button). */
+        && mfSellPricing(card.info.mvNum, card.badge).action === 'skip') {
+        /* No bid: swipe right skips (same as the Skip button). */
         el.style.transition = 'transform .3s ease, opacity .3s ease';
         el.style.transform = 'translate(120vw,6vh) rotate(18deg)';
         el.style.opacity = '0';
         setStamps(0, 0);
         await mfSleep(ultraLight ? 0 : 310);
         el.style.transition = ''; el.style.transform = ''; el.style.opacity = '';
-        await mfJunkCard(card, cards, titleEl, statusEl);
+        mfSkipCard(card, cards, titleEl, statusEl);
         return;
       }
       if (card.confirm) {
@@ -6206,13 +6270,6 @@ function main() {
   }
 
 
-  /* No-bid Junk : one tap, no confirm — click the card's
-     real .deckcard-junk-button and let the page's own ajax junk do
-     it. window.confirm is suppressed for the duration and any DOM
-     confirmation is clicked through. Completion = container/junk
-     button removed or disabled, or card content changed; 4s with
-     no visible change = honest message, card stays, no auto-retry.
-     Sequential: busy-lock held until the ajax settles. */
   /* API card command : prepare (X-Password) -> token +
      X-Pin -> execute. Password from ⚙ settings, sent only to
      nationstates.net. One manual action, sequential, no auto-retry.
@@ -6247,7 +6304,7 @@ function main() {
       mfEndRequestLock(); /* response returned (or errored): unlock now */
     }
   }
-  /* API command step 1: prepare -> {token, pin}. Gift/junk run
+  /* API command step 1: prepare -> {token, pin}. Gift runs
      prepare+execute from the one tap; sell keeps its two taps. */
   async function mfApiPrepare(command, card, extra) {
     const { nation, password } = mfApiCreds(card);
@@ -6289,37 +6346,14 @@ function main() {
           : '') };
     }
   }
-  /* Manual junk/gift: prepare+execute in the one tap, as before. */
+  /* Manual gift: prepare+execute in the one tap, as before. */
   async function mfApiCardCommand(command, card, extra) {
     const prep = await mfApiPrepare(command, card, extra);
     if (!prep.ok) return prep;
     return mfApiExecute(command, card, extra, prep);
   }
 
-  /* Junk via API first ; fallback to page ajax junk. */
-  async function mfJunkCard(card, cards, titleEl, statusEl) {
-    if (mfBusy || card.state !== 'open' || card.confirm) return false;
-    const creds = loadCreds();
-    const nation = loggedNation || targetNation || '';
-    const hasPw = !!(creds.overrides[nation] || creds.shared);
-    if (mfJunkRoute(hasPw, card.info.cardId, card.info.season) === 'api') {
-      mfSetBusy(cards, true);
-      statusEl.textContent = 'Junking ' + card.info.name + ' via API…';
-      const r = await mfApiCardCommand('junkcard', card, {});
-      if (r.ok) {
-        statusEl.textContent = 'Junked ' + card.info.name + ' via API — next card ready.';
-        mfVibrate(20);
-        mfMarkCard(card, cards, titleEl, 'junked', 'Junked (API)');
-        return true;
-      }
-      mfSetBusy(cards, false);
-      statusEl.textContent = 'API junk failed (' + r.message
-        + ') — falling back to page junk button…';
-    }
-    return mfPageJunkCard(card, cards, titleEl, statusEl);
-  }
-
-  /* Gift to main via API giftcard (fee = junk value). */
+  /* Gift to main via API giftcard. */
   async function mfGiftCard(card, cards, titleEl, statusEl) {
     if (mfBusy || card.state !== 'open' || card.confirm) return false;
     const gs = mfGiftButtonState(mainNation, loggedNation || targetNation);
@@ -6348,91 +6382,20 @@ function main() {
     return false;
   }
 
-  async function mfPageJunkCard(card, cards, titleEl, statusEl) {
-    if (mfBusy || card.state !== 'open' || card.confirm) return false;
-    const junkBtn = card.container.querySelector('.deckcard-junk-button')
-      || card.info.junkBtn;
-    if (!junkBtn) {
-      statusEl.textContent = 'No junk button found on ' + card.info.name +
-        ' — Keep it, or junk it on the deck page.';
-      return false;
-    }
-    mfSetBusy(cards, true);
-    statusEl.textContent = 'Junking ' + card.info.name + '…';
-    const before = {
-      cls: card.container.className || '',
-      text: (card.container.textContent || '').length,
-    };
-    const origConfirm = window.confirm;
-    window.confirm = () => true;
-    let done = false;
-    const clickedDlgBtns = new Set();
-    try {
-      junkBtn.click(); /* page ajax dispatched */
-      /* Exempt junkBtn from the lock's disabling (v3.50.0): the
-         settle check below must never read OUR OWN lock as the
-         page confirming the junk. Before this, mfLockBar disabled
-         .deckcard-junk-button and the first poll saw
-         junkBtn.disabled, declared "Junked" and unlocked ~120ms
-         in — while the ajax was still in flight, and even if it
-         went on to fail. Pointer-events off stops a second direct
-         tap without touching disabled state. */
-      try { junkBtn.style.pointerEvents = 'none'; } catch (e) {}
-      mfLockBar('Junking…', { except: junkBtn });
-      const deadline = Date.now() + 4000;
-      while (Date.now() < deadline) {
-        await mfSleep(120);
-        /* DOM confirmation dialog: click its confirm/junk/yes button. */
-        const dlgBtn = Array.from(document.querySelectorAll(
-          'button, input[type="submit"], input[type="button"]'))
-          .find(b => !b.closest('#mf-pack-panel, #mf-pack-cards')
-            && b.id !== 'mf-primary' && b.id !== 'mf-pack'
-            && b.offsetParent !== null
-            && /^(confirm|junk|yes|ok)\b/i.test((b.textContent || b.value || '').trim()));
-        if (dlgBtn && !clickedDlgBtns.has(dlgBtn)) {
-          clickedDlgBtns.add(dlgBtn); /* one click per dialog button */
-          dlgBtn.disabled = false; dlgBtn.click(); continue;
-        }
-        /* Settled = the PAGE changed the card. junkBtn.disabled is
-           deliberately NOT a signal: our lock disables page
-           controls, so it proves nothing about the junk (v3.50.0). */
-        if (!document.contains(card.container)
-          || !document.contains(junkBtn)
-          || (card.container.className || '') !== before.cls
-          || (card.container.textContent || '').length !== before.text) {
-          done = true; break;
-        }
-      }
-    } catch (e) { /* fall through to no-change message */ }
-    window.confirm = origConfirm;
-    mfUnlockBar(); /* ajax settled (or timed out): unlock now */
-    if (done) {
-      statusEl.textContent = 'Junked ' + card.info.name + ' — next card ready.';
-      mfVibrate(20);
-      mfMarkCard(card, cards, titleEl, 'junked', 'Junked ');
-      return true;
-    }
-    try { junkBtn.style.pointerEvents = ''; } catch (e) {}
-    statusEl.textContent = 'Junk showed no change for ' + card.info.name +
-      ' — it may not have junked. Nothing auto-retried; tap Junk again or Keep.';
-    mfSetBusy(cards, false);
-    return false;
-  }
-
   /* Sell tap = preparation only: fetch the auction page FRESH for the
      current bid + localid, price = the fresh bid price, then the SAME
      button becomes ✓ Confirm @ price (Keep becomes ✕ Cancel).
-     No bid badge -> Junk instead (mfJunkCard). Bid below MV never
+     No bid badge -> Skip instead. Bid below MV never
      sells (button disabled; swipe guarded here too). Fresh bid gone ->
-     button reverts to Junk; fresh bid below MV aborts with no Confirm.
+     button reverts to Skip; fresh bid below MV aborts with no Confirm.
      Submit only on Confirm, with that localid.
      Fetch failure reverts the button to plain Sell. */
   async function mfSellTap(card, cards, titleEl, statusEl) {
     if (card.confirm) return mfSubmitSellConfirm(card, cards, titleEl, statusEl);
     if (mfBusy || card.state !== 'open') return;
     const prePricing = mfSellPricing(card.info.mvNum, card.badge);
-    if (prePricing.action === 'junk') {
-      return mfJunkCard(card, cards, titleEl, statusEl);
+    if (prePricing.action === 'skip') {
+      return mfSkipCard(card, cards, titleEl, statusEl);
     }
     if (prePricing.action === 'blocked') {
       statusEl.textContent = 'Bid below MV for ' + card.info.name
@@ -6467,12 +6430,12 @@ function main() {
     const pricing = mfSellPricing(card.info.mvNum, card.badge, freshBid);
     if (!pricing.canSell || pricing.price == null) {
       /* Fresh bid below MV: abort, nothing submits, no Confirm.
-         Bid vanished since the badge: button is now Junk. */
+         Bid vanished since the badge: button is now Skip. */
       statusEl.textContent = pricing.belowMv
         ? 'Fresh bid ' + mfFormatPrice(pricing.bid) + ' is below MV '
           + mfFormatPrice(pricing.mv) + ' for ' + card.info.name
           + ' — sale aborted, nothing submitted. Keep or Gift instead.'
-        : 'Bid gone for ' + card.info.name + ' — tap Junk or Keep.';
+        : 'Bid gone for ' + card.info.name + ' — tap Skip or Keep.';
       card.sellPhase = mfSellFlowTransition(card.sellPhase, 'fetch-failed');
       mfSetBusy(cards, false);
       mfRenderSellButton(card);
@@ -6578,7 +6541,7 @@ function main() {
   function mfResultsFromCards(cards) {
     const sum = mfPackTotals(cards || []);
     return { sold: sum.sold, gifted: sum.gifted, kept: sum.kept,
-      junked: sum.junked, placed: sum.placed, skipped: sum.skipped || 0,
+      placed: sum.placed, skipped: sum.skipped || 0,
       soldTotal: sum.soldTotal };
   }
   function mfFoldResults() {
@@ -6910,7 +6873,13 @@ function main() {
     document.querySelectorAll('form input[type="submit"], form button').forEach(el => { el.disabled = true; });
 
     const creds = loadCreds();
-    const password = creds.overrides[nation] || creds.shared || '';
+    const pwInfo = mfPasswordForNation(creds, nation);
+    const password = pwInfo.password;
+    let loginAttemptPrev = null;
+    try { loginAttemptPrev = JSON.parse(safeLs('mf_login_attempt') || 'null'); }
+    catch (e) {}
+    const loginLoop = mfLoginAttemptState(loginAttemptPrev, nation,
+      itemId, Date.now());
 
     const wrap = document.createElement('div');
     wrap.id = 'mf-login';
@@ -6927,10 +6896,38 @@ function main() {
       loginStatus.textContent = 'Tap not sent: ' + reason
         + ' — tap Log in again.';
     };
+    loginStatus.textContent = (loginLoop.loop
+      ? '⚠ ' + loginLoop.reason + ' '
+      : '')
+      + 'Logged in as: ' + (loggedNation
+        ? loggedNation.replace(/_/g, ' ') : 'nobody')
+      + ' · password: ' + pwInfo.source
+      + (password ? ' (len ' + password.length + ')' : '');
+    /* Escape hatch: skip every queued stop for this puppet so a
+       login loop can never strand the run. */
+    const skipBtn = document.createElement('button');
+    skipBtn.type = 'button';
+    skipBtn.textContent = 'Skip ' + nation.replace(/_/g, ' ')
+      + ' (all its stops)';
+    skipBtn.style.cssText = 'display:block;margin:14px auto;'
+      + 'min-height:48px;padding:10px 18px;border-radius:10px;'
+      + 'border:1px solid #c9a227;background:#24365e;color:#f2e9d0;'
+      + 'font:700 16px -apple-system,system-ui,sans-serif';
+    skipBtn.addEventListener('click', () => {
+      try {
+        const r = mfSkipPuppetInQueue(mfHomeQueue(), nation);
+        if (r.queue) mfHomeSaveQueue(r.queue);
+        localStorage.removeItem('mf_login_attempt');
+        localStorage.removeItem('mf_chain');
+      } catch (e) {}
+      location.href = 'https://www.nationstates.net/nation='
+        + encodeURIComponent(nation) + '?mfhome=1';
+    });
+    wrap.appendChild(skipBtn);
 
     if (!password) {
       const note = document.createElement('p');
-      note.textContent = 'No password saved yet. Tap ⚙ Settings (top-right), enter your shared puppet password — it lives only on this phone — enter the same password in the sheet too, for its API queue — then come back.';
+      note.textContent = 'No password saved yet. Tap ⚙ Settings (top-right), enter your shared puppet password — it lives only on this phone — or add a nation,password override for this puppet — then come back.';
       wrap.appendChild(note);
       document.body.appendChild(wrap);
       mfRenderProgress();
@@ -6988,6 +6985,11 @@ function main() {
         + nation.replace(/_/g, ' ') + '…';
       form.action = mfStampIdentified(form.action, main);
       form.dataset.mfLoginSpent = '1';
+      try {
+        localStorage.setItem('mf_login_attempt', JSON.stringify(
+          mfRecordLoginAttempt(loginAttemptPrev, nation, itemId,
+            Date.now())));
+      } catch (e) {}
       mfTap('login', nation);
       mfBarLocked = true;
       mfArmLockWatchdog(false);
@@ -7412,7 +7414,7 @@ function main() {
       .mf-card-actions button:active{filter:brightness(1.25)}
       .mf-card-actions button:disabled{opacity:.35;box-shadow:none}
       .mf-card-actions .mf-nobid{background:#1d2c4a;color:#b3a888;border:1px solid #33456b}
-      .mf-card-actions .mf-junking{background:#a33b3b;
+      .mf-card-actions .mf-skipping{background:#a33b3b;
         color:#fff;box-shadow:none}
       .mf-card-done{opacity:.55}
       .mf-card-done .mf-card-slot{display:none}

@@ -8,7 +8,7 @@
      extensions (the Userscripts app) do not run inside standalone
      home-screen web apps. -->
 <title>NS Mobile Farm</title>
-<!-- sheet v4.0.4 (NationStates dark theme) -->
+<!-- sheet v4.1.0 (NationStates dark theme) -->
 <style>
   /* NationStates dark theme: deep navy/charcoal, gold, cream text. Simple and flat. */
   :root{--bg:#0e1626;--card:#16233c;--ink:#f2e9d0;--mut:#b3a888;--navy:#f2e9d0;
@@ -138,7 +138,7 @@
 <body>
 <h1>NS Mobile Farm</h1>
 <div class="card" style="border:2px solid var(--gold,#c9a227)">
-<div class="item">v4.0.4 — sheet no longer required</div>
+<div class="item">v4.1.0 — sheet no longer required</div>
 <p class="small">Everything moved into <a href="ns-mobile-farm.user.js">ns-mobile-farm.user.js</a>:
 paste it into the Userscripts app, open NationStates, tap <b>Farm OFF → Farm ON</b>,
 enter main/password/puppets in the queue dock Settings, and Build queue there.
@@ -200,7 +200,7 @@ Every issue, pack and login is your own gesture — nothing fires on its own.</d
   <p class="small">On (default): opening a pack feels like a power-pack app — burst, cards dealt
   <b>one at a time</b> (highest value first), <b>auto-flipped face-up</b> as shown
   (toggle below; tap flips too) with rarity glow,
-  then two options: <b>Keep</b> or <b>Sell</b> at <b>the standing bid price</b> (the same Sell button becomes ✓ Confirm @ price; <b>bid below MV never sells</b> — Sell is disabled "Bid &lt; MV — no sell", Keep/Gift instead; no bid badge = Junk button; processed cards leave the list, next ready right away). Swipe left keep / right sell-or-junk, or
+  then two options: <b>Keep</b> or <b>Sell</b> at <b>the standing bid price</b> (the same Sell button becomes ✓ Confirm @ price; <b>bid below MV never sells</b> — Sell is disabled "Bid &lt; MV — no sell", Keep/Gift instead; no bid badge = Skip button (junk removed); processed cards leave the list, next ready right away). Swipe left keep / right sell-or-skip, or
   use the buttons. Progress dots + running total, summary at the end. Off: all cards face-up in a
   grid with Keep/Sell buttons. Sent with every queue link (<code>mfSwipe</code>); the userscript ⚙
   has the same toggle, this sheet setting wins.</p>
@@ -390,7 +390,7 @@ function parseIssuesPacks(xml){
   var pm=String(xml||'').match(/<PACKS>(\d+)<\/PACKS>/);
   return {issues:issues,packs:pm?parseInt(pm[1],10):0};
 }
-function scriptId(main){var m=canonNation(main)||'unknown';return 'MobileFarm_4_0_4__by_'+m+'__usedBy_'+m+'__contact_github.com/nswa9002/ns-mobile-farm';}
+function scriptId(main){var m=canonNation(main)||'unknown';return 'MobileFarm_4_1_0__by_'+m+'__usedBy_'+m+'__contact_github.com/nswa9002/ns-mobile-farm';}
 function itemUrl(item, main, returnUrl, inlinePacks, swipeDeck, opts){
   var base, n=encodeURIComponent(item.nation);
   if(item.type==='issue')
@@ -740,10 +740,10 @@ function appendItems(items,newItems){
    and bid) is OVER the gift threshold — default 1.00 for every
    rarity, so exactly 1.00 does not gift — and legendaries always
    gift regardless of value. Gift takes precedence over sell.
-   JV (junk value, the gift fee): common .01 uncommon .05 rare .10
+   Gift fee by rarity: common .01 uncommon .05 rare .10
    ultra-rare .20 epic .50 legendary 1.00. */
 var MF_RARITIES=['common','uncommon','rare','ultra-rare','epic','legendary'];
-var MF_JUNK_VALUES={common:0.01,uncommon:0.05,rare:0.10,'ultra-rare':0.20,epic:0.50,legendary:1.00};
+var MF_GIFT_FEE_VALUES={common:0.01,uncommon:0.05,rare:0.10,'ultra-rare':0.20,epic:0.50,legendary:1.00};
 function mfCanonRarity(r){var s=String(r||'').toLowerCase().replace(/[\s_]+/g,'-');
   if(s==='ultra')s='ultra-rare';return MF_RARITIES.indexOf(s)>=0?s:'';}
 function mfDefaultSellCfg(){var r={};MF_RARITIES.forEach(function(k){
@@ -756,7 +756,7 @@ function mfDefaultSellCfg(){var r={};MF_RARITIES.forEach(function(k){
    (A value deliberately set to exactly the old default cannot be
    told apart from untouched, so it migrates too.) */
 function mfLegacySellDefaults(k){return {sellEnabled:true,sellMin:0,
-  giftEnabled:true,giftMin:Math.round(MF_JUNK_VALUES[k]*200)/100,
+  giftEnabled:true,giftMin:Math.round(MF_GIFT_FEE_VALUES[k]*200)/100,
   giftAlways:false};}
 function mfNumOr(v,d){var n=parseFloat(v);return isFinite(n)&&n>=0?n:d;}
 function mfNormalizeSellCfg(cfg){
@@ -833,19 +833,19 @@ function mfInlineSellDecision(card,cfg){
   return Object.assign(base,{action:'sell',reason:'bid'});
 }
 /* Results pass-back in the return URL: compact counts + total cents.
-   mfResults=v1.s<sold>.g<gifted>.k<kept>.j<junked>.p<placed>.x<skipped>.t<cents> */
+   mfResults=v1.s<sold>.g<gifted>.k<kept>.p<placed>.x<skipped>.t<cents> (legacy .j decodes as skipped) */
 function mfEncodeResults(r){r=r||{};
   var n=function(v){return Math.max(0,Math.round(v||0));};
-  return 'v1.s'+n(r.sold)+'.g'+n(r.gifted)+'.k'+n(r.kept)+'.j'+n(r.junked)
+  return 'v1.s'+n(r.sold)+'.g'+n(r.gifted)+'.k'+n(r.kept)
     +'.p'+n(r.placed)+'.x'+n(r.skipped)+'.t'+n((r.soldTotal||0)*100);}
 function mfDecodeResults(str){
-  var out={sold:0,gifted:0,kept:0,junked:0,placed:0,skipped:0,soldTotal:0};
+  var out={sold:0,gifted:0,kept:0,placed:0,skipped:0,soldTotal:0};
   if(!str||String(str).indexOf('v1.')!==0)return out;
   String(str).split('.').forEach(function(part){
     var m=part.match(/^([sgkjpxt])(\d+)$/);if(!m)return;
     var v=parseInt(m[2],10);
     if(m[1]==='s')out.sold=v;else if(m[1]==='g')out.gifted=v;
-    else if(m[1]==='k')out.kept=v;else if(m[1]==='j')out.junked=v;
+    else if(m[1]==='k')out.kept=v;else if(m[1]==='j')out.skipped+=v;
     else if(m[1]==='p')out.placed=v;else if(m[1]==='x')out.skipped=v;
     else if(m[1]==='t')out.soldTotal=v/100;});
   return out;}
@@ -1225,7 +1225,7 @@ if(typeof module!=='undefined'&&module.exports){
     itemsForResult:itemsForResult,
     newBuildState:newBuildState,remainingFromBuild:remainingFromBuild,
     appendItems:appendItems,isSwipeUp:isSwipeUp,classifyFetchError:classifyFetchError,
-    MF_RARITIES:MF_RARITIES,MF_JUNK_VALUES:MF_JUNK_VALUES,mfCanonRarity:mfCanonRarity,
+    MF_RARITIES:MF_RARITIES,MF_GIFT_FEE_VALUES:MF_GIFT_FEE_VALUES,mfCanonRarity:mfCanonRarity,
     mfDefaultSellCfg:mfDefaultSellCfg,mfNormalizeSellCfg:mfNormalizeSellCfg,
     mfEncodeSellCfg:mfEncodeSellCfg,mfDecodeSellCfg:mfDecodeSellCfg,
     mfInlineSellDecision:mfInlineSellDecision,mfEncodeResults:mfEncodeResults,mfDecodeResults:mfDecodeResults,mfApplyReturn:mfApplyReturn,
@@ -1339,7 +1339,7 @@ function renderSellCfg(){
   var h='<div class="hd">Rarity (gift fee)</div><div class="hd">Sell?</div><div class="hd">Min bid</div>'
     +'<div class="hd">Gift?</div><div class="hd">Gift if value over</div><div class="hd">Always gift</div>';
   MF_RARITIES.forEach(function(k){var d=cfg.rarities[k];
-    h+='<div>'+k+' ('+MF_JUNK_VALUES[k].toFixed(2)+')</div>'
+    h+='<div>'+k+' ('+MF_GIFT_FEE_VALUES[k].toFixed(2)+')</div>'
     +'<input type="checkbox" id="sc-sell-'+k+'"'+(d.sellEnabled?' checked':'')+'>'
     +'<input type="number" step="0.01" min="0" id="sc-sellmin-'+k+'" value="'+d.sellMin+'">'
     +'<input type="checkbox" id="sc-gift-'+k+'"'+(d.giftEnabled?' checked':'')+'>'
@@ -1869,7 +1869,7 @@ function render(){
   renderTapStats();
   if(stats.lastPack){var lp=stats.lastPack;
     $('lastPack').textContent='Last pack: sold '+lp.sold+' @ '+lp.soldTotal.toFixed(2)
-      +' · gifted '+lp.gifted+' · kept '+lp.kept+' · junked '+lp.junked
+      +' · gifted '+lp.gifted+' · kept '+lp.kept
       +' · asks placed '+lp.placed+' · skipped '+lp.skipped;
   }else $('lastPack').textContent='';
   var cur=current();

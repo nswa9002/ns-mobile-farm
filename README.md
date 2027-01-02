@@ -1,5 +1,20 @@
 # NS Mobile Farm
 
+## v4.1.0 — junk removed, login loop guard
+
+Junk is gone (Jeremy does not use it): no API junk, no page-junk
+fallback. A card with no standing bid now offers **Skip (no bid)**
+(card stays in deck) beside Keep; swipe-right on a no-bid card
+skips. Gift stays (API giftcard prepare+execute; both requests
+carry `script=` and a fresh `userclick=` stamp in the URL).
+
+Login loop guard: logged/target nations are compared canonically
+(spaces/underscores/case), the login screen names who you are
+logged in as and which password will be used (override/shared +
+length, never the value), a returning failed login says it already
+tried and did not take (likely wrong password for that puppet),
+and a **Skip <puppet> (all its stops)** button escapes the loop.
+
 ## v4.0.4 — random puppet check order
 
 Queue building checks puppets in random order: the puppet list is
@@ -55,7 +70,7 @@ farm stops. The toggle persists; legacy sheet links
 (`mobilefarm=1`) turn it ON so a run never strands. Turning OFF
 reloads with farm markers stripped.
 
-**Migrate:** re-paste v4.0.4, open NationStates, tap Farm ON, open
+**Migrate:** re-paste v4.1.0, open NationStates, tap Farm ON, open
 Settings in the queue dock. Main/password/toggles already in the
 userscript carry over; the puppet list must be entered once here
 (sheet storage is another origin and cannot be read). Build queue,
@@ -65,7 +80,7 @@ remains as a legacy/optional sheet and install landing page.
 
 All prior behavior/rules are kept: tap/shake only, request locks,
 gift/sell rules (bid below MV never sells), captcha lock, progress
-strip, login, issue-answer submitter exemption, page-junk fix.
+strip, login, issue-answer submitter exemption.
 
 
 Clean NationStates-themed dark design: deep navy/charcoal surfaces, gold

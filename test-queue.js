@@ -49,7 +49,7 @@ assert(!pu.includes('open_loot_box'), 'pack URL has no open_loot_box');
 assert(!pu.includes('template-overall'), 'pack URL has no template-overall');
 assert(pu.includes('mfkind=pack'), 'pack URL carries mfkind=pack');
 assert(pu.includes('mobilefarm=1') && pu.includes('mfitem=' + apiItems[2].id));
-assert(pu.includes('script=MobileFarm_4_0_4__by_main_nation__usedBy_main_nation__contact_github.com%2Fnswa9002%2Fns-mobile-farm'));
+assert(pu.includes('script=MobileFarm_4_1_0__by_main_nation__usedBy_main_nation__contact_github.com%2Fnswa9002%2Fns-mobile-farm'));
 
 /* queue items are API issue/pack stops only */
 const items = apiItems;
@@ -61,7 +61,7 @@ assert.strictEqual(H.itemsForLinksPuppet, undefined, 'no links-only item builder
 const u = H.itemUrl(items[0], 'main_nation', 'https://example.com/farm/');
 assert(u.startsWith('https://www.nationstates.net/nation=puppet_one/page=show_dilemma/dilemma=101/template-overall=none/?'));
 assert(u.includes('mobilefarm=1') && u.includes('mfitem=' + items[0].id));
-assert(u.includes('script=MobileFarm_4_0_4__by_main_nation__usedBy_main_nation__contact_github.com%2Fnswa9002%2Fns-mobile-farm'));
+assert(u.includes('script=MobileFarm_4_1_0__by_main_nation__usedBy_main_nation__contact_github.com%2Fnswa9002%2Fns-mobile-farm'));
 assert(/userclick=\d+/.test(u));
 const du = H.itemUrl(items[2], 'main_nation', 'https://example.com/farm/');
 assert(du.startsWith('https://www.nationstates.net/page=deck/nation=puppet_one/?'));
@@ -365,10 +365,10 @@ assert.strictEqual(U.mfNextCardState('kept', 'sell'), 'kept');
 for (const frag of ['initPackProcessing', 'mfFaceDownControl', 'mf-pack-panel',
   '.deckcard-container', 'mfPackBurst', 'mfForceFaceUp',
   'mfHighestBidFromHtml', 'mfExtractSellForm', '✓ Confirm @ ',
-  'mfAssembleSellFields', 'Junk', 'Sell @ ']) {
+  'mfAssembleSellFields', 'Skip (no bid)', 'Sell @ ']) {
   assert(user.includes(frag), 'pack processing wiring: ' + frag);
 }
-assert(user.includes('@version      4.0.4'), 'userscript version bumped');
+assert(user.includes('@version      4.1.0'), 'userscript version bumped');
 
 /* bid badge labeling: NO automatic auction fetches (10/min rule).
    .deckcard-card-buyers is the pack-reveal badge community scripts read. */
@@ -394,7 +394,7 @@ assert.strictEqual(U.mfBidBadge(
   [{ className: 'deckcard-junk-button', text: 'Junk bid' }]).kind, 'unknown',
   'junk button never counts as badge');
 /* sell pricing: AT THE BID PRICE with a bid, but bid below MV NEVER
-   sells (blocked, not junk); NO bid -> Junk */
+   sells (blocked); NO bid -> Skip */
 let pr = U.mfSellPricing(2.00, { kind: 'amount', amount: 1.20 });
 assert.strictEqual(pr.canSell, false, 'bid below MV never sells');
 assert.strictEqual(pr.action, 'blocked');
@@ -412,23 +412,23 @@ assert.strictEqual(pr.source, 'bid');
 pr = U.mfSellPricing(null, { kind: 'amount', amount: 1.20 });
 assert.strictEqual(pr.price, 1.20, 'bid only sells at bid');
 pr = U.mfSellPricing(0.50, { kind: 'unknown' });
-assert.strictEqual(pr.action, 'junk', 'MV but no bid -> Junk (latest instruction)');
+assert.strictEqual(pr.action, 'skip', 'MV but no bid -> Skip');
 assert.strictEqual(pr.canSell, false);
-assert.strictEqual(pr.label, 'Junk');
+assert.strictEqual(pr.label, 'Skip (no bid)');
 pr = U.mfSellPricing(null, { kind: 'unknown' });
-assert.strictEqual(pr.action, 'junk', 'no MV/bid -> Junk, not disabled');
-assert.strictEqual(pr.label, 'Junk');
+assert.strictEqual(pr.action, 'skip', 'no MV/bid -> Skip, not disabled');
+assert.strictEqual(pr.label, 'Skip (no bid)');
 pr = U.mfSellPricing(0, { kind: 'none' });
-assert.strictEqual(pr.action, 'junk', 'zero MV + no bid -> Junk');
+assert.strictEqual(pr.action, 'skip', 'zero MV + no bid -> Skip');
 pr = U.mfSellPricing(5.00, { kind: 'none' });
-assert.strictEqual(pr.action, 'junk', 'MV + explicit no-bid badge -> Junk');
+assert.strictEqual(pr.action, 'skip', 'MV + explicit no-bid badge -> Skip');
 pr = U.mfSellPricing(null, { kind: 'presence' });
 assert.strictEqual(pr.canSell, true, 'presence badge can sell');
 assert.strictEqual(pr.price, null, 'price resolved by fresh fetch');
 pr = U.mfSellPricing(3.00, { kind: 'presence' });
 assert.strictEqual(pr.price, null, 'presence + MV: still bid price, fetched fresh');
 pr = U.mfSellPricing(3.00, { kind: 'amount', amount: 9.99 }, null);
-assert.strictEqual(pr.action, 'junk', 'fresh fetch: bid gone -> Junk even with MV');
+assert.strictEqual(pr.action, 'skip', 'fresh fetch: bid gone -> Skip even with MV');
 assert.strictEqual(pr.bid, null);
 pr = U.mfSellPricing(3.00, { kind: 'unknown' }, 4.50);
 assert.strictEqual(pr.price, 4.50, 'fresh bid is the price');
@@ -439,22 +439,22 @@ assert.strictEqual(pr.price, null);
 pr = U.mfSellPricing(4.50, { kind: 'amount', amount: 9.99 }, 4.50);
 assert.strictEqual(pr.price, 4.50, 'fresh bid equal to MV sells');
 pr = U.mfSellPricing(null, { kind: 'amount', amount: 1.20 }, null);
-assert.strictEqual(pr.action, 'junk', 'bid gone + no MV -> Junk');
+assert.strictEqual(pr.action, 'skip', 'bid gone + no MV -> Skip');
 const blockedBtn = U.mfSellButtonState({ kind: 'amount', amount: 1.2 }, true, 2);
 assert.strictEqual(blockedBtn.label, 'Bid < MV — no sell', 'manual Sell disabled label');
 assert.strictEqual(blockedBtn.enabled, false, 'manual Sell disabled when bid < MV');
-assert.strictEqual(blockedBtn.action, 'blocked', 'blocked is not junk');
+assert.strictEqual(blockedBtn.action, 'blocked', 'blocked is not skip');
 assert.strictEqual(U.mfSellButtonState({ kind: 'amount', amount: 1.2 }, true, 1.2).label,
   'Sell @ 1.20', 'bid = MV manual Sell live');
 assert.strictEqual(U.mfSellButtonState({ kind: 'amount', amount: 1.2 }, true, null).label,
   'Sell @ 1.20', 'no MV badge manual Sell live');
-assert.strictEqual(U.mfSellButtonState({ kind: 'unknown' }, true, null).label, 'Junk');
+assert.strictEqual(U.mfSellButtonState({ kind: 'unknown' }, true, null).label, 'Skip (no bid)');
 assert.strictEqual(U.mfSellButtonState({ kind: 'unknown' }, true, null).enabled, true,
-  'Junk never locked');
-assert.strictEqual(U.mfSellButtonState({ kind: 'unknown' }, true, 0.5).label, 'Junk',
-  'MV + no bid -> Junk');
-assert.strictEqual(U.mfSellButtonState({ kind: 'unknown' }, false, null).label, 'Junk',
-  'Junk needs no auction link');
+  'Skip never locked');
+assert.strictEqual(U.mfSellButtonState({ kind: 'unknown' }, true, 0.5).label, 'Skip (no bid)',
+  'MV + no bid -> Skip');
+assert.strictEqual(U.mfSellButtonState({ kind: 'unknown' }, false, null).label, 'Skip (no bid)',
+  'Skip needs no auction link');
 assert.strictEqual(U.mfSellButtonState({ kind: 'amount', amount: 1 }, false).label, 'No card link');
 assert.strictEqual(U.mfSellButtonState({ kind: 'presence' }, true, null).action, 'sell');
 /* no auto-fetch markers left in pack processing */
@@ -468,7 +468,7 @@ console.log('test-queue.js: bid-badge assertions passed');
 console.log('test-queue.js: pack-processing assertions passed');
 
 /* ---- inline pack opening: toggle + literal real-button click ---- */
-assert(user.includes('@version      4.0.4'), 'userscript version bumped');
+assert(user.includes('@version      4.1.0'), 'userscript version bumped');
 /* no fetch-based opening left: no constructed open URL, no form copying,
    no retry ladder */
 for (const gone of ['mfInlineOpenUrl', 'mfPlainDeckUrl', 'mfExtractOpenPackAction',
@@ -565,8 +565,8 @@ assert(!diag2.text.includes('secretlid') && !diag2.text.includes('secretchk')
 
 /* broader card counting still available for reveal sanity */
 assert.strictEqual(U.mfCountPackCards(
-  '<button class="deckcard-junk-button"></button>'.repeat(5)), 5,
-  'junk buttons count as cards if container class changed');
+  '<button class="deckcard-junk-button"></button>'.repeat(5)), 0,
+  'junk buttons no longer count as cards (junk removed)');
 /* wiring: one-button inline, literal click, no-button diagnostics */
 for (const frag of ['mfOneButtonState', 'mfOneButtonLabel', 'mf-packgold',
   'Copy diagnostics', 'mfControlsDiagnostics', 'showNoOpenButton',
@@ -723,7 +723,7 @@ for (const frag of ['mfForceFaceUp', 'mfApplyDomFlip', 'NEVER locked by flip sta
 assert.strictEqual(U.mfSellButtonState(
   { kind: 'amount', amount: 1.23 }, true, 0.5).label, 'Sell @ 1.23');
 assert.strictEqual(U.mfSellButtonState(null, true, null).enabled, true,
-  'no-bid Junk is never locked');
+  'no-bid Skip is never locked');
 console.log('test-queue.js: never-locked assertions passed');
 
 /* ---- confirm IS the Sell button; processed cards removed ---- */
@@ -776,9 +776,8 @@ for (const gone of ['mfShowSellConfirm', "overlay.id = 'mf-confirm'",
 }
 console.log('test-queue.js: inline-confirm/removal assertions passed');
 
-/* ---- full-width bottom bar + no-bid Junk ---- */
-for (const frag of ['mfJunkCard', "querySelector('.deckcard-junk-button')",
-  'window.confirm = () => true', 'mf-junking', 'Junked',
+/* ---- full-width bottom bar + no-bid Skip (junk removed v4.1.0) ---- */
+for (const frag of ['mfSkipCard', 'mf-skipping', 'Skipped (no bid)',
   'calc(204px + env(safe-area-inset-bottom))',
   'calc(336px + env(safe-area-inset-bottom))',
   'body.mf-packbtn-shown', 'height:120px',
@@ -806,19 +805,14 @@ for (const frag of ['mfJunkCard', "querySelector('.deckcard-junk-button')",
 assert(!user.includes("Can't sell"), "can't-sell state gone");
 assert(!user.includes('height:96px') && !user.includes('calc(50vw'),
   'pack button no longer smaller than Answer bar');
-assert.strictEqual(U.mfNextCardState('open', 'junk'), 'junked');
-assert.strictEqual(U.mfNextCardState('junked', 'keep'), 'junked', 'junked terminal');
-assert.strictEqual(U.mfPackSummary([
-  { state: 'junked', name: 'A', value: 0.01 },
-  { state: 'kept', name: 'B', value: 1 },
-]).junked, 1);
-assert(/Junked 1/.test(U.mfPackSummary([{ state: 'junked', name: 'A', value: 0 }]).label));
-console.log('test-queue.js: bottom-bar/no-bid-junk assertions passed');
+assert.strictEqual(U.mfNextCardState('open', 'skip'), 'skipped');
+assert.strictEqual(U.mfNextCardState('skipped', 'keep'), 'skipped', 'skipped terminal');
+assert(!user.includes('mfJunkCard') && !user.includes('mfPageJunkCard')
+  && !user.includes("'junkcard'") && !user.includes('mfJunkRoute'),
+  'junk code removed entirely');
+console.log('test-queue.js: bottom-bar/no-bid-skip assertions passed');
 
-/* ---- API junk/gift + gift button above card ---- */
-assert.deepStrictEqual(
-  U.mfApiCommandParams('junkcard', 'Test Nation', 123, 5, {}, 'prepare'),
-  { nation: 'test_nation', c: 'junkcard', cardid: '123', season: '5', mode: 'prepare' });
+/* ---- API gift + gift button above card ---- */
 assert.deepStrictEqual(
   U.mfApiCommandParams('giftcard', 'puppet_one', '42', '4', { to: 'main_nation' }, 'execute', 'tok'),
   { nation: 'puppet_one', c: 'giftcard', cardid: '42', season: '4', to: 'main_nation', mode: 'execute', token: 'tok' });
@@ -835,18 +829,15 @@ assert.strictEqual(U.mfApiFailureMessage('prepare', 403, '<ERROR>Bad password</E
   'prepare failed (HTTP 403): Bad password', 'API error surfaced');
 assert.strictEqual(U.mfApiFailureMessage('execute', 200, '<NATION></NATION>', 'no SUCCESS in API response'),
   'execute failed (HTTP 200): no SUCCESS in API response');
-assert.strictEqual(U.mfJunkRoute(true, '1', '5'), 'api');
-assert.strictEqual(U.mfJunkRoute(false, '1', '5'), 'page', 'no password -> page junk fallback');
-assert.strictEqual(U.mfJunkRoute(true, null, '5'), 'page');
 assert.strictEqual(U.mfGiftButtonState('main_nation', 'puppet_one').enabled, true);
 assert.strictEqual(U.mfGiftButtonState('main_nation', 'puppet_one').label, 'Gift → main nation');
 assert.strictEqual(U.mfGiftButtonState('', 'puppet_one').enabled, false);
 assert.strictEqual(U.mfGiftButtonState('main_nation', 'main_nation').reason, 'already-main');
 assert.strictEqual(U.mfNextCardState('open', 'gift'), 'gifted');
 assert.strictEqual(U.mfSwipeAction('up'), 'gift');
-for (const frag of ['mfApiCardCommand', "'junkcard'", "'giftcard'",
-  'mfPageJunkCard', 'mfGiftCard', 'mf-gift', 'Gift → ',
-  'falling back to page junk button', 'X-Password', 'X-Pin']) {
+for (const frag of ['mfApiCardCommand', "'giftcard'",
+  'mfGiftCard', 'mf-gift', 'Gift → ',
+  'X-Password', 'X-Pin', '&userclick=']) {
   assert(user.includes(frag), 'wiring: ' + frag);
 }
 /* buttons above card: actions markup precedes stage markup */
@@ -855,7 +846,7 @@ assert(user.indexOf('mf-card-actions') < user.indexOf('mf-card-stage'),
 assert(user.indexOf('mf-keep') < user.indexOf('mf-gift')
   && user.indexOf('mf-gift') < user.indexOf('mf-sell'),
   'order Keep / Gift / Sell');
-console.log('test-queue.js: api-junk/gift/buttons-above assertions passed');
+console.log('test-queue.js: api-gift/buttons-above assertions passed');
 
 /* ---- inline-sell mode thresholds / two-tap / results ---- */
 for (const M of [H, U]) {
@@ -1024,10 +1015,10 @@ for (const M of [H, U]) {
   assert.strictEqual(v2low.rarities.common.giftMin, 0.02);
   assert.strictEqual(v2low.rarities.legendary.giftAlways, false);
   /* results encode/decode round-trip */
-  const res = { sold: 2, gifted: 1, kept: 0, junked: 0, placed: 1, skipped: 1, soldTotal: 3.45 };
+  const res = { sold: 2, gifted: 1, kept: 0, placed: 1, skipped: 1, soldTotal: 3.45 };
   assert.deepStrictEqual(M.mfDecodeResults(M.mfEncodeResults(res)), res);
   assert.deepStrictEqual(M.mfDecodeResults('junk'),
-    { sold: 0, gifted: 0, kept: 0, junked: 0, placed: 0, skipped: 0, soldTotal: 0 });
+    { sold: 0, gifted: 0, kept: 0, placed: 0, skipped: 0, soldTotal: 0 });
 }
 /* sheet links carry mode + cfg; userscript wiring */
 const sellUrl = H.itemUrl(apiItems[2], 'main_nation', 'https://example.com/farm/',
@@ -1065,7 +1056,7 @@ console.log('test-queue.js: inline-sell assertions passed');
     'https://example.com/farm/?done=i7');
   assert.strictEqual(U2.mfBuildReturnUrl('https://example.com/farm/?done=old&mfResults=v1.s9&x=1', 'i8',
     { sold: 1, soldTotal: 0.5 }),
-    'https://example.com/farm/?x=1&done=i8&mfResults=v1.s1.g0.k0.j0.p0.x0.t50');
+    'https://example.com/farm/?x=1&done=i8&mfResults=v1.s1.g0.k0.p0.x0.t50');
   assert.strictEqual(U2.mfBuildReturnUrl('', 'i1', null), null);
   assert.strictEqual(U2.mfBuildReturnUrl('javascript:alert(1)', 'i1', null), null);
   /* round-trip: userscript builds, sheet parses */
@@ -1074,7 +1065,7 @@ console.log('test-queue.js: inline-sell assertions passed');
   const q = new URL(back).searchParams;
   assert.strictEqual(q.get('done'), 'i3');
   assert.deepStrictEqual(H.mfDecodeResults(q.get('mfResults')),
-    { sold: 2, gifted: 1, kept: 0, junked: 0, placed: 0, skipped: 0, soldTotal: 3.45 });
+    { sold: 2, gifted: 1, kept: 0, placed: 0, skipped: 0, soldTotal: 3.45 });
   /* activation survives param-dropping hops, expires after the window */
   assert.strictEqual(U2.mfShouldActivate(true, 0, 1000), true);
   assert.strictEqual(U2.mfShouldActivate(false, 1000, 2000), true);
@@ -1386,12 +1377,12 @@ console.log('test-queue.js: compact settings assertions passed');
 {
   const U7 = require('./ns-mobile-farm.user.js');
   /* post-gift bug: past-tense states must actually mark the card.
-     'gifted'/'kept'/'junked' used to stay 'open', so the pack never
+     'gifted'/'kept'/'skipped' used to stay 'open', so the pack never
      completed and the bar never became Back/Next after a gift. */
   assert.strictEqual(U7.mfNextCardState('open', 'gifted'), 'gifted');
   assert.strictEqual(U7.mfNextCardState('open', 'gift'), 'gifted');
   assert.strictEqual(U7.mfNextCardState('open', 'kept'), 'kept');
-  assert.strictEqual(U7.mfNextCardState('open', 'junked'), 'junked');
+  assert.strictEqual(U7.mfNextCardState('open', 'skipped'), 'skipped');
   assert.strictEqual(U7.mfNextCardState('open', 'skipped'), 'skipped');
   assert.strictEqual(U7.mfPackSummary([
     { state: U7.mfNextCardState('open', 'gifted'), name: 'A', value: 2 },
@@ -1446,8 +1437,8 @@ console.log('test-queue.js: compact settings assertions passed');
     'remaining chain rides along');
   assert.strictEqual(nq.get('mfDoneChain'), 'i1');
   assert.deepStrictEqual(U7.mfDecodeResults(nq.get('mfResults')),
-    { sold: 1, gifted: 2, kept: 0, junked: 0, placed: 0, skipped: 0, soldTotal: 0.5 });
-  assert(nq.get('script').includes('MobileFarm_4_0_4__by_main_nation'));
+    { sold: 1, gifted: 2, kept: 0, placed: 0, skipped: 0, soldTotal: 0.5 });
+  assert(nq.get('script').includes('MobileFarm_4_1_0__by_main_nation'));
   /* pack chain stop = plain deck (bare only ultra), login is its own tap there */
   const packUrl = U7.mfBuildChainItemUrl(dec[1],
     { main: 'main_nation', returnUrl: 'https://example.com/farm/' });
@@ -1587,8 +1578,8 @@ console.log('test-queue.js: compact settings assertions passed');
 /* ---- tap stats session + overall (v3.20.0) ---- */
 {
   const U10 = require(path.join(__dirname, 'ns-mobile-farm.user.js'));
-  assert(user.includes('@version      4.0.4'), 'userscript version bumped');
-  assert(html.includes('sheet v4.0.4'), 'sheet version bumped');
+  assert(user.includes('@version      4.1.0'), 'userscript version bumped');
+  assert(html.includes('sheet v4.1.0'), 'sheet version bumped');
   assert.deepStrictEqual(H.MF_TAP_ACTIONS, U10.MF_TAP_ACTIONS);
   assert.deepStrictEqual(H.MF_TAP_ACTIONS,
     ['login','answer','openPack','sellFetch','sellConfirm','gift',
@@ -1746,58 +1737,6 @@ console.log('test-queue.js: compact settings assertions passed');
     'answer locks on submit fired, submitter exempt');
   assert(user.includes("form.addEventListener('submit', (e) => {"),
     'login locks on submit fired');
-  /* open-pack / proceed / page-junk lock after dispatch click */
-  const openFn = user.slice(user.indexOf('async function clickRealOpenButton('),
-    user.indexOf('function restoreOpenButton('));
-  assert(openFn.indexOf('ctrl.el.click()') < openFn.indexOf("{ locked: true }"),
-    'open-pack locks after dispatch');
-  const captchaFn = user.slice(user.indexOf('function showCaptcha('),
-    user.indexOf('function compactDilemma()'));
-  assert(captchaFn.indexOf('ctrl.click()')
-    < captchaFn.indexOf("showPrimary('▶ Proceeding…'"),
-    'proceed locks after dispatch');
-  assert(captchaFn.includes("{ locked: true, noWatchdog: true }"),
-    'captcha lock unchanged');
-  const junkFn = user.slice(user.indexOf('async function mfPageJunkCard('),
-    user.indexOf('/* Sell tap = preparation only'));
-  assert(junkFn.indexOf('junkBtn.click()')
-      < junkFn.indexOf("mfLockBar('Junking…', { except: junkBtn })"),
-    'page junk locks after ajax dispatch, junk button exempt');
-  assert(!junkFn.includes('|| junkBtn.disabled'),
-    'page junk settle check never reads our own lock as success');
-  assert(junkFn.includes('clickedDlgBtns'),
-    'page junk dialog button clicked at most once');
-  assert(junkFn.includes('mfUnlockBar(); /* ajax settled'),
-    'page junk unlocks when settled');
-  console.log('test-queue.js: request-only lockout assertions passed');
-}
-
-/* ---- lockout watchdog + in-page completion unlock ---- */
-{
-  const U11 = require(path.join(__dirname, 'ns-mobile-farm.user.js'));
-  assert.strictEqual(U11.MF_LOCK_WATCHDOG_MS, 15000);
-  const t0 = 1700000000000;
-  assert.strictEqual(U11.mfLockWatchdogDue(t0, t0 + 14999, false), false,
-    'not due before 15s');
-  assert.strictEqual(U11.mfLockWatchdogDue(t0, t0 + 15000, false), true,
-    'due at 15s');
-  assert.strictEqual(U11.mfLockWatchdogDue(t0, t0 + 60000, true), false,
-    'captcha lock exempt');
-  assert.strictEqual(U11.mfLockWatchdogDue(0, t0 + 60000, false), false,
-    'no lock, no watchdog');
-  for (const frag of ['function mfLockWatchdogFire()',
-    'mfArmLockWatchdog', 'mfClearLockWatchdog', 'mfWatchdogFires',
-    'watchdog fires: ', '{ locked: true, noWatchdog: true }',
-    /* pack-complete guard: last card -> Next/Back, never stuck */
-    "cards.every(c => c.state !== 'open')",
-    /* manual sell Confirm waits on a tap, not a response: bar free */
-    'mfSetBusy(cards, true, { bar: false })',
-    /* no-open-button dead end unlocks */
-    'restoreOpenButton(nation); /* in-page dead end: unlock the bar */',
-    /* actionable render clears the watchdog */
-    'mfClearLockWatchdog();']) {
-    assert(user.includes(frag), 'watchdog wiring: ' + frag);
-  }
   /* mfMarkCard completion guard runs after the render it protects */
   const markIdx = user.indexOf('function mfMarkCard(');
   assert(user.indexOf('mfSellModeRender()', markIdx)
@@ -1810,7 +1749,7 @@ console.log('test-queue.js: compact settings assertions passed');
 /* ---- dark mode + minimal pack view (v3.26.0) ---- */
 {
   for (const frag of ['--bg:#0e1626','--card:#16233c','--ink:#f2e9d0','--gold-soft:#c9a227',
-    'color-scheme:dark',"font-family:Georgia,'Times New Roman',serif",'sheet v4.0.4'])
+    'color-scheme:dark',"font-family:Georgia,'Times New Roman',serif",'sheet v4.1.0'])
     assert(html.includes(frag), 'sheet dark theme: ' + frag);
   for (const frag of ['background:#24365e;color:#f2e9d0','border:2px solid #c9a227!important',
     "font-family:Georgia,'Times New Roman',serif",'height:120px!important',
@@ -1886,8 +1825,8 @@ console.log('test-queue.js: compact settings assertions passed');
   assert(!ret2.includes('mfBank='), 'stale mfBank stripped from return');
   assert.strictEqual((ret2.match(/mfTaps=/g) || []).length, 1,
     'exactly one mfTaps on return');
-  assert(user.includes('@version      4.0.4'), 'userscript version bumped');
-  assert(html.includes('sheet v4.0.4'), 'sheet version bumped');
+  assert(user.includes('@version      4.1.0'), 'userscript version bumped');
+  assert(html.includes('sheet v4.1.0'), 'sheet version bumped');
   console.log('test-queue.js: bank removal + robustness assertions passed');
 }
 
@@ -2046,8 +1985,8 @@ console.log('test-queue.js: compact settings assertions passed');
     assert(!user.includes(frag) && !html.includes(frag), 'sweep removed: ' + frag);
   assert(!html.includes('id="sweep"'), 'sheet sweep toggle removed');
   assert(user.includes("fireTrigger('shake')"), 'shake trigger remains');
-  assert(user.includes('@version      4.0.4'), 'userscript version bumped');
-  assert(html.includes('sheet v4.0.4'), 'sheet version bumped');
+  assert(user.includes('@version      4.1.0'), 'userscript version bumped');
+  assert(html.includes('sheet v4.1.0'), 'sheet version bumped');
   console.log('test-queue.js: sweep-removed assertions passed');
 }
 
@@ -2124,8 +2063,8 @@ console.log('test-queue.js: compact settings assertions passed');
 
   assert(!html.includes('installSheetSweep'), 'sheet sweep installer removed');
   assert(html.includes("fireSheetSweep('shake','motion')"), 'sheet shake remains');
-  assert(html.includes('sheet v4.0.4'), 'sheet version bumped');
-  assert(user.includes('@version      4.0.4'), 'userscript version bumped');
+  assert(html.includes('sheet v4.1.0'), 'sheet version bumped');
+  assert(user.includes('@version      4.1.0'), 'userscript version bumped');
   console.log('test-queue.js: sheet sweep-removed assertions passed');
 }
 
@@ -2279,8 +2218,8 @@ console.log('test-queue.js: compact settings assertions passed');
     'mf-set-voice','enableVoice','id="voice"'])
     assert(!user.includes(frag) && !html.includes(frag),
       'voice/sound trigger removed: ' + frag);
-  assert(user.includes('@version      4.0.4'), 'userscript version bumped');
-  assert(html.includes('sheet v4.0.4'), 'sheet version bumped');
+  assert(user.includes('@version      4.1.0'), 'userscript version bumped');
+  assert(html.includes('sheet v4.1.0'), 'sheet version bumped');
   console.log('test-queue.js: any-input-removed assertions passed');
 }
 
@@ -2306,8 +2245,8 @@ console.log('test-queue.js: compact settings assertions passed');
   /* every trigger path checks the gate */
   const gateChecks = (html.match(/triggerGate\(\)\.allowed/g) || []).length;
   assert(gateChecks >= 2, 'gear: gate checked on all paths (' + gateChecks + ')');
-  assert(html.includes('sheet v4.0.4'), 'sheet version bumped');
-  assert(user.includes('@version      4.0.4'), 'userscript version bumped');
+  assert(html.includes('sheet v4.1.0'), 'sheet version bumped');
+  assert(user.includes('@version      4.1.0'), 'userscript version bumped');
   console.log('test-queue.js: floating gear assertions passed');
 }
 
@@ -2328,8 +2267,8 @@ console.log('test-queue.js: compact settings assertions passed');
   for(const frag of ['motion: tap overlay to enable','mfEnableShake(false)','mfEnableShake(true)'])
     {assert(html.includes(frag),'sheet motion wiring: '+frag);
      assert(user.includes(frag),'userscript motion wiring: '+frag);}
-  assert(html.includes('sheet v4.0.4'),'sheet version bumped');
-  assert(user.includes('@version      4.0.4'),'userscript version bumped');
+  assert(html.includes('sheet v4.1.0'),'sheet version bumped');
+  assert(user.includes('@version      4.1.0'),'userscript version bumped');
   console.log('test-queue.js: motion auto-arm assertions passed');
 }
 
@@ -2398,15 +2337,15 @@ console.log('test-queue.js: compact settings assertions passed');
 
 /* ---- v3.47.0 rules-audit fixes ---- */
 {
-  assert.strictEqual(U.MF_VERSION, '4.0.4', 'version constant');
+  assert.strictEqual(U.MF_VERSION, '4.1.0', 'version constant');
   assert.strictEqual(U.mfScriptId('9005'),
-    'MobileFarm_4_0_4__by_9005__usedBy_9005__contact_github.com/nswa9002/ns-mobile-farm',
+    'MobileFarm_4_1_0__by_9005__usedBy_9005__contact_github.com/nswa9002/ns-mobile-farm',
     'ID has version + contact + user');
   assert.strictEqual(U.mfActionClass('▶ Answer (highlighted)'), 'answer');
   for (const l of ['Open pack','Sell X @ 1.00','✓ Confirm sell @ 1.00',
-      'Gift X → main','Junk X'])
+      'Gift X → main'])
     assert.strictEqual(U.mfActionClass(l), 'restricted', 'restricted: ' + l);
-  for (const l of ['Next: a Issue ▶','⬅ Back to queue','▶ Proceed','Log in as a'])
+  for (const l of ['Next: a Issue ▶','⬅ Back to queue','▶ Proceed','Log in as a','Skip (no bid)'])
     assert.strictEqual(U.mfActionClass(l), 'navigation', 'navigation: ' + l);
   /* answer: tap-on-bar or one discrete shake only */
   assert.strictEqual(U.mfRulesTriggerGate('shake', 'answer').allowed, true,
@@ -2434,7 +2373,7 @@ console.log('test-queue.js: compact settings assertions passed');
   for (const frag of ['mfDisablePageRestricted', 'mfRestorePageRestricted',
       'mfStampIdentified(form.action, main)', 'tap-big-button-or-shake-only'])
     assert(user.includes(frag), 'audit fix wiring: ' + frag);
-  assert(html.includes('MobileFarm_4_0_4__by_'), 'sheet ID version+contact');
+  assert(html.includes('MobileFarm_4_1_0__by_'), 'sheet ID version+contact');
   console.log('test-queue.js: v3.47.0 rules-audit assertions passed');
 }
 
@@ -2534,8 +2473,8 @@ console.log('test-queue.js: compact settings assertions passed');
   for (const frag of ['id="scriptError"', 'mf_last_script_error',
       'showScriptError', "q.get('mfErr')"])
     assert(html.includes(frag), 'sheet error wiring: ' + frag);
-  assert(user.includes('@version      4.0.4'), 'userscript version bumped');
-  assert(html.includes('sheet v4.0.4'), 'sheet version bumped');
+  assert(user.includes('@version      4.1.0'), 'userscript version bumped');
+  assert(html.includes('sheet v4.1.0'), 'sheet version bumped');
   console.log('test-queue.js: v3.47.0 error visibility assertions passed');
 }
 
@@ -2637,8 +2576,8 @@ console.log('test-queue.js: compact settings assertions passed');
       "mfSetBranchReason('deck: no open-pack control"])
     assert(user.includes(frag), 'branch wiring: ' + frag);
   assert(!/mfBranchReason \+=/.test(user), 'no unsynced branch appends');
-  assert(user.includes('@version      4.0.4'), 'userscript version bumped');
-  assert(html.includes('sheet v4.0.4'), 'sheet version bumped');
+  assert(user.includes('@version      4.1.0'), 'userscript version bumped');
+  assert(html.includes('sheet v4.1.0'), 'sheet version bumped');
   console.log('test-queue.js: v3.47.0 load-failed assertions passed');
 }
 
@@ -3652,7 +3591,7 @@ console.log('test-queue.js: compact settings assertions passed');
 {
   const U = require('./ns-mobile-farm.user.js');
   const src = fs.readFileSync(path.join(__dirname, 'ns-mobile-farm.user.js'), 'utf8');
-  assert.strictEqual(U.MF_VERSION, '4.0.4');
+  assert.strictEqual(U.MF_VERSION, '4.1.0');
   assert.deepStrictEqual(U.mfParsePuppets('Puppet One\npuppet two,pw\npuppet one'),
     [{ nation: 'puppet_one' }, { nation: 'puppet_two', password: 'pw' }]);
   assert.deepStrictEqual(U.mfParseIssuesPacks(
@@ -3733,7 +3672,7 @@ console.log('test-queue.js: compact settings assertions passed');
 {
   const U = require('./ns-mobile-farm.user.js');
   const src = fs.readFileSync(path.join(__dirname, 'ns-mobile-farm.user.js'), 'utf8');
-  assert.strictEqual(U.MF_VERSION, '4.0.4');
+  assert.strictEqual(U.MF_VERSION, '4.1.0');
   /* lease: one builder, other pages wait */
   assert.strictEqual(U.mfBuildLeaseDecision(null, 'a', 1000).acquire, true);
   assert.strictEqual(U.mfBuildLeaseDecision(
@@ -3819,7 +3758,7 @@ console.log('test-queue.js: compact settings assertions passed');
   const U = require('./ns-mobile-farm.user.js');
   const src = fs.readFileSync(path.join(__dirname, 'ns-mobile-farm.user.js'), 'utf8');
   const html2 = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8');
-  assert.strictEqual(U.MF_VERSION, '4.0.4');
+  assert.strictEqual(U.MF_VERSION, '4.1.0');
   const zero = () => 0;
   assert.deepStrictEqual(U.mfShuffleNames(['a', 'b', 'c', 'd'], zero),
     ['b', 'c', 'd', 'a'], 'deterministic Fisher-Yates');
@@ -3852,4 +3791,60 @@ console.log('test-queue.js: compact settings assertions passed');
     assert(html2.includes(frag), 'v4.0.4 sheet wiring: ' + frag);
   }
   console.log('test-queue.js: v4.0.4 random-order assertions passed');
+}
+
+/* ---- v4.1.0 junk removed + login loop guard ---- */
+{
+  const U = require('./ns-mobile-farm.user.js');
+  const fs = require('fs');
+  const src = fs.readFileSync('./ns-mobile-farm.user.js', 'utf8');
+  assert.strictEqual(U.MF_VERSION, '4.1.0');
+  assert(!src.includes('junkcard') && !src.includes('mfJunkCard'),
+    'no junk action code');
+  assert(src.includes("mfApiCardCommand('giftcard'"), 'gift stays');
+  /* gift userclick: mfApiPost stamps script+userclick in URL */
+  const post = src.slice(src.indexOf('async function mfApiPost('),
+    src.indexOf('async function mfApiPrepare('));
+  assert(post.includes("'&userclick=' + Date.now()"),
+    'gift API passes userclick');
+  /* login decision canonical */
+  assert.strictEqual(U.mfLoginDecision({ target: 'gardner_dan',
+    logged: 'Gardner Dan', hasLoggedInEl: true }).needLogin, false,
+    'canonical logged==target, no loop');
+  assert.strictEqual(U.mfLoginDecision({ target: 'gardner_dan',
+    logged: '9005', hasLoggedInEl: true }).reason, 'wrong-nation');
+  assert.strictEqual(U.mfLoginDecision({ target: 'gardner_dan',
+    loggedOut: true }).reason, 'logged-out');
+  assert.strictEqual(U.mfLoginDecision({ target: 'gardner_dan',
+    isDilemma: true, hasDilemmaPaper: false }).reason, 'dilemma-no-paper');
+  /* password source canonical override */
+  assert.deepStrictEqual(U.mfPasswordForNation(
+    { shared: 's', overrides: { 'Gardner Dan': 'o' } }, 'gardner_dan'),
+    { password: 'o', source: 'override' });
+  assert.strictEqual(U.mfPasswordForNation({ shared: 's', overrides: {} },
+    'gardner_dan').source, 'shared');
+  /* loop tracking */
+  const rec = U.mfRecordLoginAttempt(null, 'gardner_dan', 'i1', 1000);
+  assert.strictEqual(rec.attempts, 1);
+  const st = U.mfLoginAttemptState(rec, 'gardner_dan', 'i1', 2000);
+  assert.strictEqual(st.loop, true);
+  assert(/did not take/.test(st.reason));
+  assert.strictEqual(U.mfLoginAttemptState(rec, 'other', 'i1', 2000).loop, false);
+  /* skip puppet */
+  const q = { builtAt: 1, idx: 0, items: [
+    { id: 'i1', nation: 'gardner_dan', type: 'issue', dilemma: '1', status: 'todo' },
+    { id: 'i2', nation: 'gardner_dan', type: 'pack', status: 'todo' },
+    { id: 'i3', nation: 'other', type: 'pack', status: 'todo' }] };
+  const r = U.mfSkipPuppetInQueue(q, 'Gardner Dan');
+  assert.strictEqual(r.skipped, 2);
+  assert.strictEqual(r.queue.items[2].status, 'todo');
+  assert.strictEqual(r.queue.idx, 2);
+  assert.strictEqual(q.items[0].status, 'todo', 'input untouched');
+  for (const frag of ['mfLoginDecision({ target: targetNation',
+    'Skip ', 'mfSkipPuppetInQueue(mfHomeQueue(), nation)',
+    'mfRecordLoginAttempt(loginAttemptPrev, nation, itemId',
+    'password: ']) {
+    assert(src.includes(frag), 'v4.1.0 login wiring: ' + frag);
+  }
+  console.log('test-queue.js: v4.1.0 junk-removed/login-loop assertions passed');
 }
